@@ -12,7 +12,9 @@ package ws
 import (
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -45,10 +47,47 @@ const (
 	replayPollInterval = 2 * time.Millisecond
 )
 
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  4096,
-	WriteBufferSize: 4096,
-	CheckOrigin:     func(r *http.Request) bool { return true },
+// originAllowed decides whether a websocket handshake from origin may proceed.
+// Browsers always send Origin; with cookie auth, accepting any of them would
+// let another site open a socket as the logged-in user. Requests with no
+// Origin (non-browser clients) are allowed. Otherwise the origin's hostname
+// must match the host the request was addressed to, or an allowlist entry.
+// Ports are ignored for the host comparison because the reverse proxy
+// forwards the Host header without its port, and cookies are not port-scoped.
+func originAllowed(origin, host string, allowed []string) bool {
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	oh := strings.ToLower(u.Hostname())
+	if h := strings.ToLower(hostOnly(host)); h != "" && oh == h {
+		return true
+	}
+	for _, a := range allowed {
+		a = strings.ToLower(strings.TrimSpace(a))
+		if a == "" {
+			continue
+		}
+		if strings.Contains(a, "://") {
+			if strings.EqualFold(strings.TrimRight(a, "/"), strings.ToLower(u.Scheme+"://"+u.Host)) {
+				return true
+			}
+		} else if hostOnly(a) == oh {
+			return true
+		}
+	}
+	return false
+}
+
+// hostOnly strips an optional :port from a host.
+func hostOnly(h string) string {
+	if hh, _, err := net.SplitHostPort(h); err == nil {
+		return hh
+	}
+	return strings.Trim(h, "[]")
 }
 
 // Server handles incoming WebSocket upgrade requests.
@@ -58,14 +97,29 @@ type Server struct {
 	serverName string
 	mu         sync.Mutex
 	sessionSeq uint64
+	upgrader   websocket.Upgrader
 }
 
-func NewServer(h *hub.Hub, bm *bnc.Manager, serverName string) *Server {
-	return &Server{hub: h, bncMgr: bm, serverName: serverName}
+// NewServer builds the websocket server. allowedOrigins lists origins (or bare
+// hosts) permitted to connect in addition to the host being served.
+func NewServer(h *hub.Hub, bm *bnc.Manager, serverName string, allowedOrigins []string) *Server {
+	s := &Server{hub: h, bncMgr: bm, serverName: serverName}
+	s.upgrader = websocket.Upgrader{
+		ReadBufferSize:  4096,
+		WriteBufferSize: 4096,
+		CheckOrigin: func(r *http.Request) bool {
+			ok := originAllowed(r.Header.Get("Origin"), r.Host, allowedOrigins)
+			if !ok {
+				log.Printf("ws: rejected cross-origin websocket from %q (host %q)", r.Header.Get("Origin"), r.Host)
+			}
+			return ok
+		},
+	}
+	return s
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	conn, err := upgrader.Upgrade(w, r, nil)
+	conn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("ws: upgrade error: %v", err)
 		return

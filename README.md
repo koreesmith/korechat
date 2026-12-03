@@ -105,7 +105,9 @@ korechat/
 | `SERVER_NAME` | `korechat.net` | IRC server name in numerics |
 | `SERVER_VERSION` | `KoreChat/1.0` | Version string in 002 numeric |
 | `MOTD` | `Welcome…` | Message of the Day |
-| `JWT_SECRET` | — | JWT signing secret — **required in production** (`openssl rand -hex 32`) |
+| `JWT_SECRET` | none | JWT signing secret. **Required**: the server refuses to start if it is empty, a `changeme` placeholder, or shorter than 32 characters (`openssl rand -hex 32`) |
+| `COOKIE_SECURE` | `auto` | `auto` sets the cookie `Secure` flag when the request was https (direct or via `X-Forwarded-Proto`); `true` always, `false` never |
+| `ALLOWED_ORIGINS` | none | Extra origins allowed to open a websocket, comma separated. The serving host is always allowed; other sites are refused |
 | `POSTGRES_DB` | `korechat` | Database name (used by postgres container on first init only) |
 | `POSTGRES_USER` | `korechat` | Database user (used by postgres container on first init only) |
 | `POSTGRES_PASSWORD` | — | Database password (used by postgres container on first init only) |

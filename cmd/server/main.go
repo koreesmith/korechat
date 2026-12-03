@@ -21,6 +21,10 @@ import (
 
 func main() {
 	cfg := config.Load()
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("refusing to start: %v", err)
+	}
+	auth.SetCookieSecure(cfg.CookieSecure)
 	log.Printf("KoreChat starting on %s (server: %s)", cfg.HTTPAddr, cfg.ServerName)
 
 	// ── Postgres ──────────────────────────────────────────────────────────────
@@ -66,7 +70,7 @@ func main() {
 	bm.Start(allNets)
 
 	// ── HTTP ──────────────────────────────────────────────────────────────────
-	wsServer := ws.NewServer(h, bm, cfg.ServerName)
+	wsServer := ws.NewServer(h, bm, cfg.ServerName, cfg.AllowedOrigins)
 	avatarDir  := "/data/avatars"
 	uploadDir  := "/data/uploads"
 	snippetDir := "/data/snippets"

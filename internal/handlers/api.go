@@ -123,7 +123,7 @@ func (a *API) SetupCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Issue session cookie immediately — admin is logged in after setup
-	if err := auth.IssueToken(w, a.jwtSecret,
+	if err := auth.IssueToken(w, r, a.jwtSecret,
 		created.ID, created.Username, created.DisplayName, string(created.Role),
 	); err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not issue session")
@@ -153,7 +153,7 @@ func (a *API) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := auth.IssueToken(w, a.jwtSecret,
+	if err := auth.IssueToken(w, r, a.jwtSecret,
 		u.ID, u.Username, u.DisplayName, string(u.Role),
 	); err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not issue session")
@@ -164,7 +164,7 @@ func (a *API) Login(w http.ResponseWriter, r *http.Request) {
 
 // Logout POST /api/v1/auth/logout
 func (a *API) Logout(w http.ResponseWriter, r *http.Request) {
-	auth.ClearToken(w)
+	auth.ClearToken(w, r)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged out"})
 }
 
@@ -433,7 +433,7 @@ func (a *API) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	auth.ClearToken(w)
+	auth.ClearToken(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
