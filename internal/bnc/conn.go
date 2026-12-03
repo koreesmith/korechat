@@ -300,11 +300,15 @@ func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
 	}
 	var pgQueries []pgQuery
 
-	for chanName, buf := range c.buffers {
-		if chanName == "__server__" || buf == nil {
-			continue
+	// Ring buffers are memory-only, so after a restart a joined but quiet
+	// channel has no buffer at all. Walk the union of buffered and joined
+	// channels so those still get their Postgres replay.
+	for _, chanName := range c.replayChannels() {
+		buf := c.buffers[chanName]
+		var bufLines []string
+		if buf != nil {
+			bufLines = buf.Lines()
 		}
-		bufLines := buf.Lines()
 
 		// Find the oldest tagged line in the buffer to use as the Postgres
 		// boundary. Using -1ns makes the boundary strictly exclusive so that
@@ -317,12 +321,11 @@ func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
 			}
 		}
 
-		// Only replay ring buffer lines that carry a @time= tag. Untagged lines
-		// have no reliable client-side timestamp and are always covered by the
-		// Postgres query below (logged with the receive time), so including them
-		// here would produce duplicates. When no tagged lines exist at all
-		// (e.g. a server that doesn't support server-time), skip the ring buffer
-		// entirely — Postgres covers the full history in that case.
+		// Only replay ring buffer lines that carry a @time= tag. Every line
+		// reaching the buffer is stamped (server time when the server sent it,
+		// otherwise the receive time via stampReceiveTime) and that same stamp
+		// is what gets logged, so the Postgres boundary below lines up exactly
+		// with the ring buffer even on servers without server-time.
 		var chanReplay []string
 		if !bufCutoff.IsZero() {
 			for _, line := range bufLines {
@@ -430,6 +433,54 @@ func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
 	} else {
 		replaySend(":*bnc* NOTICE * :replay-done")
 	}
+}
+
+// replayChannels returns every channel that should be considered for replay:
+// those with a ring buffer plus those the connection has joined, deduplicated
+// case-insensitively (a buffer key wins over a joined name). The server buffer
+// is excluded. Caller must hold c.mu.
+func (c *Conn) replayChannels() []string {
+	seen := make(map[string]bool, len(c.buffers)+len(c.joinedChans))
+	out := make([]string, 0, len(c.buffers)+len(c.joinedChans))
+	for name, buf := range c.buffers {
+		if name == "__server__" || buf == nil {
+			continue
+		}
+		seen[strings.ToLower(name)] = true
+		out = append(out, name)
+	}
+	for name := range c.joinedChans {
+		if seen[strings.ToLower(name)] {
+			continue
+		}
+		seen[strings.ToLower(name)] = true
+		out = append(out, name)
+	}
+	return out
+}
+
+// stampReceiveTime adds a @time= tag carrying the current time to a line that
+// has none, so the line is buffered, fanned out and logged with one identical
+// timestamp. Lines that already carry server-time are returned unchanged.
+func stampReceiveTime(line string) string {
+	if !parseTimeTag(line).IsZero() {
+		return line
+	}
+	if strings.HasPrefix(line, "@") {
+		sp := strings.Index(line, " ")
+		if sp > 0 {
+			for _, tag := range strings.Split(line[1:sp], ";") {
+				if strings.HasPrefix(tag, "time=") {
+					return line // present but unparseable: leave it alone
+				}
+			}
+		}
+	}
+	ts := time.Now().UTC().Format(time.RFC3339Nano)
+	if strings.HasPrefix(line, "@") {
+		return line[:1] + "time=" + ts + ";" + line[1:]
+	}
+	return "@time=" + ts + " " + line
 }
 
 // Unsubscribe detaches a browser session. The upstream TCP stays alive.
@@ -744,7 +795,10 @@ func (c *Conn) readLoop(tc net.Conn) {
 		// buffer twice (once live, once via the next chathistory replay) and
 		// shows as a duplicate on reconnect. Still fanOut so currently-open
 		// sessions see the history delivered by the server on join.
+		// Stamp once so the ring buffer, the live fan-out and the Postgres log
+		// all agree on the timestamp when the server sends no server-time.
 		if !inHistoryBatch {
+			line = stampReceiveTime(line)
 			c.buffer(line)
 		}
 		c.fanOut(line)
@@ -1265,17 +1319,9 @@ func (c *Conn) buffer(line string) {
 	// PRIVMSG/NOTICE/JOIN/PART/KICK/TOPIC/MODE lines have a channel target
 	chan_ := channelFromLine(line)
 
-	// Stamp @time tag if not already present so replayed lines have correct timestamps.
-	hasTime := strings.HasPrefix(line, "@") && strings.Contains(strings.SplitN(line+" ", " ", 2)[0], "time=")
-	if !hasTime {
-		ts := "@time=" + time.Now().UTC().Format(time.RFC3339Nano)
-		if strings.HasPrefix(line, "@") {
-			// Already has tags but no time — append time to existing tag block
-			line = line[:1] + "time=" + time.Now().UTC().Format(time.RFC3339Nano) + ";" + line[1:]
-		} else {
-			line = ts + " " + line
-		}
-	}
+	// Stamp @time if the caller has not already, so replayed lines always
+	// carry a timestamp.
+	line = stampReceiveTime(line)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()

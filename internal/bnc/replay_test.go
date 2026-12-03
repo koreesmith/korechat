@@ -131,3 +131,56 @@ func TestSubscribe_NilReplaySendFallsBackToSend(t *testing.T) {
 		t.Fatalf("expected replay-done via send fallback, got %v", got)
 	}
 }
+
+func TestSubscribe_QuietJoinedChannelWithoutBufferGetsPostgresReplay(t *testing.T) {
+	c := makeTestConn("alice", "alice", "u1")
+	c.joinedChans["#quiet"] = true
+	var queried []string
+	c.replayFn = func(userID, networkID, channel string, before time.Time, limit int) ([]string, error) {
+		queried = append(queried, channel)
+		return []string{"@msgid=log-1 @time=2026-01-01T00:00:00Z :bob!*@* PRIVMSG #quiet :from pg"}, nil
+	}
+
+	got := collectReplay(c)
+
+	if len(queried) != 1 || queried[0] != "#quiet" {
+		t.Fatalf("postgres queried for %v, want [#quiet]", queried)
+	}
+	if n := countPrivmsg(got, "#quiet"); n != 1 {
+		t.Fatalf("replayed %d #quiet lines, want 1", n)
+	}
+}
+
+func TestSubscribe_JoinedChannelWithBufferQueriedOnceCaseInsensitive(t *testing.T) {
+	c := makeTestConn("alice", "alice", "u1")
+	bufferMessages(c, "#Foo", 3)
+	c.joinedChans["#foo"] = true
+	queries := 0
+	c.replayFn = func(userID, networkID, channel string, before time.Time, limit int) ([]string, error) {
+		queries++
+		return nil, nil
+	}
+
+	collectReplay(c)
+
+	if queries != 1 {
+		t.Fatalf("postgres queried %d times, want 1", queries)
+	}
+}
+
+func TestStampReceiveTime(t *testing.T) {
+	if got := stampReceiveTime("@time=2026-01-01T00:00:00Z :a PRIVMSG #c :x"); got != "@time=2026-01-01T00:00:00Z :a PRIVMSG #c :x" {
+		t.Errorf("server time must be preserved, got %q", got)
+	}
+	plain := stampReceiveTime(":a!u@h PRIVMSG #c :x")
+	if parseTimeTag(plain).IsZero() || !strings.HasSuffix(plain, " :a!u@h PRIVMSG #c :x") {
+		t.Errorf("untagged line not stamped correctly: %q", plain)
+	}
+	tagged := stampReceiveTime("@msgid=abc :a!u@h PRIVMSG #c :x")
+	if parseTimeTag(tagged).IsZero() || !strings.Contains(tagged, ";msgid=abc ") {
+		t.Errorf("existing tags must be kept alongside the time: %q", tagged)
+	}
+	if again := stampReceiveTime(tagged); again != tagged {
+		t.Errorf("stamping must be idempotent: %q vs %q", again, tagged)
+	}
+}

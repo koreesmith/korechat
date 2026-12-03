@@ -582,6 +582,16 @@ const msgFp = m =>
 // (handled by seenMsgIds), so the fingerprint may only merge when at least one
 // side lacks one: echo-message reflections, synthetic self-echoes and servers
 // without message-tags.
+// seenMsgIds only needs to remember ids still on screen. Once it has grown
+// well past what the retained messages can account for, rebuild it from them.
+const SEEN_PRUNE_THRESHOLD = 20000;
+function pruneSeenMsgIds(messages, seen, count) {
+  if (count < SEEN_PRUNE_THRESHOLD) return { seen, count };
+  const next = {};
+  Object.values(messages).forEach(list => list.forEach(m => { if (m.id) next[m.id] = true; }));
+  return { seen: next, count: Object.keys(next).length };
+}
+
 const isFpDuplicate = (a, b) => !(a.msgid && b.msgid) && msgFp(a) === msgFp(b);
 
 // ─── Reducer ──────────────────────────────────────────────────────────────────
@@ -590,6 +600,7 @@ const INIT = {
   channels:{}, messages:{}, unread:{},
   activeNet:null, activeChan:{}, myNick:{},
   seenMsgIds:{}, // msgid→true for dedup of server history replay
+  seenCount:0,   // approximate size of seenMsgIds, drives pruning
   replaying:new Set(), // netIds currently in BNC ring buffer replay — suppress unread
   presence:{}, // { [netId]: { [nick]: "online"|"offline" } }
 };
@@ -723,9 +734,15 @@ function reducer(s, a) {
       // (INIT), so "leave unchanged" is equivalent to "zero point". On a mid-session
       // WS reconnect this also correctly preserves the counts the user accumulated
       // before the drop, which isReplaying?0 would have incorrectly wiped.
+      const messagesNext={...s.messages,[k]:msgs};
+      const pruned=pruneSeenMsgIds(
+        messagesNext,
+        a.msg.id ? {...s.seenMsgIds, [a.msg.id]:true} : s.seenMsgIds,
+        s.seenCount+(a.msg.id?1:0));
       return { ...s,
-        messages:   {...s.messages,  [k]:msgs},
-        seenMsgIds: a.msg.id ? {...s.seenMsgIds, [a.msg.id]:true} : s.seenMsgIds,
+        messages:   messagesNext,
+        seenMsgIds: pruned.seen,
+        seenCount:  pruned.count,
         unread:     isReplaying ? s.unread : {...s.unread, [k]:isActive?0:(s.unread[k]||0)+1},
       };
     }
@@ -760,9 +777,12 @@ function reducer(s, a) {
           return td !== 0 ? td : 0;
         })
         .slice(-1000);
+      const messagesNext={...s.messages,[k]:combined};
+      const pruned=pruneSeenMsgIds(messagesNext, newSeen, s.seenCount+fresh.length);
       return { ...s,
-        messages:   {...s.messages,  [k]:combined},
-        seenMsgIds: newSeen,
+        messages:   messagesNext,
+        seenMsgIds: pruned.seen,
+        seenCount:  pruned.count,
       };
     }
     case "REPLAY_START": {
@@ -3878,7 +3898,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     };
 
     fetch(`/api/v1/logs?${params}`, { credentials:"include" })
-      .then(r => (r.ok ? r.json() : null))
+      .then(r => { if (!r.ok) throw new Error(`logs ${r.status}`); return r.json(); })
       .then(data => {
         clearLoading();
         if (!data?.entries?.length) return;
@@ -3899,7 +3919,12 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           conn.send(`CHATHISTORY LATEST ${chan} timestamp=${newestLogTs} 100`);
         }, 200);
       })
-      .catch(() => { clearLoading(); });
+      .catch(() => {
+        // A failed fetch must not mark the channel as loaded, or it would have
+        // no history until a full page reload. Let the next visit retry.
+        clearLoading();
+        loadedHistoryRef.current.delete(key);
+      });
 
     // JOIN/QUIT/PART/KICK/MODE events are filtered from BNC ring buffer replay
     // (no accurate timestamp at replay time) but are persisted in the log DB.
@@ -3959,7 +3984,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     }
 
     fetch(`/api/v1/logs?${params}`, { credentials:"include" })
-      .then(r => (r.ok ? r.json() : null))
+      .then(r => { if (!r.ok) throw new Error(`logs ${r.status}`); return r.json(); })
       .then(data => {
         if (!data?.entries?.length) return;
         const msgs = data.entries.map(e => ({
@@ -3973,7 +3998,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         ensureChan(netId, STATUS_CHAN);
         dispatch({ type:"PREPEND_MSGS", netId, chan:STATUS_CHAN, msgs });
       })
-      .catch(() => {});
+      .catch(() => { loadedHistoryRef.current.delete(key); });
   }, [ensureChan]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── IRC line handler ────────────────────────────────────────────────────────
