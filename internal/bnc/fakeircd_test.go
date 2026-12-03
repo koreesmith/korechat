@@ -21,6 +21,7 @@ type fakeProfile struct {
 	isupport   []string // 005 tokens
 	serverTime bool     // stamp @time and @msgid on relayed messages
 	noMonitor  bool     // answer MONITOR with 421
+	silentCAP  bool     // never answer CAP LS (stalled server)
 	history    map[string][]string
 }
 
@@ -28,7 +29,7 @@ type fakeProfile struct {
 func ergoProfile() fakeProfile {
 	return fakeProfile{
 		name:       "ergo",
-		caps:       []string{"batch", "server-time", "message-tags", "echo-message", "draft/chathistory", "multi-prefix", "sasl"},
+		caps:       []string{"batch", "server-time", "message-tags", "echo-message", "draft/chathistory", "multi-prefix", "sasl", "away-notify", "extended-join", "account-tag", "labeled-response", "userhost-in-names"},
 		isupport:   []string{"CHANTYPES=#", "CASEMAPPING=ascii", "NETWORK=ErgoTest", "MONITOR=100", "CHATHISTORY=100", "PREFIX=(qaohv)~&@%+"},
 		serverTime: true,
 	}
@@ -191,6 +192,9 @@ func (f *fakeIRCd) serve(c net.Conn) {
 			}
 			switch strings.ToUpper(fields[1]) {
 			case "LS":
+				if f.profile.silentCAP {
+					break
+				}
 				if f.profile.noCAP {
 					f.Send(":irc.fake 421 * CAP :Unknown command")
 				} else {
