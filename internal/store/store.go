@@ -282,6 +282,18 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v15 (sidebar_ignored): %w", err)
 	}
 
+	// v16: store the server-assigned msgid so every history source can dedup
+	// on a real identifier. The partial unique index leaves rows without a
+	// msgid under the v14 content key. Idempotent and cheap: the column add
+	// is metadata only and the partial index starts empty.
+	if _, err := s.db.Exec(`
+		ALTER TABLE message_logs ADD COLUMN IF NOT EXISTS msgid TEXT NOT NULL DEFAULT '';
+		CREATE UNIQUE INDEX IF NOT EXISTS message_logs_msgid
+		  ON message_logs(user_id, network_id, msgid) WHERE msgid <> ''
+	`); err != nil {
+		return fmt.Errorf("migrate v16 (message_logs_msgid): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
