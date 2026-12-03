@@ -184,3 +184,82 @@ func TestStampReceiveTime(t *testing.T) {
 		t.Errorf("stamping must be idempotent: %q vs %q", again, tagged)
 	}
 }
+
+func TestDMPartner(t *testing.T) {
+	cases := []struct {
+		line, own, want string
+	}{
+		{":Bob!b@h PRIVMSG alice :hi", "alice", "bob"},
+		{"@time=2026-01-01T00:00:00Z :Bob!b@h NOTICE alice :hi", "alice", "bob"},
+		{":alice!a@h PRIVMSG Bob :echo", "Alice", "bob"},
+		{":irc.test NOTICE alice :server notice", "alice", ""},
+		{":Bob!b@h PRIVMSG #chan :hi", "alice", ""},
+		{":Bob!b@h JOIN #chan", "alice", ""},
+		{":Bob!b@h PRIVMSG * :hi", "alice", ""},
+	}
+	for _, tc := range cases {
+		if got := dmPartner(tc.line, tc.own); got != tc.want {
+			t.Errorf("dmPartner(%q, %q) = %q, want %q", tc.line, tc.own, got, tc.want)
+		}
+	}
+}
+
+func TestBuffer_DMsGetOwnBufferAndSurviveServerNoise(t *testing.T) {
+	c := makeTestConn("alice", "alice", "u1")
+	c.currentNick = "alice"
+
+	c.buffer(":Bob!b@h PRIVMSG alice :hello")
+	c.buffer(":alice!a@korechat PRIVMSG Bob :hi back")
+	for i := 0; i < BufferSize+10; i++ {
+		c.buffer(fmt.Sprintf(":irc.test 372 alice :motd %d", i))
+	}
+
+	got := collectReplay(c)
+
+	var dm int
+	for _, l := range got {
+		if strings.Contains(l, "PRIVMSG alice :hello") || strings.Contains(l, "PRIVMSG Bob :hi back") {
+			dm++
+		}
+	}
+	if dm != 2 {
+		t.Fatalf("replayed %d DM lines, want 2 (server noise must not evict them)", dm)
+	}
+	if c.buffers[dmKeyPrefix+"bob"] == nil {
+		t.Errorf("expected a dm:bob buffer, have %v", func() []string {
+			var k []string
+			for key := range c.buffers {
+				k = append(k, key)
+			}
+			return k
+		}())
+	}
+}
+
+func TestBuffer_DMBuffersGetNoPostgresQuery(t *testing.T) {
+	c := makeTestConn("alice", "alice", "u1")
+	c.currentNick = "alice"
+	c.buffer(":Bob!b@h PRIVMSG alice :hello")
+	c.replayFn = func(_, _, ch string, _ time.Time, _ int) ([]string, error) {
+		t.Errorf("unexpected postgres query for %q", ch)
+		return nil, nil
+	}
+	collectReplay(c)
+}
+
+func TestIsSensitiveDM(t *testing.T) {
+	for _, tc := range [][2]string{
+		{"NickServ", "hello"}, {"ChanServ", "op me"}, {"Q", "x"},
+		{"bob", "IDENTIFY pw"}, {"bob", "login pw"},
+	} {
+		if !isSensitiveDM(tc[0], tc[1]) {
+			t.Errorf("isSensitiveDM(%q, %q) = false, want true", tc[0], tc[1])
+		}
+	}
+	if isSensitiveDM("bob", "lunch at noon?") {
+		t.Error("ordinary DM flagged as sensitive")
+	}
+	if isSensitiveDM("bob", "") {
+		t.Error("empty DM flagged as sensitive")
+	}
+}

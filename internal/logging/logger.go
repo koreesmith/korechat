@@ -26,6 +26,15 @@ type Entry struct {
 	Text        string    `json:"text"`
 	Timestamp   time.Time `json:"timestamp"`
 	MsgID       string    `json:"msgid"` // server-assigned IRCv3 msgid, "" when the server sent none
+	// Target is the lowercased conversation partner for direct messages (the
+	// other party, whether we sent or received), "" for channel and server
+	// traffic. It lets DM history be queried by exact conversation.
+	Target string `json:"target"`
+
+	// Set by parseIRCLine for non-channel PRIVMSG/NOTICE, resolved to Target
+	// by Log once the connection's own nick is known.
+	dmRecipient string
+	fromUser    bool
 }
 
 // Settings holds per-user logging preferences.
@@ -102,12 +111,15 @@ func (l *Logger) cachedSettings(userID string) (*Settings, error) {
 // ─── Writing ──────────────────────────────────────────────────────────────────
 
 // Log parses and persists a raw IRC line if logging is enabled for userID.
-func (l *Logger) Log(userID, networkID, networkName, rawLine string) {
+// ownNick is the connection's current nick; it tells incoming direct messages
+// (partner is the sender) from our own echoed ones (partner is the recipient).
+func (l *Logger) Log(userID, networkID, networkName, ownNick, rawLine string) {
 	e := parseIRCLine(rawLine, networkID, networkName)
 	if e == nil {
 		return
 	}
 	e.UserID = userID
+	e.resolveTarget(ownNick)
 
 	s, err := l.cachedSettings(userID)
 	if err != nil || !s.Enabled {
@@ -126,6 +138,18 @@ func (l *Logger) Log(userID, networkID, networkName, rawLine string) {
 	}
 }
 
+// resolveTarget sets Target for user-to-user direct messages.
+func (e *Entry) resolveTarget(ownNick string) {
+	if !e.fromUser || e.dmRecipient == "" || e.dmRecipient == "*" {
+		return
+	}
+	if strings.EqualFold(e.Nick, ownNick) {
+		e.Target = strings.ToLower(e.dmRecipient)
+	} else {
+		e.Target = strings.ToLower(e.Nick)
+	}
+}
+
 // ─── Querying ─────────────────────────────────────────────────────────────────
 
 type QueryParams struct {
@@ -138,6 +162,7 @@ type QueryParams struct {
 	DateTo     time.Time
 	Limit      int
 	Offset     int
+	Conversation   string // exact DM partner (case-insensitive); implies channel=""
 	Ascending      bool // if true, return oldest-first (for history display)
 	ServerOnly     bool // if true, return only entries with channel="" (server/DM NOTICEs)
 	MembershipOnly bool // if true, filter for JOIN/PART/QUIT/KICK/MODE only
@@ -169,7 +194,7 @@ func (l *Logger) Query(userID string, p QueryParams) (*QueryResult, error) {
 		orderDir = "ASC"
 	}
 	q := fmt.Sprintf(`
-		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid
+		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target
 		FROM message_logs WHERE %s
 		ORDER BY timestamp %s
 		LIMIT $%d OFFSET $%d`, where, orderDir, len(args)-1, len(args))
@@ -184,7 +209,7 @@ func (l *Logger) Query(userID string, p QueryParams) (*QueryResult, error) {
 	for rows.Next() {
 		e := &Entry{}
 		if err := rows.Scan(&e.ID, &e.UserID, &e.NetworkID, &e.NetworkName,
-			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID); err != nil {
+			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target); err != nil {
 			return nil, err
 		}
 		entries = append(entries, e)
@@ -202,7 +227,7 @@ func (l *Logger) QueryAll(userID string, p QueryParams) ([]*Entry, error) {
 	where, args := l.buildWhere(userID, p)
 	args = append(args, p.Limit, p.Offset)
 	q := fmt.Sprintf(`
-		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid
+		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target
 		FROM message_logs WHERE %s
 		ORDER BY timestamp ASC
 		LIMIT $%d OFFSET $%d`, where, len(args)-1, len(args))
@@ -217,7 +242,7 @@ func (l *Logger) QueryAll(userID string, p QueryParams) ([]*Entry, error) {
 	for rows.Next() {
 		e := &Entry{}
 		if err := rows.Scan(&e.ID, &e.UserID, &e.NetworkID, &e.NetworkName,
-			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID); err != nil {
+			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target); err != nil {
 			return nil, err
 		}
 		entries = append(entries, e)
@@ -458,6 +483,9 @@ func parseIRCLine(raw, networkID, networkName string) *Entry {
 		text := params[1]
 		if strings.HasPrefix(target, "#") || strings.HasPrefix(target, "&") {
 			e.Channel = target
+		} else {
+			e.dmRecipient = target
+			e.fromUser = strings.Contains(prefix, "!")
 		}
 		e.Text = text
 
@@ -558,8 +586,13 @@ func (l *Logger) buildWhere(userID string, p QueryParams) (string, []interface{}
 	if p.NetworkID != "" {
 		add("network_id = $%d", p.NetworkID)
 	}
-	if p.ServerOnly {
-		conds = append(conds, "channel = ''")
+	if p.Conversation != "" {
+		add("target = lower($%d)", p.Conversation)
+	} else if p.ServerOnly {
+		// Status window: server notices only. Direct messages (target set)
+		// and membership rows such as QUIT, which have no channel, are not
+		// server output.
+		conds = append(conds, "channel = '' AND target = '' AND type IN ('PRIVMSG','NOTICE')")
 	} else if p.Channel != "" {
 		add("lower(channel) = lower($%d)", p.Channel)
 	}

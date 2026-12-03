@@ -34,7 +34,7 @@ func captureConn(c *Conn) (logged, fanned *[]string) {
 	logged = &[]string{}
 	fanned = &[]string{}
 
-	c.logFn = func(_, _, _, rawLine string) {
+	c.logFn = func(_, _, _, _, rawLine string) {
 		*logged = append(*logged, rawLine)
 	}
 
@@ -99,17 +99,35 @@ func TestSelfEcho_ChannelNotice(t *testing.T) {
 	}
 }
 
-func TestSelfEcho_SkipsDM(t *testing.T) {
+func TestSelfEcho_PersistsDM(t *testing.T) {
 	c := makeTestConn("Alice", "alice", "uid-1")
 	logged, fanned := captureConn(c)
 
 	c.selfEcho("PRIVMSG Bob :private message")
 
-	if len(*logged) != 0 {
-		t.Errorf("DM should not be logged, got: %v", *logged)
+	if len(*logged) != 1 || len(*fanned) != 1 {
+		t.Fatalf("DM should be logged and fanned once, got logged=%d fanned=%d", len(*logged), len(*fanned))
 	}
-	if len(*fanned) != 0 {
-		t.Errorf("DM should not be fanned, got: %v", *fanned)
+	if !strings.Contains((*logged)[0], "PRIVMSG Bob :private message") {
+		t.Errorf("unexpected line: %q", (*logged)[0])
+	}
+}
+
+func TestSelfEcho_SkipsCredentialDMs(t *testing.T) {
+	c := makeTestConn("Alice", "alice", "uid-1")
+	logged, fanned := captureConn(c)
+
+	for _, cmd := range []string{
+		"PRIVMSG NickServ :IDENTIFY hunter2",
+		"PRIVMSG nickserv@services.int :identify hunter2",
+		"PRIVMSG Bob :login hunter2",
+		"PRIVMSG Q :AUTH me hunter2",
+	} {
+		c.selfEcho(cmd)
+	}
+
+	if len(*logged) != 0 || len(*fanned) != 0 {
+		t.Errorf("credential DMs must not be logged or fanned: logged=%v fanned=%v", *logged, *fanned)
 	}
 }
 

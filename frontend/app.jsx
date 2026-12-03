@@ -3858,7 +3858,9 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       order: "desc",
     });
     if (isChannel) params.set("channel", chan);
-    else if (isDM)  params.set("nick", chan);
+    // Direct messages: exact conversation match, so your own messages are
+    // included and "bob" no longer matches "bobby".
+    else if (isDM)  params.set("conversation", chan);
     // Fetch only entries that are strictly older than what we already have.
     if (oldestExisting !== null) {
       params.set("date_to_iso", new Date(oldestExisting).toISOString());

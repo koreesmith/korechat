@@ -780,11 +780,12 @@ func (a *API) QueryLogs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
 	p := logging.QueryParams{
-		NetworkID: q.Get("network_id"),
-		Channel:   q.Get("channel"),
-		Nick:      q.Get("nick"),
-		Search:    q.Get("search"),
-		MsgType:   q.Get("type"),
+		NetworkID:    q.Get("network_id"),
+		Channel:      q.Get("channel"),
+		Nick:         q.Get("nick"),
+		Search:       q.Get("search"),
+		MsgType:      q.Get("type"),
+		Conversation: q.Get("conversation"),
 	}
 	if v := q.Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
