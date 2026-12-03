@@ -221,9 +221,11 @@ func (m *Manager) startConn(n *networks.Network) {
 
 	if hadOld {
 		old.Stop()
-		// Give the old goroutine a moment to unwind before we dial again,
-		// avoiding races where both goroutines try to use the same network slot.
-		time.Sleep(200 * time.Millisecond)
+		// Wait for the old goroutines to unwind so two connections never
+		// share the network slot.
+		if !old.Wait(5 * time.Second) {
+			log.Printf("bnc: old connection for network %s did not stop within 5s", n.Name)
+		}
 	}
 
 	c.Start()

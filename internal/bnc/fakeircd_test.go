@@ -22,6 +22,7 @@ type fakeProfile struct {
 	serverTime bool     // stamp @time and @msgid on relayed messages
 	noMonitor  bool     // answer MONITOR with 421
 	silentCAP  bool     // never answer CAP LS (stalled server)
+	reject     string   // numeric sent instead of 001 (e.g. "464"), then the connection closes
 	history    map[string][]string
 }
 
@@ -66,6 +67,7 @@ type fakeIRCd struct {
 	received []string
 	acked    map[string]bool
 	msgSeq   int
+	accepts  int
 }
 
 func startFakeIRCd(t *testing.T, p fakeProfile) *fakeIRCd {
@@ -100,6 +102,7 @@ func (f *fakeIRCd) accept() {
 		}
 		f.mu.Lock()
 		f.conn = c
+		f.accepts++
 		f.received = nil
 		f.acked = map[string]bool{}
 		f.mu.Unlock()
@@ -115,6 +118,13 @@ func (f *fakeIRCd) Send(line string) {
 	if c != nil {
 		fmt.Fprintf(c, "%s\r\n", line)
 	}
+}
+
+// Accepts returns how many connections the server has accepted.
+func (f *fakeIRCd) Accepts() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.accepts
 }
 
 // Received returns every line the client has sent on the current connection.
@@ -169,6 +179,12 @@ func (f *fakeIRCd) serve(c net.Conn) {
 			return
 		}
 		registered = true
+		if f.profile.reject != "" {
+			f.Send(fmt.Sprintf(":irc.fake %s %s :rejected by fake server", f.profile.reject, nick))
+			time.Sleep(50 * time.Millisecond)
+			c.Close()
+			return
+		}
 		f.Send(fmt.Sprintf(":irc.fake 001 %s :Welcome to the fake network", nick))
 		f.Send(fmt.Sprintf(":irc.fake 002 %s :Your host is irc.fake", nick))
 		f.Send(fmt.Sprintf(":irc.fake 003 %s :This server was created today", nick))
