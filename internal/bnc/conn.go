@@ -109,7 +109,7 @@ func (r *RingBuffer) Lines() []string {
 
 // LogFunc is called for every loggable incoming IRC line.
 // userID is the owner of the network.
-type LogFunc func(userID, networkID, networkName, rawLine string)
+type LogFunc func(userID, networkID, networkName, ownNick, rawLine string)
 
 // ReplayFunc fetches historical IRC lines from persistent storage to fill
 // gaps not covered by the in-memory ring buffer. Returns raw IRC lines in
@@ -365,6 +365,20 @@ func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
 		}
 	}
 
+	// Direct message conversations: replay the newest lines from each buffer.
+	// No Postgres top-up here; opening a conversation loads its history from
+	// the log by conversation.
+	for key, buf := range c.buffers {
+		if !strings.HasPrefix(key, dmKeyPrefix) || buf == nil {
+			continue
+		}
+		lines := buf.Lines()
+		if len(lines) > ReplayLinesPerChannel {
+			lines = lines[len(lines)-ReplayLinesPerChannel:]
+		}
+		replay = append(replay, lines...)
+	}
+
 	c.mu.Unlock()
 
 	// ── Phase 2: send replay WITHOUT holding the lock ─────────────────────────
@@ -443,7 +457,7 @@ func (c *Conn) replayChannels() []string {
 	seen := make(map[string]bool, len(c.buffers)+len(c.joinedChans))
 	out := make([]string, 0, len(c.buffers)+len(c.joinedChans))
 	for name, buf := range c.buffers {
-		if name == "__server__" || buf == nil {
+		if name == "__server__" || strings.HasPrefix(name, dmKeyPrefix) || buf == nil {
 			continue
 		}
 		seen[strings.ToLower(name)] = true
@@ -541,7 +555,7 @@ func (c *Conn) Send(line string) {
 	}
 }
 
-// selfEcho synthesises an incoming IRC line for an outgoing channel PRIVMSG or
+// selfEcho synthesises an incoming IRC line for an outgoing PRIVMSG or
 // NOTICE and feeds it through the buffer/fanOut/log pipeline. Only called when
 // the server has not negotiated echo-message, to ensure sent messages are
 // persisted and replayed on reconnect.
@@ -565,9 +579,14 @@ func (c *Conn) selfEcho(bare string) {
 	}
 	target := rest[:sp]
 
-	// Only handle channel messages; DM persistence is tracked separately.
-	if !strings.HasPrefix(target, "#") && !strings.HasPrefix(target, "&") {
-		return
+	// Direct messages are persisted too, keyed to the conversation partner.
+	// Anything that could carry a credential is never echoed, buffered or
+	// logged: services targets and identify-style commands.
+	if !isChannelName(target) {
+		text := strings.TrimPrefix(rest[sp+1:], ":")
+		if isSensitiveDM(target, text) {
+			return
+		}
 	}
 
 	c.mu.Lock()
@@ -584,7 +603,7 @@ func (c *Conn) selfEcho(bare string) {
 	c.buffer(synthetic)
 	c.fanOut(synthetic)
 	if c.logFn != nil && c.net.UserID != "" {
-		c.logFn(c.net.UserID, c.net.ID, c.net.Name, synthetic)
+		c.logFn(c.net.UserID, c.net.ID, c.net.Name, nick, synthetic)
 	}
 }
 
@@ -814,7 +833,7 @@ func (c *Conn) readLoop(tc net.Conn) {
 			// unique-dedup key.  Live-traffic events (outside a batch) are
 			// always logged regardless of type.
 			if !inHistoryBatch || isChatHistoryText(line) {
-				c.logFn(c.net.UserID, c.net.ID, c.net.Name, line)
+				c.logFn(c.net.UserID, c.net.ID, c.net.Name, c.nickNow(), line)
 			}
 		}
 	}
@@ -1309,7 +1328,8 @@ func (c *Conn) intercept(line string) {
 }
 
 // buffer stores a line in the appropriate ring buffer.
-// Channel messages go to the channel buffer; everything else to __server__.
+// Channel messages go to the channel buffer, direct messages to a per
+// conversation buffer and everything else to __server__.
 // Membership events (JOIN/PART/QUIT/KICK/MODE) are not buffered — they are
 // ephemeral state changes that have no value when replayed. Replaying them
 // causes phantom join/mode events on every browser reconnect with misleading
@@ -1329,11 +1349,85 @@ func (c *Conn) buffer(line string) {
 	key := "__server__"
 	if chan_ != "" {
 		key = chan_
+	} else if partner := dmPartner(line, c.currentNick); partner != "" {
+		// Direct messages get their own buffer per conversation so server
+		// noise cannot evict them and the 001 reset of __server__ keeps them.
+		key = dmKeyPrefix + partner
 	}
 	if c.buffers[key] == nil {
 		c.buffers[key] = newRingBuffer(BufferSize)
 	}
 	c.buffers[key].Push(line)
+}
+
+// nickNow returns the nick currently in use on this connection.
+func (c *Conn) nickNow() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.currentNick
+}
+
+// isChannelName reports whether target names a channel. KC-83 replaces the
+// hardcoded prefixes with the network's CHANTYPES.
+func isChannelName(target string) bool {
+	return strings.HasPrefix(target, "#") || strings.HasPrefix(target, "&")
+}
+
+// dmKeyPrefix marks ring buffer keys that hold a direct message conversation.
+// Channel names never start with it.
+const dmKeyPrefix = "dm:"
+
+// dmPartner returns the lowercased conversation partner of a user-to-user
+// PRIVMSG or NOTICE line: the sender for incoming messages, the target for
+// our own (echoed) messages. Returns "" for channel messages, server notices
+// (prefix without a user host) and everything else.
+func dmPartner(line, own string) string {
+	if strings.HasPrefix(line, "@") {
+		sp := strings.Index(line, " ")
+		if sp < 0 {
+			return ""
+		}
+		line = strings.TrimLeft(line[sp+1:], " ")
+	}
+	if !strings.HasPrefix(line, ":") {
+		return ""
+	}
+	parts := strings.SplitN(line[1:], " ", 4)
+	if len(parts) < 3 {
+		return ""
+	}
+	prefix, cmd, target := parts[0], strings.ToUpper(parts[1]), parts[2]
+	if cmd != "PRIVMSG" && cmd != "NOTICE" {
+		return ""
+	}
+	bang := strings.Index(prefix, "!")
+	if bang <= 0 || isChannelName(target) || target == "*" {
+		return ""
+	}
+	sender := prefix[:bang]
+	if strings.EqualFold(sender, own) {
+		return strings.ToLower(target)
+	}
+	return strings.ToLower(sender)
+}
+
+// isSensitiveDM reports whether an outgoing direct message may carry a
+// credential and so must not be echoed, buffered or logged.
+func isSensitiveDM(target, text string) bool {
+	t := strings.ToLower(target)
+	if strings.HasSuffix(t, "serv") || t == "q" || t == "x" || t == "l" {
+		return true
+	}
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return false
+	}
+	switch strings.ToUpper(fields[0]) {
+	case "IDENTIFY", "ID", "LOGIN", "AUTH", "REGISTER", "GHOST", "RECOVER",
+		"RELEASE", "REGAIN", "OPER", "PASS", "PASSWORD", "SENDPASS", "GROUP":
+		return true
+	}
+	return false
 }
 
 // fanOut sends a line to all current subscribers.

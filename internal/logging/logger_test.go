@@ -45,3 +45,25 @@ func TestToRawLineUsesRealMsgID(t *testing.T) {
 		t.Errorf("want log-42 fallback, got %q", got)
 	}
 }
+
+func TestResolveTargetForDirectMessages(t *testing.T) {
+	cases := []struct {
+		name, raw, own, want string
+	}{
+		{"incoming", ":Bob!b@h PRIVMSG alice :hi", "alice", "bob"},
+		{"outgoing echo", ":Alice!a@h PRIVMSG Bob :hi", "alice", "bob"},
+		{"server notice", ":irc.test NOTICE alice :welcome", "alice", ""},
+		{"channel", ":Bob!b@h PRIVMSG #c :hi", "alice", ""},
+		{"quit", ":Bob!b@h QUIT :bye", "alice", ""},
+	}
+	for _, tc := range cases {
+		e := parseIRCLine(tc.raw, "n", "N")
+		if e == nil {
+			t.Fatalf("%s: nil entry", tc.name)
+		}
+		e.resolveTarget(tc.own)
+		if e.Target != tc.want {
+			t.Errorf("%s: Target = %q, want %q", tc.name, e.Target, tc.want)
+		}
+	}
+}

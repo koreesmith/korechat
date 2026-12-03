@@ -294,6 +294,29 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v16 (message_logs_msgid): %w", err)
 	}
 
+	// v17: conversation partner for direct messages, so DM history can be
+	// queried by exact conversation. Best-effort one-shot backfill: user
+	// traffic with no channel is attributed to the sender's nick (all that
+	// older rows recorded). Server notices carry a dotted server name and are
+	// left with an empty target so they stay in the status window.
+	if applied, err := s.migrationApplied(17); err != nil {
+		return err
+	} else if !applied {
+		if _, err := s.db.Exec(`
+			ALTER TABLE message_logs ADD COLUMN IF NOT EXISTS target TEXT NOT NULL DEFAULT '';
+			CREATE INDEX IF NOT EXISTS message_logs_target
+			  ON message_logs(user_id, network_id, target, timestamp DESC) WHERE target <> '';
+			UPDATE message_logs SET target = lower(nick)
+			 WHERE channel = '' AND target = '' AND type IN ('PRIVMSG','NOTICE')
+			   AND nick <> '' AND position('.' in nick) = 0
+		`); err != nil {
+			return fmt.Errorf("migrate v17 (message_logs_target): %w", err)
+		}
+		if err := s.markMigrationApplied(17); err != nil {
+			return fmt.Errorf("migrate v17: mark applied: %w", err)
+		}
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
