@@ -25,12 +25,15 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"log"
 	"net"
+	"math/rand"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/koree/korechat/internal/networks"
 )
@@ -47,7 +50,10 @@ const (
 	// over REST. Keeping the replay bounded means a user in many busy channels
 	// cannot overflow the websocket send queue.
 	ReplayLinesPerChannel = 500
-	maxBackoff            = 30 * time.Second // cap at 30s so reconnect is prompt
+	maxBackoff            = 30 * time.Second // cap for the first few failures so reconnect is prompt
+	maxBackoffRepeated    = 5 * time.Minute  // cap once a server keeps refusing us
+	repeatedFailures      = 5                // failures before the longer cap applies
+	maxLineBytes          = 16384            // IRCv3 allows 8191 of tags plus 512 of body; leave headroom
 	initialBackoff        = 2 * time.Second
 )
 
@@ -150,6 +156,10 @@ type Conn struct {
 	// reconnect
 	backoff    time.Duration
 	retryCount int // number of reconnect attempts since last successful connect
+	fatal      bool // registration failed in a way retrying cannot fix (bad password, ban)
+	started    bool
+	doneCh     chan struct{} // closed when connectLoop has returned
+	altTried   bool          // the alternate nick was used after ERR_ERRONEUSNICKNAME
 
 	// keepalive tracking
 	lastPong time.Time
@@ -197,6 +207,7 @@ func newConn(n *networks.Network, store *networks.Store, mgr *Manager, logFn Log
 		buffers:     make(map[string]*RingBuffer),
 		subs:        make(map[string]*subscriber),
 		stopCh:      make(chan struct{}),
+		doneCh:      make(chan struct{}),
 		currentNick: n.Nick,
 		backoff:     initialBackoff,
 		lastPong:    time.Now(),
@@ -210,7 +221,30 @@ func newConn(n *networks.Network, store *networks.Store, mgr *Manager, logFn Log
 // Start launches the upstream connection in the background.
 // Called once by the Manager when the network is added.
 func (c *Conn) Start() {
-	go c.connectLoop()
+	c.mu.Lock()
+	c.started = true
+	c.mu.Unlock()
+	go func() {
+		defer close(c.doneCh)
+		c.connectLoop()
+	}()
+}
+
+// Wait blocks until the connect loop has fully unwound after Stop, or the
+// timeout passes. It returns true when the loop is gone (or never started).
+func (c *Conn) Wait(timeout time.Duration) bool {
+	c.mu.Lock()
+	started := c.started
+	c.mu.Unlock()
+	if !started {
+		return true
+	}
+	select {
+	case <-c.doneCh:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 // Stop shuts down the connection permanently (no reconnect).
@@ -633,6 +667,91 @@ func (c *Conn) selfEcho(bare string) {
 
 // ─── Internal ─────────────────────────────────────────────────────────────────
 
+// nextBackoff doubles the delay, capped at maxBackoff for the first few
+// failures and at maxBackoffRepeated after that.
+func nextBackoff(cur time.Duration, failures int) time.Duration {
+	limit := maxBackoff
+	if failures >= repeatedFailures {
+		limit = maxBackoffRepeated
+	}
+	next := cur * 2
+	if next > limit {
+		next = limit
+	}
+	return next
+}
+
+// jitter spreads reconnects by up to +/-20% so many networks (or a flapping
+// one) do not retry in lockstep and trip "reconnecting too fast" throttles.
+func jitter(d time.Duration) time.Duration {
+	if d <= 0 {
+		return d
+	}
+	spread := int64(d) / 5
+	return d - time.Duration(spread) + time.Duration(rand.Int63n(2*spread+1))
+}
+
+// readIRCLine reads one line of at most max bytes without its line ending.
+// A longer line is consumed to its end and reported as tooLong so the caller
+// can skip it instead of dropping the connection. Invalid UTF-8 is decoded as
+// Latin-1, the usual legacy encoding on older networks.
+func readIRCLine(r *bufio.Reader, max int) (line string, tooLong bool, err error) {
+	var buf []byte
+	for {
+		chunk, isPrefix, rerr := r.ReadLine()
+		if rerr != nil {
+			return "", false, rerr
+		}
+		if !tooLong {
+			if len(buf)+len(chunk) > max {
+				tooLong = true
+				buf = nil
+			} else {
+				buf = append(buf, chunk...)
+			}
+		}
+		if !isPrefix {
+			if tooLong {
+				return "", true, nil
+			}
+			return decodeIRC(buf), false, nil
+		}
+	}
+}
+
+// decodeIRC returns b as a valid UTF-8 string.
+func decodeIRC(b []byte) string {
+	if utf8.Valid(b) {
+		return string(b)
+	}
+	runes := make([]rune, len(b))
+	for i, x := range b {
+		runes[i] = rune(x)
+	}
+	return string(runes)
+}
+
+func (c *Conn) isRegistered() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.connected
+}
+
+// failRegistration marks a failure that retrying cannot fix: the connection
+// stays down and the user is told why.
+func (c *Conn) failRegistration(msg string) {
+	c.mu.Lock()
+	c.fatal = true
+	tc := c.tcpConn
+	c.mu.Unlock()
+	log.Printf("bnc[%s]: fatal: %s", c.net.ID, msg)
+	c.notice("⚠ " + msg + ". Not retrying; fix the network settings and reconnect.")
+	c.store.SetStatus(c.net.ID, networks.StatusError, msg)
+	if tc != nil {
+		tc.Close()
+	}
+}
+
 func (c *Conn) connectLoop() {
 	for {
 		c.mu.Lock()
@@ -651,9 +770,15 @@ func (c *Conn) connectLoop() {
 			c.mu.Unlock()
 			return
 		}
+		if c.fatal {
+			// Retrying cannot help (bad password, banned). Stay down until the
+			// user edits the network, which starts a fresh Conn.
+			c.mu.Unlock()
+			return
+		}
 		c.retryCount++
 		retry := c.retryCount
-		backoff := c.backoff
+		backoff := jitter(c.backoff)
 		c.mu.Unlock()
 
 		// Exponential backoff
@@ -669,10 +794,7 @@ func (c *Conn) connectLoop() {
 		}
 
 		c.mu.Lock()
-		c.backoff *= 2
-		if c.backoff > maxBackoff {
-			c.backoff = maxBackoff
-		}
+		c.backoff = nextBackoff(c.backoff, c.retryCount)
 		c.mu.Unlock()
 	}
 }
@@ -800,8 +922,7 @@ func (c *Conn) readLoop(tc net.Conn) {
 	}()
 	defer close(kaStop)
 
-	scanner := bufio.NewScanner(tc)
-	scanner.Buffer(make([]byte, 8192), 8192)
+	reader := bufio.NewReaderSize(tc, 4096)
 
 	// Track active chathistory BATCH IDs so we can suppress re-logging of
 	// messages the server sends in response to our CHATHISTORY request.
@@ -809,7 +930,8 @@ func (c *Conn) readLoop(tc net.Conn) {
 	// logging them again on every reconnect/rejoin multiplies DB entries.
 	chathistoryBatches := make(map[string]bool)
 
-	for scanner.Scan() {
+	var readErr error
+	for {
 		select {
 		case <-c.stopCh:
 			tc.Close()
@@ -817,7 +939,15 @@ func (c *Conn) readLoop(tc net.Conn) {
 		default:
 		}
 
-		line := scanner.Text()
+		line, tooLong, err := readIRCLine(reader, maxLineBytes)
+		if err != nil {
+			readErr = err
+			break
+		}
+		if tooLong {
+			log.Printf("bnc[%s]: skipped an oversized line (over %d bytes)", c.net.ID, maxLineBytes)
+			continue
+		}
 		// Raw receive log — redact AUTHENTICATE credential lines
 		if c.ircDebug {
 			logLine := line
@@ -878,7 +1008,7 @@ func (c *Conn) readLoop(tc net.Conn) {
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
+	if err := readErr; err != nil && err != io.EOF {
 		msg := fmt.Sprintf("Connection to %s lost: %v", c.net.Name, err)
 		log.Printf("bnc[%s]: %s", c.net.ID, msg)
 		c.store.SetStatus(c.net.ID, networks.StatusError, msg)
@@ -1290,8 +1420,48 @@ func (c *Conn) intercept(line string) {
 			}
 		}()
 
-	case "433":
-		// ERR_NICKNAMEINUSE
+	case "464", "465":
+		// ERR_PASSWDMISMATCH / ERR_YOUREBANNEDCREEP: reconnecting will fail
+		// the same way and risks a longer ban, so stop and say why.
+		msg := "Server rejected the connection password"
+		if cmd == "465" {
+			msg = "Banned from this server"
+		}
+		if t := strings.TrimPrefix(parts[len(parts)-1], ":"); len(parts) > idx+1 && t != "" {
+			msg += ": " + t
+		}
+		c.failRegistration(msg)
+
+	case "432":
+		// ERR_ERRONEUSNICKNAME: the nick has characters or a length the server
+		// refuses. Try the alternate nick once, then give up. After
+		// registration it is just the answer to a /nick the user typed.
+		if c.isRegistered() {
+			break
+		}
+		c.mu.Lock()
+		tried := c.altTried
+		c.altTried = true
+		alt := c.net.AltNick
+		c.mu.Unlock()
+		if tried || alt == "" {
+			c.failRegistration("Server refused the nickname " + c.net.Nick)
+			break
+		}
+		c.mu.Lock()
+		c.currentNick = alt
+		c.mu.Unlock()
+		c.notice("⚠ Nickname refused, trying " + alt)
+		c.sendRaw("NICK " + alt)
+
+	case "433", "436", "437":
+		// ERR_NICKNAMEINUSE, ERR_NICKCOLLISION, ERR_UNAVAILRESOURCE
+		// 437 is also the reply to joining a channel that is temporarily
+		// unavailable, so 436/437 only mean "pick another nick" during
+		// registration.
+		if cmd != "433" && c.isRegistered() {
+			break
+		}
 		c.mu.Lock()
 		c.nickRetries++
 		retries := c.nickRetries
