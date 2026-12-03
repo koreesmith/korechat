@@ -35,7 +35,14 @@ const (
 	pongWait       = 24 * time.Hour
 	pingPeriod     = 50 * time.Second
 	maxMessageSize = 8192
-	sendBufSize    = 8192 // must absorb full ring buffer replay (500 lines × N channels)
+	sendBufSize    = 8192 // live-traffic queue; replay applies backpressure instead of filling it
+	// replayHighWater is how full the send queue may get during the initial
+	// replay. The remainder is headroom for live lines, which are never allowed
+	// to block the upstream read loop and are dropped if the queue is full.
+	replayHighWater = sendBufSize / 2
+	// replayStallTimeout aborts a replay whose client has stopped draining.
+	replayStallTimeout = 30 * time.Second
+	replayPollInterval = 2 * time.Millisecond
 )
 
 var upgrader = websocket.Upgrader{
@@ -185,6 +192,35 @@ type bncSession struct {
 	conn      *websocket.Conn
 	sendCh    chan string
 	mgr       *bnc.Manager
+	// writerDone is closed when writePump exits, so a blocked replay can stop.
+	writerDone chan struct{}
+}
+
+// sendWithBackpressure queues line on sendCh, waiting while the queue is above
+// replayHighWater. It returns false if the session ends, the writer exits, or
+// no progress is made for replayStallTimeout.
+func sendWithBackpressure(sendCh chan string, done, writerDone <-chan struct{}, line string) bool {
+	deadline := time.Now().Add(replayStallTimeout)
+	for len(sendCh) >= replayHighWater {
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-done:
+			return false
+		case <-writerDone:
+			return false
+		case <-time.After(replayPollInterval):
+		}
+	}
+	select {
+	case sendCh <- line:
+		return true
+	case <-done:
+		return false
+	case <-writerDone:
+		return false
+	}
 }
 
 func (s *Server) runBNCSession(conn *websocket.Conn, id, networkID string, r *http.Request) {
@@ -206,7 +242,17 @@ func (s *Server) runBNCSession(conn *websocket.Conn, id, networkID string, r *ht
 		}
 	}
 
-	sess := &bncSession{id: id, networkID: networkID, conn: conn, sendCh: sendCh, mgr: s.bncMgr}
+	writerDone := make(chan struct{}) // closed when writePump exits (client gone)
+
+	// replayFn delivers the initial replay with backpressure: it waits while the
+	// queue is above replayHighWater instead of dropping, so replay lines and the
+	// replay-done notice always arrive. It gives up (false) if the session ends
+	// or the client stops draining for replayStallTimeout.
+	replayFn := func(line string) bool {
+		return sendWithBackpressure(sendCh, doneCh, writerDone, line)
+	}
+
+	sess := &bncSession{id: id, networkID: networkID, conn: conn, sendCh: sendCh, mgr: s.bncMgr, writerDone: writerDone}
 
 	// writerReady is closed by writePump once it enters its select loop,
 	// guaranteeing it is draining sendCh before Subscribe fires the replay.
@@ -229,7 +275,7 @@ func (s *Server) runBNCSession(conn *websocket.Conn, id, networkID string, r *ht
 		// Wait until writePump is actually running before Subscribe floods sendCh.
 		<-writerReady
 
-		if err := s.bncMgr.Subscribe(networkID, id, sendFn); err != nil {
+		if err := s.bncMgr.Subscribe(networkID, id, sendFn, replayFn); err != nil {
 			log.Printf("ws/bnc: [%s] subscribe to %q failed: %v", id, networkID, err)
 			conn.WriteMessage(websocket.CloseMessage,
 				websocket.FormatCloseMessage(websocket.CloseNormalClosure, err.Error()))
@@ -269,7 +315,13 @@ func (s *bncSession) readPump() {
 
 func (s *bncSession) writePump(ready chan struct{}) {
 	ticker := time.NewTicker(pingPeriod)
-	defer func() { ticker.Stop(); s.conn.Close() }()
+	defer func() {
+		ticker.Stop()
+		s.conn.Close()
+		if s.writerDone != nil {
+			close(s.writerDone)
+		}
+	}()
 	// Signal that we are ready to drain sendCh before entering the select loop.
 	close(ready)
 	for {

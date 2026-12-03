@@ -128,7 +128,7 @@ func (m *Manager) ReconnectNetwork(n *networks.Network) {
 }
 
 // Subscribe attaches a WS session to a network's persistent connection.
-func (m *Manager) Subscribe(networkID, sessionID string, send SendFunc) error {
+func (m *Manager) Subscribe(networkID, sessionID string, send SendFunc, replaySend ReplaySendFunc) error {
 	m.mu.RLock()
 	c, ok := m.conns[networkID]
 	m.mu.RUnlock()
@@ -136,7 +136,7 @@ func (m *Manager) Subscribe(networkID, sessionID string, send SendFunc) error {
 	if !ok {
 		return fmt.Errorf("no BNC connection for network %q", networkID)
 	}
-	c.Subscribe(sessionID, send)
+	c.Subscribe(sessionID, send, replaySend)
 	return nil
 }
 
