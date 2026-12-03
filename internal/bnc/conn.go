@@ -174,6 +174,8 @@ type Conn struct {
 	ackedCaps   map[string]bool // caps we successfully negotiated
 	capQueue    []string        // caps waiting to be REQ'd one at a time
 	capInflight bool            // true when a CAP REQ has been sent but not yet ACK/NAK'd
+	capValues   map[string]string // cap name -> value from CAP LS ("sasl" -> "PLAIN,EXTERNAL")
+	capEnded    bool            // CAP END has been sent (or negotiation is not applicable)
 }
 
 func newConn(n *networks.Network, store *networks.Store, mgr *Manager, logFn LogFunc) *Conn {
@@ -199,6 +201,7 @@ func newConn(n *networks.Network, store *networks.Store, mgr *Manager, logFn Log
 		backoff:     initialBackoff,
 		lastPong:    time.Now(),
 		serverCaps:  make(map[string]bool),
+		capValues:   make(map[string]string),
 		ackedCaps:   make(map[string]bool),
 		recentNicks: make(map[string]time.Time),
 	}
@@ -718,6 +721,8 @@ func (c *Conn) dial() {
 	c.capQueue = nil
 	c.capInflight = false
 	c.serverCaps = make(map[string]bool)
+	c.capValues = make(map[string]string)
+	c.capEnded = false
 	c.ackedCaps = make(map[string]bool)
 	c.mu.Unlock()
 
@@ -725,6 +730,19 @@ func (c *Conn) dial() {
 
 	// IRC registration — always negotiate CAP so we can conditionally use SASL
 	c.sendRaw("CAP LS 302")
+	// A silent server (or a SASL exchange that never completes) must not stall
+	// registration forever.
+	capTimer := time.AfterFunc(capTimeout, func() {
+		c.mu.Lock()
+		stale := c.tcpConn != tc || c.capEnded
+		c.mu.Unlock()
+		if stale {
+			return
+		}
+		log.Printf("bnc[%s]: CAP negotiation timed out after %v, sending CAP END", c.net.ID, capTimeout)
+		c.endCap()
+	})
+	defer capTimer.Stop()
 	if c.net.Password != "" {
 		c.sendRaw("PASS :" + c.net.Password)
 	}
@@ -949,9 +967,10 @@ func (c *Conn) intercept(line string) {
 			// Accumulate advertised caps across multiline responses
 			for _, cap := range strings.Fields(caps) {
 				// Caps may have values: "cap=value" — store just the name
-				name := strings.SplitN(cap, "=", 2)[0]
+				name, val, _ := strings.Cut(cap, "=")
 				c.mu.Lock()
 				c.serverCaps[strings.ToLower(name)] = true
+				c.capValues[strings.ToLower(name)] = val
 				c.mu.Unlock()
 			}
 			if isContinuation {
@@ -966,34 +985,21 @@ func (c *Conn) intercept(line string) {
 			c.mu.Unlock()
 			log.Printf("bnc[%s]: CAP LS final, server advertises: %v", c.net.ID, allCaps)
 
-			// Build request list filtered to caps the server actually advertised.
-			// This avoids bulk NAK → individual retry round trips for unsupported caps.
-			// For chathistory, prefer the draft name if that's what the server uses.
-			desired := []string{
-				"batch",
-				"server-time",
-				"message-tags",
-				"echo-message",
-				"chathistory",
-				"multi-prefix",
-			}
-			if useSASL {
-				desired = append(desired, "sasl")
-			}
+			// Request only caps the server advertised, which avoids a bulk
+			// NAK and individual retries for unsupported ones.
 			c.mu.Lock()
 			serverCapsSnap := make(map[string]bool, len(c.serverCaps))
 			for k, v := range c.serverCaps {
 				serverCapsSnap[k] = v
 			}
 			c.mu.Unlock()
-			var wantCaps []string
-			for _, cap := range desired {
-				if serverCapsSnap[cap] {
-					wantCaps = append(wantCaps, cap)
-				} else if cap == "chathistory" && serverCapsSnap["draft/chathistory"] {
-					// Server uses the draft name — request that instead
-					wantCaps = append(wantCaps, "draft/chathistory")
-				}
+			wantCaps := wantedCaps(serverCapsSnap, useSASL)
+			if len(wantCaps) == 0 {
+				// Nothing we want is on offer. A CAP REQ with an empty list
+				// would wait for an ACK that never comes, so finish at once.
+				log.Printf("bnc[%s]: server offers none of the wanted caps, sending CAP END", c.net.ID)
+				c.endCap()
+				break
 			}
 			log.Printf("bnc[%s]: CAP REQ: %v", c.net.ID, wantCaps)
 			c.sendRaw("CAP REQ :" + strings.Join(wantCaps, " "))
@@ -1002,7 +1008,12 @@ func (c *Conn) intercept(line string) {
 			// Record which caps were granted
 			for _, cap := range strings.Fields(caps) {
 				c.mu.Lock()
-				c.ackedCaps[strings.ToLower(strings.TrimPrefix(cap, "-"))] = true
+				if strings.HasPrefix(cap, "-") {
+					// "-cap" means the capability was disabled, not acquired.
+					delete(c.ackedCaps, strings.ToLower(strings.TrimPrefix(cap, "-")))
+				} else {
+					c.ackedCaps[strings.ToLower(cap)] = true
+				}
 				c.mu.Unlock()
 			}
 			c.mu.Lock()
@@ -1026,14 +1037,7 @@ func (c *Conn) intercept(line string) {
 				// More caps to request — send next one
 				c.sendRaw("CAP REQ :" + nextCap)
 			} else {
-				// Queue empty and nothing inflight — proceed
-				if useSASL && c.hasAckedCap("sasl") {
-					log.Printf("bnc[%s]: CAP negotiation complete, sending AUTHENTICATE %s", c.net.ID, c.net.SASLMechanism)
-					c.sendRaw("AUTHENTICATE " + c.net.SASLMechanism)
-				} else {
-					log.Printf("bnc[%s]: CAP negotiation complete, sending CAP END (no SASL)", c.net.ID)
-					c.sendRaw("CAP END")
-				}
+				c.finishCapNegotiation(useSASL, "")
 			}
 
 		case "NAK":
@@ -1065,15 +1069,43 @@ func (c *Conn) intercept(line string) {
 				if nextCap != "" {
 					c.sendRaw("CAP REQ :" + nextCap)
 				} else {
-					// Nothing left — proceed
-					if useSASL && c.hasAckedCap("sasl") {
-						log.Printf("bnc[%s]: CAP negotiation complete (via NAK), sending AUTHENTICATE %s", c.net.ID, c.net.SASLMechanism)
-						c.sendRaw("AUTHENTICATE " + c.net.SASLMechanism)
-					} else {
-						log.Printf("bnc[%s]: CAP negotiation complete (via NAK), sending CAP END", c.net.ID)
-						c.sendRaw("CAP END")
-					}
+					c.finishCapNegotiation(useSASL, " (via NAK)")
 				}
+			}
+
+		case "NEW":
+			// cap-notify: the server now offers more capabilities. Request the
+			// ones we want and do not already have.
+			newCaps := map[string]bool{}
+			for _, cap := range strings.Fields(caps) {
+				name, val, _ := strings.Cut(cap, "=")
+				name = strings.ToLower(name)
+				c.mu.Lock()
+				c.serverCaps[name] = true
+				c.capValues[name] = val
+				c.mu.Unlock()
+				newCaps[name] = true
+			}
+			var req []string
+			for _, w := range wantedCaps(newCaps, useSASL) {
+				if !c.hasAckedCap(w) && w != "sasl" { // SASL only happens during registration
+					req = append(req, w)
+				}
+			}
+			if len(req) > 0 {
+				log.Printf("bnc[%s]: CAP NEW, requesting %v", c.net.ID, req)
+				c.sendRaw("CAP REQ :" + strings.Join(req, " "))
+			}
+
+		case "DEL":
+			// The server withdrew capabilities; forget them.
+			for _, cap := range strings.Fields(caps) {
+				name := strings.ToLower(strings.SplitN(cap, "=", 2)[0])
+				c.mu.Lock()
+				delete(c.serverCaps, name)
+				delete(c.capValues, name)
+				delete(c.ackedCaps, name)
+				c.mu.Unlock()
 			}
 		}
 
@@ -1108,7 +1140,7 @@ func (c *Conn) intercept(line string) {
 		if !alreadyDone {
 			log.Printf("bnc[%s]: SASL logged in (900)", c.net.ID)
 			c.notice("✓ SASL authentication successful")
-			c.sendRaw("CAP END")
+			c.endCap()
 		}
 
 	case "901": // RPL_LOGGEDOUT — shouldn't happen during connect
@@ -1126,7 +1158,7 @@ func (c *Conn) intercept(line string) {
 				// Some servers send 903 without 900
 				log.Printf("bnc[%s]: SASL success (903)", c.net.ID)
 				c.notice("✓ SASL authentication successful")
-				c.sendRaw("CAP END")
+				c.endCap()
 			} else {
 				log.Printf("bnc[%s]: SASL 903 received (CAP END already sent via 900)", c.net.ID)
 			}
@@ -1138,7 +1170,16 @@ func (c *Conn) intercept(line string) {
 			}
 			log.Printf("bnc[%s]: SASL error %s: %s", c.net.ID, cmd, msg)
 			c.notice(fmt.Sprintf("⚠ SASL failed (%s): %s — connected without authentication", cmd, msg))
-			c.sendRaw("CAP END")
+			c.endCap()
+		}
+
+	case "421":
+		// A server with no CAP support answers CAP LS with 421. There is then
+		// nothing to negotiate and no CAP END to send.
+		if len(parts) > idx+2 && strings.EqualFold(parts[idx+2], "CAP") {
+			c.mu.Lock()
+			c.capEnded = true
+			c.mu.Unlock()
 		}
 
 	case "005":
@@ -1434,6 +1475,79 @@ func clampChatHistoryLimit(line string, max int) string {
 		return line
 	}
 	return line[:idx+1] + strconv.Itoa(max)
+}
+
+// capTimeout bounds how long registration may wait on CAP negotiation (or
+// SASL) before the BNC gives up waiting and sends CAP END.
+var capTimeout = 20 * time.Second
+
+// desiredCaps are the IRCv3 capabilities the BNC asks for. The frontend
+// ignores commands it does not know and reads only the leading channel
+// parameter of JOIN, so these are safe to add. userhost-in-names and
+// labeled-response are deliberately absent: they change NAMES nick format and
+// require label tracking the client does not have.
+var desiredCaps = []string{
+	"batch",
+	"server-time",
+	"message-tags",
+	"echo-message",
+	"chathistory",
+	"multi-prefix",
+	"account-tag",
+	"extended-join",
+	"away-notify",
+	"chghost",
+	"setname",
+	"cap-notify",
+}
+
+// wantedCaps returns the caps from desiredCaps (plus sasl when useSASL) that
+// the server offers, preferring the draft name for chathistory.
+func wantedCaps(offered map[string]bool, useSASL bool) []string {
+	want := append([]string(nil), desiredCaps...)
+	if useSASL {
+		want = append(want, "sasl")
+	}
+	var out []string
+	for _, cap := range want {
+		if offered[cap] {
+			out = append(out, cap)
+		} else if cap == "chathistory" && offered["draft/chathistory"] {
+			out = append(out, "draft/chathistory")
+		}
+	}
+	return out
+}
+
+// endCap sends CAP END once per connection.
+func (c *Conn) endCap() {
+	c.mu.Lock()
+	if c.capEnded {
+		c.mu.Unlock()
+		return
+	}
+	c.capEnded = true
+	c.mu.Unlock()
+	c.sendRaw("CAP END")
+}
+
+// finishCapNegotiation runs once every requested capability has been ACKed or
+// NAKed: authenticate if SASL was granted, otherwise end negotiation. It does
+// nothing after registration, so a later CAP NEW cannot restart SASL.
+func (c *Conn) finishCapNegotiation(useSASL bool, via string) {
+	c.mu.Lock()
+	registered := c.connected
+	c.mu.Unlock()
+	if registered {
+		return
+	}
+	if useSASL && c.hasAckedCap("sasl") {
+		log.Printf("bnc[%s]: CAP negotiation complete%s, sending AUTHENTICATE %s", c.net.ID, via, c.net.SASLMechanism)
+		c.sendRaw("AUTHENTICATE " + c.net.SASLMechanism)
+		return
+	}
+	log.Printf("bnc[%s]: CAP negotiation complete%s, sending CAP END", c.net.ID, via)
+	c.endCap()
 }
 
 // nickNow returns the nick currently in use on this connection.
