@@ -67,3 +67,15 @@ func TestResolveTargetForDirectMessages(t *testing.T) {
 		}
 	}
 }
+
+func TestParseIRCLineRecognisesAllChannelPrefixes(t *testing.T) {
+	for _, ch := range []string{"#a", "&b", "!ABCDEc", "+d"} {
+		e := parseIRCLine(":bob!b@h PRIVMSG "+ch+" :hi", "n", "N")
+		if e == nil || e.Channel != ch {
+			t.Errorf("channel %q not recognised: %+v", ch, e)
+		}
+	}
+	if e := parseIRCLine(":bob!b@h PRIVMSG alice :hi", "n", "N"); e == nil || e.Channel != "" {
+		t.Errorf("DM must have no channel: %+v", e)
+	}
+}

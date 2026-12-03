@@ -568,6 +568,11 @@ function LinkSafetyModal({ url, onConfirm, onCancel, T }) {
 const CHAN_KEY    = (netId, chan) => `${netId}::${chan}`;
 const STATUS_CHAN = "__status__";
 
+// True when name looks like a channel rather than a nick. Accepts every
+// channel prefix of RFC 2811; none of them can start a nick. The network's
+// exact CHANTYPES is available in state.isupport[netId].CHANTYPES.
+const isChanName = n => !!n && "#&!+".includes(n[0]);
+
 // A real server msgid, as opposed to the synthetic "log-<row id>" the BNC
 // assigns to logged rows that never had one. Returns "" when there is none.
 const realMsgId = id => (id && !/^log-\d+$/.test(id) ? id : "");
@@ -601,6 +606,7 @@ const INIT = {
   activeNet:null, activeChan:{}, myNick:{},
   seenMsgIds:{}, // msgid→true for dedup of server history replay
   seenCount:0,   // approximate size of seenMsgIds, drives pruning
+  isupport:{},   // { [netId]: { CHANTYPES, CASEMAPPING, PREFIX, NETWORK, ... } } from the BNC
   replaying:new Set(), // netIds currently in BNC ring buffer replay — suppress unread
   presence:{}, // { [netId]: { [nick]: "online"|"offline" } }
 };
@@ -784,6 +790,9 @@ function reducer(s, a) {
         seenMsgIds: pruned.seen,
         seenCount:  pruned.count,
       };
+    }
+    case "SET_ISUPPORT": {
+      return { ...s, isupport:{...s.isupport, [a.netId]:a.values} };
     }
     case "REPLAY_START": {
       const r=new Set(s.replaying); r.add(a.netId);
@@ -3504,7 +3513,7 @@ function QuickSwitcherModal({ channels, networks, networkOrder, onClose, onSelec
               No channels found
             </div>
           ) : filtered.map((item, i) => {
-            const isDM = !item.chan.startsWith("#");
+            const isDM = !isChanName(item.chan);
             const active = i === cursor;
             return (
               <div key={item.netId + "::" + item.chan}
@@ -3791,7 +3800,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
   const ensureChan = useCallback((netId, chan) => {
     dispatch({ type:"CHAN_JOIN", netId, chan });
-    if (chan !== STATUS_CHAN && !chan.startsWith("#")) {
+    if (chan !== STATUS_CHAN && !isChanName(chan)) {
       const conn = connections.current[netId];
       if (conn?.ready && !monitorUnsupportedRef.current[netId]) conn.send(`MONITOR + ${chan}`);
     }
@@ -3831,7 +3840,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     if (force) loadedHistoryRef.current.delete(key);
     loadedHistoryRef.current.add(key);
 
-    const isChannel = chan.startsWith("#") || chan.startsWith("&");
+    const isChannel = isChanName(chan);
     const isDM = !isChannel && chan !== STATUS_CHAN;
 
     // STATUS_CHAN history is loaded separately by loadServerHistory.
@@ -4028,7 +4037,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           const existingDMs = Object.keys(channelsRef.current)
             .filter(k=>k.startsWith(netId+"::"))
             .map(k=>k.split("::")[1])
-            .filter(n=>n!==STATUS_CHAN&&!n.startsWith("#"));
+            .filter(n=>n!==STATUS_CHAN&&!isChanName(n));
           if (existingDMs.length && !monitorUnsupportedRef.current[netId]) {
             const conn=connections.current[netId];
             if (conn?.ready) conn.send(`MONITOR + ${existingDMs.join(",")}`);
@@ -4208,6 +4217,16 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
             dispatch({ type:"REPLAY_START", netId });
             break;
           }
+          // isupport:<KEY=value ...>: the network 005 values the BNC exposes
+          if (text.startsWith("isupport:")) {
+            const values={};
+            text.slice(9).split(" ").forEach(kv=>{
+              const i=kv.indexOf("=");
+              if (i>0) values[kv.slice(0,i)]=kv.slice(i+1);
+            });
+            dispatch({ type:"SET_ISUPPORT", netId, values });
+            break;
+          }
           // replay-done nick:<nick> — BNC ring buffer replay complete, update our nick.
           // Now silently load full history for all open windows from our own logs.
           if (text.startsWith("replay-done")) {
@@ -4260,7 +4279,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
                 // may reflect a stale snapshot (e.g. before ChanServ restored
                 // modes), and the corrective MODE lines are suppressed during
                 // replay. Sending NAMES now gets the authoritative current list.
-                if (chan.startsWith("#")) {
+                if (isChanName(chan)) {
                   setTimeout(() => {
                     if (connections.current[netId]?.ready) connections.current[netId].send(`NAMES ${chan}`);
                   }, namesDelay);
@@ -4301,7 +4320,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         }
         const isAction=text.startsWith("\x01ACTION ")&&text.endsWith("\x01");
         const displayText=isAction?`* ${from} ${text.slice(8,-1)}`:text;
-        const isDM=target&&!target.startsWith("#");
+        const isDM=target&&!isChanName(target);
         // If the sender has no ! it's a server hostname, not a user — fold into status channel
         const isServer=!prefix.includes("!");
         // For DMs, use `target` when we're the sender (echo-message reflection),
@@ -4330,7 +4349,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           const tabVisible = !document.hidden;
           if (!onlyHidden || !tabVisible) {
             const myNick = myNickRef.current[netId] || "";
-            const isDM = !chan.startsWith("#");
+            const isDM = !isChanName(chan);
             const isMention = !isDM && myNick && msgObj.text &&
               msgObj.text.toLowerCase().includes(myNick.toLowerCase()) &&
               msgObj.nick !== myNick;
@@ -4441,7 +4460,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           if (b?.type === "chathistory" || b?.type === "draft/chathistory") break;
         }
         const target=params[0], modeStr=params.slice(1).join(" ");
-        if (target?.startsWith("#")) {
+        if (isChanName(target)) {
           sys(target,`${from} sets mode ${modeStr}`,"membership");
           // Update member prefixes for mode changes that affect them
           const modeChars=params[1]||"";
@@ -4758,7 +4777,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
       case "/join": {
         if (!conn?.ready) { sys("Not connected. Type /connect first."); break; }
-        const target=args[0]?(args[0].startsWith("#")?args[0]:"#"+args[0]):null;
+        const target=args[0]?(isChanName(args[0])?args[0]:"#"+args[0]):null;
         if (!target) { sys("Usage: /join #channel"); break; }
         conn.send(`JOIN ${target}`);
         break;
@@ -5586,10 +5605,10 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
             const starredNames = (starred[netId] || []).filter(n => keepWhenFiltered(n)).sort((a,b)=>a.localeCompare(b));
             const starredSet = new Set(starred[netId] || []);
             const chans = sortChannelNames(
-              allNames.filter(n=>n!==STATUS_CHAN && n.startsWith("#") && !starredSet.has(n) && keepWhenFiltered(n))
+              allNames.filter(n=>n!==STATUS_CHAN && isChanName(n) && !starredSet.has(n) && keepWhenFiltered(n))
             );
             const dms = sortChannelNames(
-              allNames.filter(n=>n!==STATUS_CHAN && !n.startsWith("#") && !starredSet.has(n) && keepWhenFiltered(n))
+              allNames.filter(n=>n!==STATUS_CHAN && !isChanName(n) && !starredSet.has(n) && keepWhenFiltered(n))
             );
 
             const chansKey = netId+"::channels";
@@ -5727,7 +5746,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
                     <SectionHeader label="Starred" count={starredNames.length}
                       open={starredOpen} onToggle={()=>toggle(starredKey)} compact={compactMode} unread={starredUnread}/>
                     {starredOpen&&starredNames.map(name=>{
-                      const isChannel = name.startsWith("#");
+                      const isChannel = isChanName(name);
                       const chanLeft = isChannel && channels[CHAN_KEY(netId,name)]?.left;
                       const pres = !isChannel ? presence[netId]?.[name] : undefined;
                       return (
@@ -5848,7 +5867,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
                     onClick={()=>{
                       const ch=prompt("Channel to join:");
                       if (!ch) return;
-                      connections.current[netId]?.send(`JOIN ${ch.startsWith("#")?ch:"#"+ch}`);
+                      connections.current[netId]?.send(`JOIN ${isChanName(ch)?ch:"#"+ch}`);
                     }}
                     onMouseEnter={e=>e.currentTarget.style.color=T.accent}
                     onMouseLeave={e=>e.currentTarget.style.color=T.textDim}>

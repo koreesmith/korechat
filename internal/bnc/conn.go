@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,17 +38,17 @@ import (
 const (
 	dialTimeout       = 15 * time.Second
 	writeTimeout      = 10 * time.Second
-	keepaliveInterval = 30 * time.Second  // how often we PING the upstream
-	keepaliveTimeout  = 90 * time.Second  // how long without any data before giving up
-	BufferSize        = 5000              // lines retained per channel/server
+	keepaliveInterval = 30 * time.Second // how often we PING the upstream
+	keepaliveTimeout  = 90 * time.Second // how long without any data before giving up
+	BufferSize        = 5000             // lines retained per channel/server
 	// ReplayLinesPerChannel caps how many history lines Subscribe replays for a
 	// single channel (ring buffer first, topped up from Postgres). The ring
 	// buffer and the log can hold far more; the client pages older history in
 	// over REST. Keeping the replay bounded means a user in many busy channels
 	// cannot overflow the websocket send queue.
 	ReplayLinesPerChannel = 500
-	maxBackoff        = 30 * time.Second   // cap at 30s so reconnect is prompt
-	initialBackoff    = 2 * time.Second
+	maxBackoff            = 30 * time.Second // cap at 30s so reconnect is prompt
+	initialBackoff        = 2 * time.Second
 )
 
 // SendFunc delivers a raw IRC line to one WebSocket client. It must not block:
@@ -130,11 +131,12 @@ type Conn struct {
 	tcpConn     net.Conn
 	currentNick string
 	nickRetries int
-	stopped     bool      // true = intentional shutdown (no reconnect)
+	stopped     bool // true = intentional shutdown (no reconnect)
 	connected   bool
 
 	// channels we have JOINed on the upstream
 	joinedChans map[string]bool
+	isup        *isupport // RPL_ISUPPORT state for the current upstream connection
 
 	// per-channel (and "__server__") ring buffers
 	buffers map[string]*RingBuffer
@@ -189,6 +191,7 @@ func newConn(n *networks.Network, store *networks.Store, mgr *Manager, logFn Log
 		logFn:       logFn,
 		ircDebug:    mgr.ircDebug,
 		joinedChans: joined,
+		isup:        newISupport(),
 		buffers:     make(map[string]*RingBuffer),
 		subs:        make(map[string]*subscriber),
 		stopCh:      make(chan struct{}),
@@ -403,6 +406,12 @@ func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
 		}
 	}
 
+	if c.isup.Seen() {
+		if !replaySend(":*bnc* NOTICE * :isupport:" + c.isup.Summary()) {
+			return
+		}
+	}
+
 	// Postgres fallback: send older history (before ring buffer) first so the
 	// client receives messages in roughly chronological order.
 	for _, q := range pgQueries {
@@ -455,19 +464,20 @@ func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
 // is excluded. Caller must hold c.mu.
 func (c *Conn) replayChannels() []string {
 	seen := make(map[string]bool, len(c.buffers)+len(c.joinedChans))
+	fold := c.isup.Fold
 	out := make([]string, 0, len(c.buffers)+len(c.joinedChans))
 	for name, buf := range c.buffers {
 		if name == "__server__" || strings.HasPrefix(name, dmKeyPrefix) || buf == nil {
 			continue
 		}
-		seen[strings.ToLower(name)] = true
+		seen[fold(name)] = true
 		out = append(out, name)
 	}
 	for name := range c.joinedChans {
-		if seen[strings.ToLower(name)] {
+		if seen[fold(name)] {
 			continue
 		}
-		seen[strings.ToLower(name)] = true
+		seen[fold(name)] = true
 		out = append(out, name)
 	}
 	return out
@@ -543,6 +553,17 @@ func (c *Conn) Send(line string) {
 		}
 	}
 
+	// Drop MONITOR once the server has shown it does not support it, instead
+	// of letting it answer 421 for every request.
+	if strings.HasPrefix(upperBare, "MONITOR") && c.isup.Seen() && !c.isup.HasMonitor() {
+		return
+	}
+
+	// Keep CHATHISTORY requests within the limit the server advertised.
+	if strings.HasPrefix(upperBare, "CHATHISTORY") {
+		line = clampChatHistoryLimit(line, c.isup.ChatHistoryLimit())
+	}
+
 	c.sendRaw(line)
 
 	// When the server has not negotiated echo-message, outgoing PRIVMSGs and
@@ -582,7 +603,7 @@ func (c *Conn) selfEcho(bare string) {
 	// Direct messages are persisted too, keyed to the conversation partner.
 	// Anything that could carry a credential is never echoed, buffered or
 	// logged: services targets and identify-style commands.
-	if !isChannelName(target) {
+	if !c.isChannel(target) {
 		text := strings.TrimPrefix(rest[sp+1:], ":")
 		if isSensitiveDM(target, text) {
 			return
@@ -654,6 +675,7 @@ func (c *Conn) connectLoop() {
 }
 
 func (c *Conn) dial() {
+	c.isup.reset()
 	addr := c.net.Addr()
 	c.store.SetStatus(c.net.ID, networks.StatusConnecting, "")
 	proto := "TCP"
@@ -693,10 +715,10 @@ func (c *Conn) dial() {
 	c.nickRetries = 0
 	c.currentNick = c.net.Nick
 	c.saslDone = false
-	c.capQueue    = nil
+	c.capQueue = nil
 	c.capInflight = false
 	c.serverCaps = make(map[string]bool)
-	c.ackedCaps  = make(map[string]bool)
+	c.ackedCaps = make(map[string]bool)
 	c.mu.Unlock()
 
 	log.Printf("bnc[%s]: %s connected to %s", c.net.ID, proto, addr)
@@ -1119,6 +1141,12 @@ func (c *Conn) intercept(line string) {
 			c.sendRaw("CAP END")
 		}
 
+	case "005":
+		if tokens, ok := parseISupportLine(line); ok {
+			c.isup.apply(tokens)
+			c.fanOut(":*bnc* NOTICE * :isupport:" + c.isup.Summary())
+		}
+
 	case "001":
 		// Registration complete
 		nick := ""
@@ -1200,9 +1228,7 @@ func (c *Conn) intercept(line string) {
 				if ch == "" {
 					return
 				}
-				if !strings.HasPrefix(ch, "#") {
-					ch = "#" + ch
-				}
+				ch = c.withChanPrefix(ch)
 				if !seen[ch] {
 					seen[ch] = true
 					chans = append(chans, ch)
@@ -1267,9 +1293,7 @@ func (c *Conn) intercept(line string) {
 		c.mu.Unlock()
 		if from == me && len(parts) > idx {
 			ch := strings.TrimPrefix(parts[idx+1], ":")
-			c.mu.Lock()
-			c.joinedChans[ch] = true
-			c.mu.Unlock()
+			c.markJoined(ch)
 			c.saveJoinedChans()
 			// Request server-side scrollback if chathistory is negotiated
 			go func() {
@@ -1294,16 +1318,12 @@ func (c *Conn) intercept(line string) {
 			if len(parts) > idx+2 {
 				target := parts[idx+2]
 				if target == me {
-					c.mu.Lock()
-					delete(c.joinedChans, ch)
-					c.mu.Unlock()
+					c.markParted(ch)
 					c.saveJoinedChans()
 				}
 			}
 		} else if from == me {
-			c.mu.Lock()
-			delete(c.joinedChans, ch)
-			c.mu.Unlock()
+			c.markParted(ch)
 			c.saveJoinedChans()
 		}
 
@@ -1337,7 +1357,7 @@ func (c *Conn) intercept(line string) {
 func (c *Conn) buffer(line string) {
 	// Determine target channel (if any) from the line
 	// PRIVMSG/NOTICE/JOIN/PART/KICK/TOPIC/MODE lines have a channel target
-	chan_ := channelFromLine(line)
+	chan_ := channelFromLineWith(line, c.isChannel)
 
 	// Stamp @time if the caller has not already, so replayed lines always
 	// carry a timestamp.
@@ -1348,8 +1368,8 @@ func (c *Conn) buffer(line string) {
 
 	key := "__server__"
 	if chan_ != "" {
-		key = chan_
-	} else if partner := dmPartner(line, c.currentNick); partner != "" {
+		key = c.isup.Fold(chan_)
+	} else if partner := dmPartner(line, c.currentNick, c.isChannel); partner != "" {
 		// Direct messages get their own buffer per conversation so server
 		// noise cannot evict them and the 001 reset of __server__ keeps them.
 		key = dmKeyPrefix + partner
@@ -1360,17 +1380,67 @@ func (c *Conn) buffer(line string) {
 	c.buffers[key].Push(line)
 }
 
+// isChannel reports whether name is a channel on this network, using the
+// server's CHANTYPES once known.
+func (c *Conn) isChannel(name string) bool { return c.isup.IsChannel(name) }
+
+// withChanPrefix adds a channel prefix to a bare name ("chat" -> "#chat"),
+// leaving names that already start with a channel type untouched.
+func (c *Conn) withChanPrefix(name string) string {
+	if c.isChannel(name) {
+		return name
+	}
+	return "#" + name
+}
+
+// markJoined records a joined channel, replacing any entry that differs only
+// by case so "#Foo" and "#foo" are one channel.
+func (c *Conn) markJoined(ch string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f := c.isup.Fold(ch)
+	for existing := range c.joinedChans {
+		if c.isup.Fold(existing) == f {
+			delete(c.joinedChans, existing)
+		}
+	}
+	c.joinedChans[ch] = true
+}
+
+// markParted forgets a channel regardless of how its case was spelled.
+func (c *Conn) markParted(ch string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f := c.isup.Fold(ch)
+	for existing := range c.joinedChans {
+		if c.isup.Fold(existing) == f {
+			delete(c.joinedChans, existing)
+		}
+	}
+}
+
+// clampChatHistoryLimit lowers the trailing numeric limit of a CHATHISTORY
+// command to max. max <= 0 means no advertised limit.
+func clampChatHistoryLimit(line string, max int) string {
+	if max <= 0 {
+		return line
+	}
+	idx := strings.LastIndex(line, " ")
+	if idx < 0 {
+		return line
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(line[idx+1:]))
+	if err != nil || n <= max {
+		return line
+	}
+	return line[:idx+1] + strconv.Itoa(max)
+}
+
 // nickNow returns the nick currently in use on this connection.
 func (c *Conn) nickNow() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.currentNick
-}
-
-// isChannelName reports whether target names a channel. KC-83 replaces the
-// hardcoded prefixes with the network's CHANTYPES.
-func isChannelName(target string) bool {
-	return strings.HasPrefix(target, "#") || strings.HasPrefix(target, "&")
 }
 
 // dmKeyPrefix marks ring buffer keys that hold a direct message conversation.
@@ -1381,7 +1451,7 @@ const dmKeyPrefix = "dm:"
 // PRIVMSG or NOTICE line: the sender for incoming messages, the target for
 // our own (echoed) messages. Returns "" for channel messages, server notices
 // (prefix without a user host) and everything else.
-func dmPartner(line, own string) string {
+func dmPartner(line, own string, isChan func(string) bool) string {
 	if strings.HasPrefix(line, "@") {
 		sp := strings.Index(line, " ")
 		if sp < 0 {
@@ -1401,7 +1471,7 @@ func dmPartner(line, own string) string {
 		return ""
 	}
 	bang := strings.Index(prefix, "!")
-	if bang <= 0 || isChannelName(target) || target == "*" {
+	if bang <= 0 || isChan(target) || target == "*" {
 		return ""
 	}
 	sender := prefix[:bang]
@@ -1667,6 +1737,14 @@ func nickFrom(prefix string) string {
 // channelFromLine returns the channel name for lines that target a channel,
 // or "" for server/global messages.
 func channelFromLine(line string) string {
+	return channelFromLineWith(line, func(s string) bool {
+		return s != "" && strings.IndexByte(defaultChanTypes, s[0]) >= 0
+	})
+}
+
+// channelFromLineWith extracts the channel a line belongs to, using isChan to
+// decide what counts as a channel name.
+func channelFromLineWith(line string, isChan func(string) bool) string {
 	// Strip IRCv3 message tags
 	if strings.HasPrefix(line, "@") {
 		if sp := strings.Index(line, " "); sp >= 0 {
@@ -1697,16 +1775,16 @@ func channelFromLine(line string) string {
 	switch cmd {
 	case "PRIVMSG", "NOTICE", "TOPIC":
 		target = strings.TrimPrefix(target, ":")
-		if strings.HasPrefix(target, "#") || strings.HasPrefix(target, "&") {
+		if isChan(target) {
 			return target
 		}
 	case "JOIN":
 		ch := strings.TrimPrefix(parts[idx+1], ":")
-		if strings.HasPrefix(ch, "#") || strings.HasPrefix(ch, "&") {
+		if isChan(ch) {
 			return ch
 		}
 	case "PART", "KICK", "MODE":
-		if strings.HasPrefix(target, "#") || strings.HasPrefix(target, "&") {
+		if isChan(target) {
 			return target
 		}
 	case "353": // RPL_NAMREPLY — parts are: me = * #channel :nicks
@@ -1715,7 +1793,7 @@ func channelFromLine(line string) string {
 		// Need a deeper parse
 		if len(parts) >= 4 {
 			sub := strings.SplitN(parts[3], " ", 3)
-			if len(sub) >= 2 && (strings.HasPrefix(sub[1], "#") || strings.HasPrefix(sub[1], "&")) {
+			if len(sub) >= 2 && isChan(sub[1]) {
 				return sub[1]
 			}
 		}
@@ -1723,7 +1801,7 @@ func channelFromLine(line string) string {
 		// target is the nick (parts[idx+1]), channel is parts[idx+2]
 		if len(parts) >= 4 {
 			ch := strings.SplitN(parts[3], " ", 2)[0]
-			if strings.HasPrefix(ch, "#") || strings.HasPrefix(ch, "&") {
+			if isChan(ch) {
 				return ch
 			}
 		}
@@ -1742,18 +1820,20 @@ func (c *Conn) hasAckedCap(cap string) bool {
 // using whichever history capability the server supports.
 // Called after joining a channel.
 func (c *Conn) requestHistory(ch string) {
-	hasCH   := c.hasAckedCap("chathistory")
+	hasCH := c.hasAckedCap("chathistory")
 	hasDraft := c.hasAckedCap("draft/chathistory")
 	if !hasCH && !hasDraft {
 		return // server doesn't support chathistory
 	}
 	// CHATHISTORY LATEST <target> * <limit>
 	// "* " means "from the newest message going back"
-	c.sendRaw(fmt.Sprintf("CHATHISTORY LATEST %s * 500", ch))
+	limit := 500
+	if max := c.isup.ChatHistoryLimit(); max > 0 && max < limit {
+		limit = max
+	}
+	c.sendRaw(fmt.Sprintf("CHATHISTORY LATEST %s * %d", ch, limit))
 	log.Printf("bnc[%s]: requested chathistory for %s", c.net.ID, ch)
 }
-
-
 
 // performToRaw translates a user-facing slash command (as stored in OnConnect)
 // into a raw IRC protocol line ready to send upstream.
@@ -1837,7 +1917,7 @@ func performToRaw(cmd, nick string) string {
 		if ch == "" {
 			return ""
 		}
-		if !strings.HasPrefix(ch, "#") && !strings.HasPrefix(ch, "&") {
+		if strings.IndexByte(defaultChanTypes, ch[0]) < 0 {
 			ch = "#" + ch
 		}
 		if key := arg(1); key != "" {

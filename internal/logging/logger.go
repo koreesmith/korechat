@@ -481,7 +481,7 @@ func parseIRCLine(raw, networkID, networkName string) *Entry {
 		}
 		target := params[0]
 		text := params[1]
-		if strings.HasPrefix(target, "#") || strings.HasPrefix(target, "&") {
+		if isChannelTarget(target) {
 			e.Channel = target
 		} else {
 			e.dmRecipient = target
@@ -538,7 +538,7 @@ func parseIRCLine(raw, networkID, networkName string) *Entry {
 		e.Text = nick + " set topic: " + topic
 
 	case "MODE":
-		if len(params) > 0 && (strings.HasPrefix(params[0], "#") || strings.HasPrefix(params[0], "&")) {
+		if len(params) > 0 && isChannelTarget(params[0]) {
 			e.Channel = params[0]
 		}
 		e.Text = nick + " set mode: " + rest
@@ -565,6 +565,13 @@ func splitParams(s string) []string {
 		s = s[sp+1:]
 	}
 	return out
+}
+
+// isChannelTarget reports whether a message target names a channel. The
+// logger has no per-connection ISUPPORT state, so it accepts every channel
+// prefix defined by RFC 2811; none of them can start a nick.
+func isChannelTarget(target string) bool {
+	return target != "" && strings.IndexByte("#&!+", target[0]) >= 0
 }
 
 func nickFrom(prefix string) string {
