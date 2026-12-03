@@ -4,6 +4,7 @@
 package networks
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"strings"
@@ -31,6 +32,17 @@ type Network struct {
 	Host     string `json:"host"`     // e.g. irc.libera.chat
 	Port     int    `json:"port"`     // e.g. 6667
 	TLS      bool   `json:"tls"`      // phase 2
+	// TLSInsecure skips certificate verification, for servers with a
+	// self-signed certificate. Traffic is still encrypted but not authenticated.
+	TLSInsecure bool `json:"tls_insecure"`
+	// ClientCert and ClientKey are a PEM pair presented to the server, used for
+	// SASL EXTERNAL (CertFP). ClientKey is accepted on input but never returned.
+	ClientCert string `json:"client_cert,omitempty"`
+	ClientKey  string `json:"client_key,omitempty"`
+	// ClearClientCert removes a stored client certificate on update.
+	ClearClientCert bool `json:"clear_client_cert,omitempty"`
+	// HasClientCert is set on output when a certificate pair is stored.
+	HasClientCert bool `json:"has_client_cert"`
 	Password string `json:"password"` // server password (PASS command), optional
 
 	// Identity
@@ -52,10 +64,13 @@ type Network struct {
 	OnConnect []string `json:"on_connect"`
 
 	// SASL authentication (optional)
-	// Mechanism is "" (disabled), "PLAIN", or "EXTERNAL"
+	// Mechanism is "" (disabled), "PLAIN", "EXTERNAL" or "SCRAM-SHA-256"
 	SASLMechanism string `json:"sasl_mechanism"`
 	SASLUsername  string `json:"sasl_username"`
 	SASLPassword  string `json:"sasl_password"`
+	// RequireSASL drops the connection and retries when authentication fails,
+	// instead of continuing unauthenticated.
+	RequireSASL bool `json:"require_sasl"`
 
 	// Runtime state (not persisted)
 	Status    Status    `json:"status"`
@@ -84,6 +99,43 @@ func (n *Network) Validate() error {
 	}
 	if strings.TrimSpace(n.Nick) == "" {
 		return errors.New("nick is required")
+	}
+	return n.ValidateAuth()
+}
+
+// InvalidError reports a configuration the user must correct. The API maps it
+// to 422 rather than treating it as a missing network.
+type InvalidError struct{ Msg string }
+
+func (e *InvalidError) Error() string { return e.Msg }
+
+// SASLMechanisms are the values SASLMechanism may take.
+var SASLMechanisms = []string{"PLAIN", "EXTERNAL", "SCRAM-SHA-256"}
+
+// ValidateAuth checks the SASL and client certificate settings.
+func (n *Network) ValidateAuth() error {
+	m := strings.ToUpper(n.SASLMechanism)
+	if m != "" {
+		ok := false
+		for _, v := range SASLMechanisms {
+			if m == v {
+				ok = true
+			}
+		}
+		if !ok {
+			return fmt.Errorf("unsupported SASL mechanism %q", n.SASLMechanism)
+		}
+	}
+	if (n.ClientCert == "") != (n.ClientKey == "") {
+		return errors.New("client certificate and key must be given together")
+	}
+	if n.ClientCert != "" {
+		if _, err := tls.X509KeyPair([]byte(n.ClientCert), []byte(n.ClientKey)); err != nil {
+			return fmt.Errorf("invalid client certificate or key: %v", err)
+		}
+	}
+	if m == "EXTERNAL" && !n.TLS {
+		return errors.New("SASL EXTERNAL needs TLS")
 	}
 	return nil
 }

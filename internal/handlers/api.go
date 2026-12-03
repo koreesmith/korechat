@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -196,7 +197,23 @@ func (a *API) ListNetworks(w http.ResponseWriter, r *http.Request) {
 	for _, n := range nets {
 		n.Status = a.bncMgr.NetworkStatus(n.ID)
 	}
-	writeJSON(w, http.StatusOK, nets)
+	writeJSON(w, http.StatusOK, redactNetworks(nets))
+}
+
+// redactNetwork returns a copy of n that is safe to send to the browser: the
+// client certificate private key is never returned.
+func redactNetwork(n *networks.Network) *networks.Network {
+	c := *n
+	c.ClientKey = ""
+	return &c
+}
+
+func redactNetworks(nets []*networks.Network) []*networks.Network {
+	out := make([]*networks.Network, len(nets))
+	for i, n := range nets {
+		out[i] = redactNetwork(n)
+	}
+	return out
 }
 
 // CreateNetwork POST /api/v1/networks
@@ -218,7 +235,7 @@ func (a *API) CreateNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.bncMgr.AddNetwork(created)
-	writeJSON(w, http.StatusCreated, created)
+	writeJSON(w, http.StatusCreated, redactNetwork(created))
 }
 
 // GetNetwork GET /api/v1/networks/{id}
@@ -231,7 +248,7 @@ func (a *API) GetNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n.Status = a.bncMgr.NetworkStatus(n.ID)
-	writeJSON(w, http.StatusOK, n)
+	writeJSON(w, http.StatusOK, redactNetwork(n))
 }
 
 // UpdateNetwork PATCH /api/v1/networks/{id}
@@ -246,12 +263,17 @@ func (a *API) UpdateNetwork(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := a.store.UpdateNetwork(claims.UserID, id, &patch)
 	if err != nil {
+		var invalid *networks.InvalidError
+		if errors.As(err, &invalid) {
+			writeErr(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
 	// Restart the persistent BNC connection so new settings (TLS, SASL, host, etc.) take effect.
 	a.bncMgr.RestartNetwork(updated)
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, redactNetwork(updated))
 }
 
 // DeleteNetwork DELETE /api/v1/networks/{id}

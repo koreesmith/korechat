@@ -1074,6 +1074,78 @@ function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad }) {
 }
 
 // ─── Network Settings Modal ───────────────────────────────────────────────────
+// Shared TLS and SASL fields for the add and edit network forms.
+// hasCert says a client certificate is already stored (the key is never sent
+// back to the browser, so an empty box means "keep what is stored").
+function AuthFields({ form, set, setForm, IS, LS, T, hasCert, onEnter }) {
+  const mech = form.sasl_mechanism;
+  const needsLogin = mech === "PLAIN" || mech === "SCRAM-SHA-256";
+  const check = (k, label, hint) => (
+    <label style={{display:"flex",alignItems:"flex-start",gap:8,fontSize:14,color:T.text,cursor:"pointer",
+      fontFamily:"'Inter var','Inter',sans-serif"}}>
+      <input type="checkbox" checked={!!form[k]} onChange={e=>setForm(f=>({...f,[k]:e.target.checked}))}
+        style={{marginTop:3}} />
+      <span>{label}{hint&&<span style={{display:"block",fontSize:12,color:T.textFaint}}>{hint}</span>}</span>
+    </label>
+  );
+  const TA = { ...IS, fontFamily:"monospace", fontSize:12, minHeight:70, resize:"vertical" };
+  return (<>
+    <div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.borderFaint}`,paddingTop:12,marginTop:2}}>
+      <div style={{...LS,marginBottom:8}}>SASL Authentication <span style={{opacity:0.6}}>(optional)</span></div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        <div style={{gridColumn:"1/-1"}}>
+          <label style={LS}>Mechanism</label>
+          <select value={mech} onChange={set("sasl_mechanism")} style={{...IS,cursor:"pointer"}}>
+            <option value="">Disabled</option>
+            <option value="PLAIN">PLAIN</option>
+            <option value="SCRAM-SHA-256">SCRAM-SHA-256</option>
+            <option value="EXTERNAL">EXTERNAL (client certificate)</option>
+          </select>
+        </div>
+        {needsLogin&&(<>
+          <div>
+            <label style={LS}>SASL Username</label>
+            <input value={form.sasl_username} onChange={set("sasl_username")}
+              placeholder="account name" style={IS} />
+          </div>
+          <div>
+            <label style={LS}>SASL Password</label>
+            <input value={form.sasl_password} onChange={set("sasl_password")}
+              type="password" style={IS} onKeyDown={e=>e.key==="Enter"&&onEnter&&onEnter()} />
+          </div>
+        </>)}
+        {mech==="EXTERNAL"&&(
+          <div style={{gridColumn:"1/-1",fontSize:13,color:T.textDim,fontFamily:"'Inter var','Inter',sans-serif"}}>
+            The server identifies you by the client certificate below. TLS must be on.
+          </div>
+        )}
+        {mech&&(
+          <div style={{gridColumn:"1/-1"}}>
+            {check("require_sasl","Require SASL","If login fails, disconnect and retry instead of staying connected without logging in.")}
+          </div>
+        )}
+      </div>
+    </div>
+    <div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.borderFaint}`,paddingTop:12,marginTop:2}}>
+      <div style={{...LS,marginBottom:8}}>TLS <span style={{opacity:0.6}}>(optional)</span></div>
+      <div style={{display:"grid",gap:12}}>
+        {check("tls_insecure","Accept invalid certificate","For servers with a self-signed certificate. The connection is encrypted but the server is not verified.")}
+        <div>
+          <label style={LS}>Client certificate (PEM){hasCert&&!form.clear_client_cert&&<span style={{opacity:0.6,textTransform:"none",marginLeft:6}}>stored; paste a new pair to replace it</span>}</label>
+          <textarea value={form.client_cert} onChange={set("client_cert")} spellCheck={false}
+            placeholder="-----BEGIN CERTIFICATE-----" style={TA} />
+        </div>
+        <div>
+          <label style={LS}>Client private key (PEM)</label>
+          <textarea value={form.client_key} onChange={set("client_key")} spellCheck={false}
+            placeholder="-----BEGIN PRIVATE KEY-----" style={TA} />
+        </div>
+        {hasCert&&check("clear_client_cert","Remove the stored client certificate")}
+      </div>
+    </div>
+  </>);
+}
+
 function NetworkSettingsModal({ net, onClose, onSaved, onDelete }) {
   const T = useTheme();
   const MONO = { fontFamily:"'Inter var','Inter',sans-serif" };
@@ -1091,6 +1163,11 @@ function NetworkSettingsModal({ net, onClose, onSaved, onDelete }) {
     sasl_mechanism: net.sasl_mechanism || "",
     sasl_username:  net.sasl_username  || "",
     sasl_password:  net.sasl_password  || "",
+    require_sasl:   net.require_sasl   || false,
+    tls_insecure:   net.tls_insecure   || false,
+    client_cert:    "",
+    client_key:     "",
+    clear_client_cert: false,
     on_connect:     net.on_connect  || [],  // array of raw IRC commands
   });
   const [newCmd, setNewCmd] = useState("");
@@ -1124,6 +1201,10 @@ function NetworkSettingsModal({ net, onClose, onSaved, onDelete }) {
         sasl_mechanism: form.sasl_mechanism,
         sasl_username:  form.sasl_username.trim(),
         sasl_password:  form.sasl_password,
+        require_sasl:   !!form.sasl_mechanism && form.require_sasl,
+        tls_insecure:   form.tls_insecure,
+        ...(form.client_cert.trim() ? { client_cert: form.client_cert.trim()+"\n", client_key: form.client_key.trim()+"\n" } : {}),
+        clear_client_cert: form.clear_client_cert,
       };
       const updated = await API.updateNetwork(net.id, body);
       if (updated.error) { setErr(updated.error); return; }
@@ -1219,32 +1300,7 @@ function NetworkSettingsModal({ net, onClose, onSaved, onDelete }) {
               placeholder="#linux, #python, #chat" style={IS} />
           </div>
 
-          {/* SASL */}
-          <div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.borderFaint}`,paddingTop:12,marginTop:2}}>
-            <div style={{...LS,marginBottom:8}}>SASL Authentication <span style={{opacity:0.6}}>(optional)</span></div>
-            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-              <div style={{gridColumn:"1/-1"}}>
-                <label style={LS}>Mechanism</label>
-                <select value={form.sasl_mechanism} onChange={set("sasl_mechanism")}
-                  style={{...IS,cursor:"pointer"}}>
-                  <option value="">Disabled</option>
-                  <option value="PLAIN">PLAIN</option>
-                </select>
-              </div>
-              {form.sasl_mechanism&&(<>
-                <div>
-                  <label style={LS}>SASL Username</label>
-                  <input value={form.sasl_username} onChange={set("sasl_username")}
-                    placeholder="account name" style={IS} />
-                </div>
-                <div>
-                  <label style={LS}>SASL Password</label>
-                  <input value={form.sasl_password} onChange={set("sasl_password")}
-                    type="password" style={IS} />
-                </div>
-              </>)}
-            </div>
-          </div>
+          <AuthFields form={form} set={set} setForm={setForm} IS={IS} LS={LS} T={T} hasCert={!!net.has_client_cert} />
 
           {/* Perform / on-connect commands */}
           <div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.borderFaint}`,paddingTop:12,marginTop:2}}>
@@ -1367,7 +1423,7 @@ const PRESETS = [
   { label:"QuakeNet",    host:"irc.quakenet.org",   port:6667, tls:false },
   { label:"Custom",      host:"",                   port:6667, tls:false },
 ];
-const BLANK = { name:"", host:"", port:"6667", tls:false, nick:"", alt_nick:"", username:"", realname:"", password:"", auto_join:"", sasl_mechanism:"", sasl_username:"", sasl_password:"" };
+const BLANK = { name:"", host:"", port:"6667", tls:false, nick:"", alt_nick:"", username:"", realname:"", password:"", auto_join:"", sasl_mechanism:"", sasl_username:"", sasl_password:"", require_sasl:false, tls_insecure:false, client_cert:"", client_key:"" };
 
 function AddNetworkModal({ onClose, onAdded }) {
   const [form, setForm] = useState(BLANK);
@@ -1404,6 +1460,9 @@ function AddNetworkModal({ onClose, onAdded }) {
         sasl_mechanism: form.sasl_mechanism,
         sasl_username:  form.sasl_username.trim(),
         sasl_password:  form.sasl_password,
+        require_sasl:   !!form.sasl_mechanism && form.require_sasl,
+        tls_insecure:   form.tls_insecure,
+        ...(form.client_cert.trim() ? { client_cert: form.client_cert.trim()+"\n", client_key: form.client_key.trim()+"\n" } : {}),
       };
       const result = await API.createNetwork(body);
       if (result?.error) { setErr(result.error); return; }
@@ -1506,33 +1565,7 @@ function AddNetworkModal({ onClose, onAdded }) {
               <input value={form.auto_join} onChange={set("auto_join")} placeholder="#linux, #python, #chat" style={IS} />
             </div>
 
-            {/* SASL section */}
-            <div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.borderFaint}`,paddingTop:12,marginTop:2}}>
-              <div style={{...LS,marginBottom:8}}>SASL Authentication <span style={{opacity:0.6}}>(optional)</span></div>
-              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-                <div style={{gridColumn:"1/-1"}}>
-                  <label style={LS}>Mechanism</label>
-                  <select value={form.sasl_mechanism} onChange={set("sasl_mechanism")}
-                    style={{...IS,cursor:"pointer"}}>
-                    <option value="">Disabled</option>
-                    <option value="PLAIN">PLAIN</option>
-                  </select>
-                </div>
-                {form.sasl_mechanism&&(<>
-                  <div>
-                    <label style={LS}>SASL Username</label>
-                    <input value={form.sasl_username} onChange={set("sasl_username")}
-                      placeholder="your account name" style={IS} />
-                  </div>
-                  <div>
-                    <label style={LS}>SASL Password</label>
-                    <input value={form.sasl_password} onChange={set("sasl_password")}
-                      type="password" placeholder="your account password" style={IS}
-                      onKeyDown={e=>e.key==="Enter"&&submit()} />
-                  </div>
-                </>)}
-              </div>
-            </div>
+            <AuthFields form={form} set={set} setForm={setForm} IS={IS} LS={LS} T={T} hasCert={false} onEnter={submit} />
           </div>
         </div>
 
