@@ -25,6 +25,7 @@ type Entry struct {
 	Type        string    `json:"type"`     // PRIVMSG NOTICE JOIN PART QUIT KICK TOPIC MODE
 	Text        string    `json:"text"`
 	Timestamp   time.Time `json:"timestamp"`
+	MsgID       string    `json:"msgid"` // server-assigned IRCv3 msgid, "" when the server sent none
 }
 
 // Settings holds per-user logging preferences.
@@ -168,7 +169,7 @@ func (l *Logger) Query(userID string, p QueryParams) (*QueryResult, error) {
 		orderDir = "ASC"
 	}
 	q := fmt.Sprintf(`
-		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp
+		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid
 		FROM message_logs WHERE %s
 		ORDER BY timestamp %s
 		LIMIT $%d OFFSET $%d`, where, orderDir, len(args)-1, len(args))
@@ -183,7 +184,7 @@ func (l *Logger) Query(userID string, p QueryParams) (*QueryResult, error) {
 	for rows.Next() {
 		e := &Entry{}
 		if err := rows.Scan(&e.ID, &e.UserID, &e.NetworkID, &e.NetworkName,
-			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp); err != nil {
+			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID); err != nil {
 			return nil, err
 		}
 		entries = append(entries, e)
@@ -201,7 +202,7 @@ func (l *Logger) QueryAll(userID string, p QueryParams) ([]*Entry, error) {
 	where, args := l.buildWhere(userID, p)
 	args = append(args, p.Limit, p.Offset)
 	q := fmt.Sprintf(`
-		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp
+		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid
 		FROM message_logs WHERE %s
 		ORDER BY timestamp ASC
 		LIMIT $%d OFFSET $%d`, where, len(args)-1, len(args))
@@ -216,7 +217,7 @@ func (l *Logger) QueryAll(userID string, p QueryParams) ([]*Entry, error) {
 	for rows.Next() {
 		e := &Entry{}
 		if err := rows.Scan(&e.ID, &e.UserID, &e.NetworkID, &e.NetworkName,
-			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp); err != nil {
+			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID); err != nil {
 			return nil, err
 		}
 		entries = append(entries, e)
@@ -267,10 +268,10 @@ func (l *Logger) Channels(userID, networkID string) ([]string, error) {
 
 // ToRawLine reconstructs a synthetic raw IRC line suitable for BNC replay.
 // Includes @msgid and @time tags so the client can deduplicate and sort.
-// The msgid is "log-<db_id>" — a stable, unique identifier derived from the
-// database row ID. This lets the frontend skip a message it has already seen
-// from the ring buffer (which carries a server-provided msgid) and vice versa
-// if the same message ever arrives from two sources.
+// The msgid is the real server msgid when one was logged, so the frontend can
+// skip a message it has already seen from the ring buffer or CHATHISTORY.
+// Rows logged without one (servers lacking message-tags) fall back to
+// "log-<db_id>", a stable identifier derived from the database row ID.
 // Returns "" for event types that cannot be meaningfully reconstructed.
 func (e *Entry) ToRawLine() string {
 	ts := e.Timestamp.UTC().Format(time.RFC3339Nano)
@@ -279,10 +280,18 @@ func (e *Entry) ToRawLine() string {
 		if e.Channel == "" {
 			return "" // DM with no channel target — skip
 		}
-		return fmt.Sprintf("@msgid=log-%d @time=%s :%s!*@* %s %s :%s",
-			e.ID, ts, e.Nick, e.Type, e.Channel, e.Text)
+		return fmt.Sprintf("@msgid=%s @time=%s :%s!*@* %s %s :%s",
+			e.replayMsgID(), ts, e.Nick, e.Type, e.Channel, e.Text)
 	}
 	return ""
+}
+
+// replayMsgID returns the id used for this entry in replayed lines.
+func (e *Entry) replayMsgID() string {
+	if e.MsgID != "" {
+		return e.MsgID
+	}
+	return fmt.Sprintf("log-%d", e.ID)
 }
 
 // ReplayLines returns reconstructed raw IRC lines for the given channel,
@@ -368,6 +377,7 @@ func parseIRCLine(raw, networkID, networkName string) *Entry {
 
 	// Parse IRCv3 tags (@tag=val ...) — extract server-time before stripping
 	var serverTime time.Time
+	var msgID string
 	if strings.HasPrefix(line, "@") {
 		sp := strings.Index(line, " ")
 		if sp < 0 {
@@ -375,6 +385,9 @@ func parseIRCLine(raw, networkID, networkName string) *Entry {
 		}
 		tagStr := line[1:sp]
 		for _, tag := range strings.Split(tagStr, ";") {
+			if strings.HasPrefix(tag, "msgid=") {
+				msgID = tag[6:]
+			}
 			if strings.HasPrefix(tag, "time=") {
 				if t, err := time.Parse(time.RFC3339Nano, tag[5:]); err == nil {
 					serverTime = t.UTC()
@@ -430,6 +443,7 @@ func parseIRCLine(raw, networkID, networkName string) *Entry {
 		Nick:        nick,
 		Type:        cmd,
 		Timestamp:   now,
+		MsgID:       msgID,
 	}
 
 	// params splits the remaining text respecting the trailing ":param" convention

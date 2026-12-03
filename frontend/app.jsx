@@ -568,6 +568,22 @@ function LinkSafetyModal({ url, onConfirm, onCancel, T }) {
 const CHAN_KEY    = (netId, chan) => `${netId}::${chan}`;
 const STATUS_CHAN = "__status__";
 
+// A real server msgid, as opposed to the synthetic "log-<row id>" the BNC
+// assigns to logged rows that never had one. Returns "" when there is none.
+const realMsgId = id => (id && !/^log-\d+$/.test(id) ? id : "");
+
+// Content fingerprint used only as a fallback when a message has no server
+// msgid to compare. Second precision, so two identical lines a minute apart
+// are no longer collapsed.
+const msgFp = m =>
+  `${m.nick}|${m.time ? new Date(m.time).toISOString().slice(0,19) : ""}|${(m.text||"").slice(0,40)}`;
+
+// Two messages that both carry a real msgid are distinct unless the ids match
+// (handled by seenMsgIds), so the fingerprint may only merge when at least one
+// side lacks one: echo-message reflections, synthetic self-echoes and servers
+// without message-tags.
+const isFpDuplicate = (a, b) => !(a.msgid && b.msgid) && msgFp(a) === msgFp(b);
+
 // ─── Reducer ──────────────────────────────────────────────────────────────────
 const INIT = {
   networks:{}, networkOrder:[],
@@ -695,13 +711,9 @@ function reducer(s, a) {
       // (echo-message arrives within ms so a narrow window is fine and fast).
       const existing=s.messages[k]||[];
       if (existing.length) {
-        const fp=`${a.msg.nick}|${a.msg.time?new Date(a.msg.time).toISOString().slice(0,16):""}|${(a.msg.text||"").slice(0,40)}`;
         const isReplayingNow=s.replaying.has(a.netId);
         const recent=isReplayingNow?existing:existing.length>30?existing.slice(-30):existing;
-        if (recent.some(m=>{
-          const t=m.time?new Date(m.time).toISOString().slice(0,16):"";
-          return `${m.nick}|${t}|${(m.text||"").slice(0,40)}`===fp;
-        })) return s;
+        if (recent.some(m=>isFpDuplicate(m,a.msg))) return s;
       }
       const msgs=[...existing,a.msg].slice(-1000);
       const isActive=s.activeNet===a.netId&&s.activeChan[a.netId]===a.chan;
@@ -724,19 +736,20 @@ function reducer(s, a) {
       const k=CHAN_KEY(a.netId,a.chan);
       const existing=s.messages[k]||[];
       let newSeen={...s.seenMsgIds};
-      // Build a fingerprint set from existing messages for content-based dedup
-      const existingFps=new Set(existing.map(m=>{
-        const t=m.time?new Date(m.time).toISOString().slice(0,16):""; // minute precision
-        return `${m.nick}|${t}|${(m.text||"").slice(0,40)}`;
-      }));
+      // Fingerprint index of existing messages for the no-msgid fallback.
+      const existingByFp=new Map();
+      existing.forEach(m=>{
+        const fp=msgFp(m);
+        if (!existingByFp.has(fp)) existingByFp.set(fp,[]);
+        existingByFp.get(fp).push(m);
+      });
       const fresh=a.msgs.filter(m=>{
         if (m.id && newSeen[m.id]) return false;
         if (m.id) newSeen[m.id]=true;
-        // Content fingerprint dedup
-        const t=m.time?new Date(m.time).toISOString().slice(0,16):"";
-        const fp=`${m.nick}|${t}|${(m.text||"").slice(0,40)}`;
-        if (existingFps.has(fp)) return false;
-        existingFps.add(fp);
+        const fp=msgFp(m);
+        const peers=existingByFp.get(fp);
+        if (peers && peers.some(x=>isFpDuplicate(x,m))) return false;
+        if (peers) peers.push(m); else existingByFp.set(fp,[m]);
         return true;
       });
       if (!fresh.length) return s;
@@ -3843,7 +3856,8 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         nick:   e.nick,
         text:   e.text,
         time:   e.timestamp,
-        id:     `log-${e.id}`,
+        id:     e.msgid || `log-${e.id}`,
+        msgid:  e.msgid || "",
       };
     };
 
@@ -3858,7 +3872,8 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         nick:    e.nick,
         text:    e.text,
         time:    e.timestamp,
-        id:      `log-${e.id}`,
+        id:      e.msgid || `log-${e.id}`,
+        msgid:   e.msgid || "",
       };
     };
 
@@ -3952,7 +3967,8 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           nick:  e.nick,
           text:  e.text,
           time:  e.timestamp,
-          id:    `log-${e.id}`,
+          id:    e.msgid || `log-${e.id}`,
+          msgid: e.msgid || "",
         }));
         ensureChan(netId, STATUS_CHAN);
         dispatch({ type:"PREPEND_MSGS", netId, chan:STATUS_CHAN, msgs });
@@ -4266,7 +4282,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         const chan=isServer?STATUS_CHAN:isDM?(from===me?target:from):target;
 
         if (!chan) break;
-        const msgObj={ type:"message", nick:from, text:displayText, time, id:tags.msgid||Math.random().toString(36) };
+        const msgObj={ type:"message", nick:from, text:displayText, time, id:tags.msgid||Math.random().toString(36), msgid:realMsgId(tags.msgid) };
         // If this message carries a batch tag, route it into the batch accumulator
         if (tags.batch) {
           const bkey=netId+"::"+tags.batch;
