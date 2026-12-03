@@ -2,6 +2,7 @@ package bnc
 
 import (
 	"bufio"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"strings"
@@ -16,13 +17,15 @@ import (
 // model the families of server the BNC has to get along with.
 type fakeProfile struct {
 	name       string
-	noCAP      bool     // RFC 1459 server: answers CAP with 421
-	caps       []string // advertised in CAP LS
-	isupport   []string // 005 tokens
-	serverTime bool     // stamp @time and @msgid on relayed messages
-	noMonitor  bool     // answer MONITOR with 421
-	silentCAP  bool     // never answer CAP LS (stalled server)
-	reject     string   // numeric sent instead of 001 (e.g. "464"), then the connection closes
+	noCAP      bool        // RFC 1459 server: answers CAP with 421
+	caps       []string    // advertised in CAP LS
+	isupport   []string    // 005 tokens
+	serverTime bool        // stamp @time and @msgid on relayed messages
+	noMonitor  bool        // answer MONITOR with 421
+	silentCAP  bool        // never answer CAP LS (stalled server)
+	sasl       *fakeSASL   // enables SASL on the fake server
+	tlsCfg     *tls.Config // serve TLS with this config
+	reject     string      // numeric sent instead of 001 (e.g. "464"), then the connection closes
 	history    map[string][]string
 }
 
@@ -62,17 +65,24 @@ type fakeIRCd struct {
 	profile fakeProfile
 	ln      net.Listener
 
-	mu       sync.Mutex
-	conn     net.Conn
-	received []string
-	acked    map[string]bool
-	msgSeq   int
-	accepts  int
+	mu        sync.Mutex
+	conn      net.Conn
+	received  []string
+	acked     map[string]bool
+	msgSeq    int
+	accepts   int
+	peerCerts int // client certificates presented on the current connection
 }
 
 func startFakeIRCd(t *testing.T, p fakeProfile) *fakeIRCd {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var ln net.Listener
+	var err error
+	if p.tlsCfg != nil {
+		ln, err = tls.Listen("tcp", "127.0.0.1:0", p.tlsCfg)
+	} else {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +118,31 @@ func (f *fakeIRCd) accept() {
 		f.mu.Unlock()
 		go f.serve(c)
 	}
+}
+
+// lsCaps returns the caps to advertise, with the sasl mechanism list attached
+// when SASL is enabled and the cap dropped when it is not.
+func (f *fakeIRCd) lsCaps() []string {
+	var out []string
+	for _, c := range f.profile.caps {
+		if c == "sasl" {
+			if f.profile.sasl == nil {
+				continue
+			}
+			c = "sasl=" + f.profile.sasl.mechs
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func (f *fakeIRCd) lsCapNames() []string {
+	var out []string
+	for _, c := range f.lsCaps() {
+		name, _, _ := strings.Cut(c, "=")
+		out = append(out, name)
+	}
+	return out
 }
 
 // Send pushes a raw line to the connected client.
@@ -170,6 +205,15 @@ func (f *fakeIRCd) tags() string {
 }
 
 func (f *fakeIRCd) serve(c net.Conn) {
+	if tc, ok := c.(*tls.Conn); ok {
+		if err := tc.Handshake(); err != nil {
+			return
+		}
+		f.mu.Lock()
+		f.peerCerts = len(tc.ConnectionState().PeerCertificates)
+		f.mu.Unlock()
+	}
+	var sasl saslSession
 	var nick string
 	var haveUser, capEnded bool
 	registered := false
@@ -214,13 +258,13 @@ func (f *fakeIRCd) serve(c net.Conn) {
 				if f.profile.noCAP {
 					f.Send(":irc.fake 421 * CAP :Unknown command")
 				} else {
-					f.Send(":irc.fake CAP * LS :" + strings.Join(f.profile.caps, " "))
+					f.Send(":irc.fake CAP * LS :" + strings.Join(f.lsCaps(), " "))
 				}
 			case "REQ":
 				want := strings.Fields(strings.TrimPrefix(fields[2], ":"))
 				var granted []string
 				for _, w := range want {
-					for _, have := range f.profile.caps {
+					for _, have := range f.lsCapNames() {
 						if w == have {
 							granted = append(granted, w)
 							f.mu.Lock()
@@ -233,6 +277,10 @@ func (f *fakeIRCd) serve(c net.Conn) {
 			case "END":
 				capEnded = true
 				register()
+			}
+		case "AUTHENTICATE":
+			if f.profile.sasl != nil && len(fields) > 1 {
+				f.profile.sasl.step(f, &sasl, nick, fields[1])
 			}
 		case "NICK":
 			if len(fields) > 1 {

@@ -27,8 +27,8 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"math/rand"
+	"net"
 	"strconv"
 	"strings"
 	"sync"
@@ -155,11 +155,17 @@ type Conn struct {
 
 	// reconnect
 	backoff    time.Duration
-	retryCount int // number of reconnect attempts since last successful connect
+	retryCount int  // number of reconnect attempts since last successful connect
 	fatal      bool // registration failed in a way retrying cannot fix (bad password, ban)
 	started    bool
 	doneCh     chan struct{} // closed when connectLoop has returned
 	altTried   bool          // the alternate nick was used after ERR_ERRONEUSNICKNAME
+
+	// SASL exchange state, reset on every dial.
+	saslMech  string       // mechanism chosen for this connection
+	scram     *scramClient // SCRAM-SHA-256 exchange in progress
+	scramStep int
+	authBuf   string // reassembly buffer for chunked AUTHENTICATE payloads
 
 	// keepalive tracking
 	lastPong time.Time
@@ -180,12 +186,12 @@ type Conn struct {
 	saslDone bool
 
 	// IRCv3 capability tracking
-	serverCaps  map[string]bool // caps advertised by server in CAP LS
-	ackedCaps   map[string]bool // caps we successfully negotiated
-	capQueue    []string        // caps waiting to be REQ'd one at a time
-	capInflight bool            // true when a CAP REQ has been sent but not yet ACK/NAK'd
+	serverCaps  map[string]bool   // caps advertised by server in CAP LS
+	ackedCaps   map[string]bool   // caps we successfully negotiated
+	capQueue    []string          // caps waiting to be REQ'd one at a time
+	capInflight bool              // true when a CAP REQ has been sent but not yet ACK/NAK'd
 	capValues   map[string]string // cap name -> value from CAP LS ("sasl" -> "PLAIN,EXTERNAL")
-	capEnded    bool            // CAP END has been sent (or negotiation is not applicable)
+	capEnded    bool              // CAP END has been sent (or negotiation is not applicable)
 }
 
 func newConn(n *networks.Network, store *networks.Store, mgr *Manager, logFn LogFunc) *Conn {
@@ -731,6 +737,92 @@ func decodeIRC(b []byte) string {
 	return string(runes)
 }
 
+// saslStep advances the SASL exchange with the server's (reassembled) payload,
+// "" meaning the empty challenge sent as "+".
+func (c *Conn) saslStep(mech, full string) {
+	fail := func(format string, args ...interface{}) {
+		log.Printf("bnc[%s]: SASL %s: "+format, append([]interface{}{c.net.ID, mech}, args...)...)
+		c.sendRaw("AUTHENTICATE *")
+	}
+	switch mech {
+	case "PLAIN":
+		if full != "" {
+			break
+		}
+		raw := "\x00" + c.net.SASLUsername + "\x00" + c.net.SASLPassword
+		log.Printf("bnc[%s]: sending AUTHENTICATE PLAIN credentials (username=%q)", c.net.ID, c.net.SASLUsername)
+		c.sendAuth(base64.StdEncoding.EncodeToString([]byte(raw)))
+
+	case "EXTERNAL":
+		if full != "" {
+			break
+		}
+		if c.net.ClientCert == "" {
+			// Nothing to do on our side: the server identifies us from the
+			// certificate, which may be the one the server already knows.
+			log.Printf("bnc[%s]: SASL EXTERNAL without a stored client certificate", c.net.ID)
+		}
+		// An empty authorization identity: the server derives it from the cert.
+		c.sendRaw("AUTHENTICATE +")
+
+	case "SCRAM-SHA-256":
+		c.mu.Lock()
+		step := c.scramStep
+		sc := c.scram
+		c.mu.Unlock()
+		switch step {
+		case 0:
+			if full != "" {
+				fail("unexpected server data")
+				return
+			}
+			var err error
+			sc, err = newSCRAMClient(c.net.SASLUsername, c.net.SASLPassword)
+			if err != nil {
+				fail("cannot start: %v", err)
+				return
+			}
+			c.mu.Lock()
+			c.scram, c.scramStep = sc, 1
+			c.mu.Unlock()
+			c.sendAuth(base64.StdEncoding.EncodeToString([]byte(sc.First())))
+		case 1:
+			data, err := base64.StdEncoding.DecodeString(full)
+			if err != nil {
+				fail("bad server-first message")
+				return
+			}
+			final, err := sc.Final(string(data))
+			if err != nil {
+				fail("%v", err)
+				return
+			}
+			c.mu.Lock()
+			c.scramStep = 2
+			c.mu.Unlock()
+			c.sendAuth(base64.StdEncoding.EncodeToString([]byte(final)))
+		case 2:
+			data, err := base64.StdEncoding.DecodeString(full)
+			if err != nil {
+				fail("bad server-final message")
+				return
+			}
+			if err := sc.Verify(string(data)); err != nil {
+				fail("%v", err)
+				return
+			}
+			c.mu.Lock()
+			c.scramStep = 3
+			c.mu.Unlock()
+			c.sendRaw("AUTHENTICATE +")
+		}
+
+	default:
+		c.sendRaw("AUTHENTICATE *")
+		log.Printf("bnc[%s]: unsupported SASL mechanism %q", c.net.ID, mech)
+	}
+}
+
 func (c *Conn) isRegistered() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -818,7 +910,7 @@ func (c *Conn) dial() {
 				KeepAlive: 60 * time.Second,
 			},
 			"tcp", addr,
-			&tls.Config{ServerName: c.net.Host},
+			c.tlsConfig(),
 		)
 	} else {
 		tc, err = (&net.Dialer{
@@ -845,6 +937,7 @@ func (c *Conn) dial() {
 	c.serverCaps = make(map[string]bool)
 	c.capValues = make(map[string]string)
 	c.capEnded = false
+	c.saslMech, c.scram, c.scramStep, c.authBuf = "", nil, 0, ""
 	c.ackedCaps = make(map[string]bool)
 	c.mu.Unlock()
 
@@ -1127,8 +1220,8 @@ func (c *Conn) intercept(line string) {
 			if len(wantCaps) == 0 {
 				// Nothing we want is on offer. A CAP REQ with an empty list
 				// would wait for an ACK that never comes, so finish at once.
-				log.Printf("bnc[%s]: server offers none of the wanted caps, sending CAP END", c.net.ID)
-				c.endCap()
+				log.Printf("bnc[%s]: server offers none of the wanted caps", c.net.ID)
+				c.finishCapNegotiation(useSASL, "")
 				break
 			}
 			log.Printf("bnc[%s]: CAP REQ: %v", c.net.ID, wantCaps)
@@ -1240,27 +1333,30 @@ func (c *Conn) intercept(line string) {
 		}
 
 	case "AUTHENTICATE":
-		// Server is ready for our credentials (sent "AUTHENTICATE +")
 		payload := ""
 		if len(parts) > idx+1 {
 			payload = strings.TrimPrefix(parts[idx+1], ":")
 		}
-		log.Printf("bnc[%s]: AUTHENTICATE payload=%q", c.net.ID, payload)
-		if payload != "+" {
+		log.Printf("bnc[%s]: AUTHENTICATE payload length %d", c.net.ID, len(payload))
+		// Server payloads arrive in chunks of 400 bytes; a shorter chunk or a
+		// lone "+" after full chunks ends the message.
+		c.mu.Lock()
+		if payload != "+" && len(payload) == 400 {
+			c.authBuf += payload
+			c.mu.Unlock()
 			break
 		}
-		mech := strings.ToUpper(c.net.SASLMechanism)
-		switch mech {
-		case "PLAIN":
-			// PLAIN: base64("\x00username\x00password")
-			raw := "\x00" + c.net.SASLUsername + "\x00" + c.net.SASLPassword
-			encoded := base64.StdEncoding.EncodeToString([]byte(raw))
-			log.Printf("bnc[%s]: sending AUTHENTICATE PLAIN credentials (username=%q)", c.net.ID, c.net.SASLUsername)
-			c.sendRaw("AUTHENTICATE " + encoded)
-		default:
-			c.sendRaw("AUTHENTICATE *")
-			log.Printf("bnc[%s]: unsupported SASL mechanism %q", c.net.ID, mech)
+		full := c.authBuf
+		if payload != "+" {
+			full += payload
 		}
+		c.authBuf = ""
+		mech := c.saslMech
+		c.mu.Unlock()
+		if mech == "" {
+			mech = strings.ToUpper(c.net.SASLMechanism)
+		}
+		c.saslStep(mech, full)
 
 	case "900": // RPL_LOGGEDIN
 		c.mu.Lock()
@@ -1299,7 +1395,11 @@ func (c *Conn) intercept(line string) {
 				msg = strings.TrimPrefix(msg, ":")
 			}
 			log.Printf("bnc[%s]: SASL error %s: %s", c.net.ID, cmd, msg)
-			c.notice(fmt.Sprintf("⚠ SASL failed (%s): %s — connected without authentication", cmd, msg))
+			if c.net.RequireSASL {
+				c.abortSASL(fmt.Sprintf("SASL failed (%s): %s", cmd, msg))
+				break
+			}
+			c.notice(fmt.Sprintf("⚠ SASL failed (%s): %s, connected without authentication", cmd, msg))
 			c.endCap()
 		}
 
@@ -1689,6 +1789,89 @@ func wantedCaps(offered map[string]bool, useSASL bool) []string {
 	return out
 }
 
+// chooseSASLMech returns the mechanism to use given the configured one and the
+// sasl= value from CAP LS (empty when the server did not list mechanisms, in
+// which case the configured one is tried). It returns "" and a reason when the
+// server lists mechanisms and the configured one is not among them.
+func chooseSASLMech(configured, offered string) (mech, why string) {
+	want := strings.ToUpper(configured)
+	if strings.TrimSpace(offered) == "" {
+		return want, ""
+	}
+	var list []string
+	for _, m := range strings.Split(offered, ",") {
+		m = strings.ToUpper(strings.TrimSpace(m))
+		if m == want {
+			return want, ""
+		}
+		list = append(list, m)
+	}
+	return "", fmt.Sprintf("the server does not offer SASL %s (it offers %s)", want, strings.Join(list, ", "))
+}
+
+// saslUnavailable handles SASL being impossible for this connection: abort and
+// retry when the network requires SASL, otherwise carry on unauthenticated.
+func (c *Conn) saslUnavailable(why string) {
+	if c.net.RequireSASL {
+		c.abortSASL("SASL is required but " + why)
+		return
+	}
+	c.notice("⚠ SASL skipped: " + why)
+	c.endCap()
+}
+
+// abortSASL drops the connection so the reconnect loop tries again, used when
+// the network requires SASL and it did not succeed.
+func (c *Conn) abortSASL(msg string) {
+	c.mu.Lock()
+	tc := c.tcpConn
+	c.mu.Unlock()
+	log.Printf("bnc[%s]: %s", c.net.ID, msg)
+	c.notice("⚠ " + msg + ". Disconnecting and retrying.")
+	c.store.SetStatus(c.net.ID, networks.StatusError, msg)
+	if tc != nil {
+		tc.Close()
+	}
+}
+
+// tlsConfig builds the client TLS settings for this network.
+func (c *Conn) tlsConfig() *tls.Config {
+	cfg := &tls.Config{
+		ServerName:         c.net.Host,
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: c.net.TLSInsecure,
+	}
+	if c.net.ClientCert != "" && c.net.ClientKey != "" {
+		cert, err := tls.X509KeyPair([]byte(c.net.ClientCert), []byte(c.net.ClientKey))
+		if err != nil {
+			log.Printf("bnc[%s]: ignoring invalid client certificate: %v", c.net.ID, err)
+		} else {
+			cfg.Certificates = []tls.Certificate{cert}
+		}
+	}
+	return cfg
+}
+
+// sendAuth sends a base64 payload as AUTHENTICATE lines of at most 400 bytes,
+// ending with "+" when the payload is empty or a multiple of 400.
+func (c *Conn) sendAuth(b64 string) {
+	if b64 == "" {
+		c.sendRaw("AUTHENTICATE +")
+		return
+	}
+	for len(b64) > 0 {
+		n := len(b64)
+		if n > 400 {
+			n = 400
+		}
+		c.sendRaw("AUTHENTICATE " + b64[:n])
+		b64 = b64[n:]
+		if len(b64) == 0 && n == 400 {
+			c.sendRaw("AUTHENTICATE +")
+		}
+	}
+}
+
 // endCap sends CAP END once per connection.
 func (c *Conn) endCap() {
 	c.mu.Lock()
@@ -1712,8 +1895,23 @@ func (c *Conn) finishCapNegotiation(useSASL bool, via string) {
 		return
 	}
 	if useSASL && c.hasAckedCap("sasl") {
-		log.Printf("bnc[%s]: CAP negotiation complete%s, sending AUTHENTICATE %s", c.net.ID, via, c.net.SASLMechanism)
-		c.sendRaw("AUTHENTICATE " + c.net.SASLMechanism)
+		c.mu.Lock()
+		offered := c.capValues["sasl"]
+		c.mu.Unlock()
+		mech, why := chooseSASLMech(c.net.SASLMechanism, offered)
+		if mech == "" {
+			c.saslUnavailable(why)
+			return
+		}
+		c.mu.Lock()
+		c.saslMech = mech
+		c.mu.Unlock()
+		log.Printf("bnc[%s]: CAP negotiation complete%s, sending AUTHENTICATE %s", c.net.ID, via, mech)
+		c.sendRaw("AUTHENTICATE " + mech)
+		return
+	}
+	if useSASL {
+		c.saslUnavailable("the server does not offer SASL")
 		return
 	}
 	log.Printf("bnc[%s]: CAP negotiation complete%s, sending CAP END", c.net.ID, via)

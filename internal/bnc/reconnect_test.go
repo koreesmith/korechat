@@ -113,8 +113,7 @@ func TestFakeIRCd_BadPasswordStopsRetrying(t *testing.T) {
 
 	waitFor(t, "first connection", func() bool { return f.Accepts() >= 1 })
 	waitFor(t, "error status", func() bool {
-		n, _ := c.store.Get(c.net.ID)
-		return n != nil && n.Status == networks.StatusError
+		return c.store.StatusOf(c.net.ID) == networks.StatusError
 	})
 	time.Sleep(2800 * time.Millisecond) // longer than the minimum first backoff
 	if f.Accepts() != 1 {
