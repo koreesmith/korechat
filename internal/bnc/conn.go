@@ -40,12 +40,26 @@ const (
 	keepaliveInterval = 30 * time.Second  // how often we PING the upstream
 	keepaliveTimeout  = 90 * time.Second  // how long without any data before giving up
 	BufferSize        = 5000              // lines retained per channel/server
+	// ReplayLinesPerChannel caps how many history lines Subscribe replays for a
+	// single channel (ring buffer first, topped up from Postgres). The ring
+	// buffer and the log can hold far more; the client pages older history in
+	// over REST. Keeping the replay bounded means a user in many busy channels
+	// cannot overflow the websocket send queue.
+	ReplayLinesPerChannel = 500
 	maxBackoff        = 30 * time.Second   // cap at 30s so reconnect is prompt
 	initialBackoff    = 2 * time.Second
 )
 
-// SendFunc delivers a raw IRC line to one WebSocket client.
+// SendFunc delivers a raw IRC line to one WebSocket client. It must not block:
+// it is called from the upstream read loop for every live line, and may drop
+// the line if the client has fallen behind.
 type SendFunc func(line string)
+
+// ReplaySendFunc delivers one line during the initial replay in Subscribe. Unlike
+// SendFunc it may block (applying backpressure) so that replay lines and the
+// control notices around them (status, channels, replay-done) are never
+// dropped. It returns false once the client is gone, so the replay can stop.
+type ReplaySendFunc func(line string) bool
 
 // subscriber is one active browser WS session attached to a Conn.
 type subscriber struct {
@@ -239,7 +253,13 @@ func parseTimeTag(line string) time.Time {
 // Subscribe attaches a new browser session to this connection.
 // It immediately replays the ring buffer to the subscriber, with a Postgres
 // fallback for channels whose ring buffer has wrapped (high-volume channels).
-func (c *Conn) Subscribe(id string, send SendFunc) {
+//
+// send is used for live traffic and must not block. replaySend is used for
+// the replay itself and may block; if nil, send is used (and may drop lines).
+func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
+	if replaySend == nil {
+		replaySend = func(line string) bool { send(line); return true }
+	}
 	// ── Phase 1: register subscriber and snapshot state (lock held briefly) ───
 	c.mu.Lock()
 	c.subs[id] = &subscriber{id: id, send: send}
@@ -263,14 +283,20 @@ func (c *Conn) Subscribe(id string, send SendFunc) {
 	// Collect replay lines: server messages first, then per-channel.
 	var replay []string
 	if buf := c.buffers["__server__"]; buf != nil {
-		replay = append(replay, buf.Lines()...)
+		serverLines := buf.Lines()
+		if len(serverLines) > ReplayLinesPerChannel {
+			serverLines = serverLines[len(serverLines)-ReplayLinesPerChannel:]
+		}
+		replay = append(replay, serverLines...)
 	}
 
-	// For channels whose ring buffer is full (wrapping), queue a Postgres
-	// fallback query to recover history that was evicted from the buffer.
+	// Per channel: replay the newest ReplayLinesPerChannel lines from the ring
+	// buffer, and if the buffer holds fewer than that, top up with older lines
+	// from Postgres (queued here, fetched after the lock is released).
 	type pgQuery struct {
 		chanName string
 		before   time.Time
+		limit    int
 	}
 	var pgQueries []pgQuery
 
@@ -278,11 +304,13 @@ func (c *Conn) Subscribe(id string, send SendFunc) {
 		if chanName == "__server__" || buf == nil {
 			continue
 		}
+		bufLines := buf.Lines()
+
 		// Find the oldest tagged line in the buffer to use as the Postgres
 		// boundary. Using -1ns makes the boundary strictly exclusive so that
 		// boundary message isn't fetched from both sources.
 		bufCutoff := time.Time{}
-		for _, line := range buf.Lines() {
+		for _, line := range bufLines {
 			if t := parseTimeTag(line); !t.IsZero() {
 				bufCutoff = t.Add(-time.Nanosecond)
 				break
@@ -295,24 +323,42 @@ func (c *Conn) Subscribe(id string, send SendFunc) {
 		// here would produce duplicates. When no tagged lines exist at all
 		// (e.g. a server that doesn't support server-time), skip the ring buffer
 		// entirely — Postgres covers the full history in that case.
+		var chanReplay []string
 		if !bufCutoff.IsZero() {
-			for _, line := range buf.Lines() {
+			for _, line := range bufLines {
 				if !parseTimeTag(line).IsZero() && !isMembershipReplayLine(line) {
-					replay = append(replay, line)
+					chanReplay = append(chanReplay, line)
 				}
 			}
 		}
+		if len(chanReplay) > ReplayLinesPerChannel {
+			chanReplay = chanReplay[len(chanReplay)-ReplayLinesPerChannel:]
+		}
+		replay = append(replay, chanReplay...)
 
 		if c.replayFn != nil {
-			// Always prepend older history from Postgres — not only when the ring
-			// buffer is full. On servers that don't support CHATHISTORY (e.g.
-			// Libera.chat's ircd-seven), the ring buffer may be sparse or empty
-			// while Postgres still holds messages logged in prior sessions.
+			// Always top up with older history from Postgres, not only when the
+			// ring buffer is full. On servers that don't support CHATHISTORY
+			// (e.g. Libera.chat's ircd-seven), the ring buffer may be sparse or
+			// empty while Postgres still holds messages logged in prior sessions.
+			// When the ring buffer alone already fills the per-channel budget
+			// there is nothing left to fetch.
+			remaining := ReplayLinesPerChannel - len(chanReplay)
+			if remaining <= 0 {
+				continue
+			}
 			before := bufCutoff
 			if before.IsZero() {
 				before = time.Now()
+			} else if len(chanReplay) > 0 {
+				// The boundary must be the oldest line we actually replay, which
+				// can be newer than the oldest buffered line if the ring buffer
+				// held membership events at its head.
+				if t := parseTimeTag(chanReplay[0]); !t.IsZero() {
+					before = t.Add(-time.Nanosecond)
+				}
 			}
-			pgQueries = append(pgQueries, pgQuery{chanName, before})
+			pgQueries = append(pgQueries, pgQuery{chanName, before, remaining})
 		}
 	}
 
@@ -320,36 +366,45 @@ func (c *Conn) Subscribe(id string, send SendFunc) {
 
 	// ── Phase 2: send replay WITHOUT holding the lock ─────────────────────────
 	// The upstream readLoop can now continue processing IRC lines (keepalive
-	// PINGs, PRIVMSGs, etc.) while we push potentially hundreds of buffered
-	// lines to this subscriber.
+	// PINGs, PRIVMSGs, etc.) while we push buffered lines to this subscriber.
+	// replaySend may block to apply backpressure, so nothing here is dropped;
+	// it returns false when the client has gone away and we stop early.
 	//
 	// Send an early status hint so the UI can update immediately while the
 	// replay is loading. This may be stale if the upstream IRC connection
 	// transitions (e.g. "connecting" → "connected") during the replay below,
 	// so we follow up with a fresh authoritative status after the replay.
-	send(fmt.Sprintf(":*bnc* NOTICE * :status:%s", status))
+	if !replaySend(fmt.Sprintf(":*bnc* NOTICE * :status:%s", status)) {
+		return
+	}
 
 	// Pre-announce joined channels so the client creates all tabs immediately,
 	// before any replay messages arrive.
 	if len(joinedChans) > 0 {
-		send(fmt.Sprintf(":*bnc* NOTICE * :channels:%s", strings.Join(joinedChans, " ")))
+		if !replaySend(fmt.Sprintf(":*bnc* NOTICE * :channels:%s", strings.Join(joinedChans, " "))) {
+			return
+		}
 	}
 
 	// Postgres fallback: send older history (before ring buffer) first so the
 	// client receives messages in roughly chronological order.
 	for _, q := range pgQueries {
-		lines, err := c.replayFn(c.net.UserID, c.net.ID, q.chanName, q.before, 2000)
+		lines, err := c.replayFn(c.net.UserID, c.net.ID, q.chanName, q.before, q.limit)
 		if err != nil {
 			log.Printf("bnc[%s]: postgres replay for %s: %v", c.net.ID, q.chanName, err)
 			continue
 		}
 		for _, line := range lines {
-			send(line)
+			if !replaySend(line) {
+				return
+			}
 		}
 	}
 
 	for _, line := range replay {
-		send(line)
+		if !replaySend(line) {
+			return
+		}
 	}
 
 	// ── Final authoritative status ────────────────────────────────────────────
@@ -364,14 +419,16 @@ func (c *Conn) Subscribe(id string, send SendFunc) {
 	c.mu.Unlock()
 	finalStatus := string(c.store.StatusOf(c.net.ID))
 
-	send(fmt.Sprintf(":*bnc* NOTICE * :status:%s", finalStatus))
+	if !replaySend(fmt.Sprintf(":*bnc* NOTICE * :status:%s", finalStatus)) {
+		return
+	}
 	// Always send replay-done so the client flushes its replay buffer even when
 	// the upstream IRC connection is not yet established (e.g. BNC reconnecting).
 	// The nick suffix is only included when we are actually connected.
 	if finalConnected {
-		send(fmt.Sprintf(":*bnc* NOTICE * :replay-done nick:%s", finalNick))
+		replaySend(fmt.Sprintf(":*bnc* NOTICE * :replay-done nick:%s", finalNick))
 	} else {
-		send(":*bnc* NOTICE * :replay-done")
+		replaySend(":*bnc* NOTICE * :replay-done")
 	}
 }
 
