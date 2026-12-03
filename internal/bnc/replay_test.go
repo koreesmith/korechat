@@ -198,7 +198,7 @@ func TestDMPartner(t *testing.T) {
 		{":Bob!b@h PRIVMSG * :hi", "alice", ""},
 	}
 	for _, tc := range cases {
-		if got := dmPartner(tc.line, tc.own); got != tc.want {
+		if got := dmPartner(tc.line, tc.own, func(s string) bool { return strings.HasPrefix(s, "#") || strings.HasPrefix(s, "&") }); got != tc.want {
 			t.Errorf("dmPartner(%q, %q) = %q, want %q", tc.line, tc.own, got, tc.want)
 		}
 	}
