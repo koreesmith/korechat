@@ -4,6 +4,7 @@ import { fmtTime, nickColor, renderText } from "../helpers.jsx";
 import { mentionsNick } from "../mentions.js";
 import { useMsgSize } from "../prefs.js";
 import { Avatar } from "./Avatar.jsx";
+import { LinkPreview } from "./LinkPreview.jsx";
 import { ImageModal, LinkSafetyModal } from "./Overlays.jsx";
 
 // ─── Message row ──────────────────────────────────────────────────────────────
@@ -197,6 +198,7 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
           <div style={{fontSize:size,color:T.text,lineHeight:1.6,wordBreak:"break-word"}}>
             {renderText(msg.text,myNick,T,setPendingLink,onImgLoad,setImgModal)}
           </div>
+          {msg.type!=="system"&&<LinkPreview text={msg.text} onImgLoad={onImgLoad}/>}
         </div>
       </div>
       {pendingLink&&<LinkSafetyModal url={pendingLink} T={T}

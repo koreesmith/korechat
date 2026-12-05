@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, historyRequests, logRequests, markerPuts, markAllCalls, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, historyRequests, logRequests, markerPuts, markAllCalls, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -460,9 +460,9 @@ for (const size of ["medium", "large"]) {
   try {
     await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
     step = "shown";
-    await page.locator('img[src="https://avatars.test/bob.png"]').first().waitFor({ timeout: 5000 });   // from the bouncer
-    await page.locator('img[src="https://avatars.test/alice.png"]').first().waitFor({ timeout: 5000 }); // from a live line
-    if (await page.locator("img[src^='http://']").count()) errors.push("a non-https picture was loaded");
+    await page.locator('img[src$="https%3A%2F%2Favatars.test%2Fbob.png"]').first().waitFor({ timeout: 5000 });   // from the bouncer
+    await page.locator('img[src$="https%3A%2F%2Favatars.test%2Falice.png"]').first().waitFor({ timeout: 5000 }); // from a live line
+    if (await page.locator('img[src*="url=http%3A"], img[src*="avatars.test"][src^="http://avatars"]').count()) errors.push("a non-https picture was loaded");
 
     step = "switched off";
     await page.getByTitle("Settings, admin, sign out").click();
@@ -473,7 +473,7 @@ for (const size of ["medium", "large"]) {
     await page.getByRole("button", { name: "OFF" }).last().waitFor({ timeout: 2000 });
     await page.keyboard.press("Escape");
     await page.waitForTimeout(300);
-    if (await page.locator('img[src^="https://avatars.test/"]').count()) errors.push("pictures stayed visible with the switch off");
+    if (await page.locator('img[src*="avatars.test"]').count()) errors.push("pictures stayed visible with the switch off");
   } catch (e) {
     errors.push(`avatars (${step}): ` + e.message.split("\n")[0]);
   }
@@ -807,6 +807,49 @@ for (const on of [false, true]) {
     errors.push(`paste upload (${step}): ` + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} paste upload${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
+// Link previews: a card for an ordinary link, fetched through the server, off by switch.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  previewRequests.length = 0;
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    step = "card";
+    const card = page.getByTestId("link-preview").first();
+    await card.waitFor({ timeout: 8000 });
+    const text = await card.innerText();
+    if (!/Big news today/.test(text) || !/short description/.test(text)) errors.push("card text: " + text);
+    if ((await card.getAttribute("href")) !== "https://news.test/story/42") errors.push("card link is wrong");
+    await card.locator("img").waitFor({ timeout: 5000 });
+    const src = await card.locator("img").getAttribute("src");
+    if (!/\/api\/v1\/preview\/image\?url=https%3A%2F%2Fnews\.test%2Flead\.png$/.test(src)) errors.push("the card picture bypassed the server: " + src);
+    if (await page.getByTestId("link-preview").count() !== 1) errors.push("a card appeared for a link that has nothing to show");
+
+    step = "switched off";
+    await page.getByTitle("Settings, admin, sign out").click();
+    await page.getByText("Settings", { exact: true }).click();
+    await page.getByText("Appearance", { exact: true }).click();
+    await page.getByText("Show previews and load pictures through the server").waitFor({ timeout: 3000 });
+    await page.getByText("Show previews and load pictures through the server").locator("xpath=../..").getByRole("button").click();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    await page.reload();
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await page.getByText("worth a read").waitFor({ timeout: 5000 });
+    await page.waitForTimeout(500);
+    if (await page.getByTestId("link-preview").count()) errors.push("a card appeared with previews off");
+  } catch (e) {
+    errors.push(`link previews (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} link previews${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }

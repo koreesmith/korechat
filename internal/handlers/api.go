@@ -24,6 +24,7 @@ import (
 	"github.com/koree/korechat/internal/hub"
 	"github.com/koree/korechat/internal/logging"
 	"github.com/koree/korechat/internal/networks"
+	"github.com/koree/korechat/internal/preview"
 	"github.com/koree/korechat/internal/store"
 	"github.com/koree/korechat/internal/users"
 )
@@ -39,6 +40,7 @@ type API struct {
 	avatarDir  string
 	uploadDir  string
 	snippetDir string
+	preview    *preview.Fetcher
 }
 
 func NewAPI(h *hub.Hub, s *store.DB, bm *bnc.Manager, logger *logging.Logger, jwtSecret, serverName, avatarDir, uploadDir, snippetDir string) *API {
@@ -53,6 +55,7 @@ func NewAPI(h *hub.Hub, s *store.DB, bm *bnc.Manager, logger *logging.Logger, jw
 		avatarDir:  avatarDir,
 		uploadDir:  uploadDir,
 		snippetDir: snippetDir,
+		preview:    preview.NewFetcher(),
 	}
 }
 

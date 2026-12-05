@@ -2,6 +2,7 @@ import React from "react";
 import { API } from "../api.js";
 import { nickColor } from "../helpers.jsx";
 import { useTheme } from "../theme.jsx";
+import { proxiedImage } from "../linkPreview.js";
 import { externalAvatar, useAvatarVersion } from "../avatars.js";
 
 // ─── Avatar ───────────────────────────────────────────────────────────────────
@@ -47,7 +48,7 @@ export function Avatar({ nick, size=28, netId }) {
   const avatarUrl = own || (ext && ext !== bad ? ext : null);
   if (avatarUrl) {
     return (
-      <img src={avatarUrl} alt={nick}
+      <img src={own ? avatarUrl : proxiedImage(avatarUrl)} alt={nick}
         style={{width:size,height:size,borderRadius:"50%",objectFit:"cover",flexShrink:0,
           border:`1.5px solid ${c}44`}}
         referrerPolicy="no-referrer" loading="lazy"
