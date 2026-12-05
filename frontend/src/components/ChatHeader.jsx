@@ -3,7 +3,7 @@ import { MONO } from "../helpers.jsx";
 
 export function ChatHeader(props) {
   const T = useTheme();
-  const { onSearch, isMobile, setSidebarOpen, setShowLeftSidebar, showLeftSidebar, activeChanName, isStatusChan, activeNetObj, activeTopic, isConnected, setShowUsersMobile, setShowUsers, showUsersMobile, showUsers, activeMembers, networkOrder } = props;
+  const { onSaved, onSearch, isMobile, setSidebarOpen, setShowLeftSidebar, showLeftSidebar, activeChanName, isStatusChan, activeNetObj, activeTopic, isConnected, setShowUsersMobile, setShowUsers, showUsersMobile, showUsers, activeMembers, networkOrder } = props;
 return (
     <>
         {/* Header */}
@@ -40,6 +40,11 @@ return (
                   style={{...MONO,background:"transparent",border:`1px solid ${T.borderFaint}`,borderRadius:4,
                     padding:"3px 9px",fontSize:13,color:T.textDim,cursor:"pointer"}}>
                   🔍{!isMobile&&" Search"}
+                </button>
+                <button onClick={onSaved} title="Saved items and reminders" aria-label="Saved"
+                  style={{...MONO,background:"transparent",border:`1px solid ${T.borderFaint}`,borderRadius:4,
+                    padding:"3px 9px",fontSize:13,color:T.textDim,cursor:"pointer"}}>
+                  🔖{!isMobile&&" Saved"}
                 </button>
                 {isConnected&&(
                   <span style={{...MONO,fontSize:12,color:T.green,background:T.greenBg,

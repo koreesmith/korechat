@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/koree/korechat/internal/hub"
 	"github.com/koree/korechat/internal/logging"
 	"github.com/koree/korechat/internal/networks"
+	"github.com/koree/korechat/internal/reminders"
 	"github.com/koree/korechat/internal/store"
 	"github.com/koree/korechat/internal/ws"
 )
@@ -76,6 +78,9 @@ func main() {
 	snippetDir := "/data/snippets"
 	api := handlers.NewAPI(h, db, bm, msgLogger, cfg.JWTSecret, cfg.ServerName, avatarDir, uploadDir, snippetDir)
 
+	// Reminders set on saved messages are delivered to open browser sessions.
+	go reminders.Run(context.Background(), db, bm.Notify, 20*time.Second)
+
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
@@ -131,6 +136,9 @@ func main() {
 		r.Get("/api/v1/history", api.GetHistory)
 
 		// ── Read markers and unread counts ────────────────────────────────────
+		r.Get("/api/v1/saved", api.GetSaved)
+		r.Post("/api/v1/saved", api.SaveItem)
+		r.Delete("/api/v1/saved/{id}", api.DeleteSaved)
 		r.Get("/api/v1/reactions", api.GetReactions)
 		r.Get("/api/v1/thread", api.GetThread)
 		r.Get("/api/v1/preview", api.GetPreview)

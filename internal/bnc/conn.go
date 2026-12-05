@@ -2137,6 +2137,11 @@ func isSensitiveDM(target, text string) bool {
 
 // fanOut sends a line to all current subscribers.
 func (c *Conn) fanOut(line string) {
+	c.fanOutCount(line)
+}
+
+// fanOutCount is fanOut that says how many sessions the line went to.
+func (c *Conn) fanOutCount(line string) int {
 	c.mu.Lock()
 	subs := make([]*subscriber, 0, len(c.subs))
 	for _, s := range c.subs {
@@ -2147,6 +2152,7 @@ func (c *Conn) fanOut(line string) {
 	for _, s := range subs {
 		s.send(line)
 	}
+	return len(subs)
 }
 
 func (c *Conn) sendRaw(line string) {

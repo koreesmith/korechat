@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { MsgActionsContext } from "./components/msgActions.js";
+import { SavedPanel } from "./components/SavedPanel.jsx";
+import { findSaved, loadSaved, saveMessage, unsave } from "./saved.js";
 import { ThreadPanel } from "./components/ThreadPanel.jsx";
 import { indexReplies, quoteText } from "./threads.js";
 import { loadReactions, mine, reactionLine, reactionsFor } from "./reactions.js";
@@ -735,6 +737,8 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
   replyRef.current = replyTo;
   const clearReply = useCallback(() => setReplyTo(null), []);
   const [thread, setThread] = useState(null);     // { netId, msgid }
+  const [showSaved, setShowSaved] = useState(false);
+  useEffect(() => { loadSaved(); }, []);
   const handleSend = useCallback((...a) => handleSendTextImpl({ replyRef, clearReply, checkNick, activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory }, ...a), [activeNet, activeChanName, addSys, ensureChan, connectNetwork, reconnectNetwork, disconnectNetwork, clearReply]);
   // Note: reads networks/myNick/channels via refs — not in dep array on purpose
 
@@ -790,6 +794,12 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       const conn = connections.current[activeNet];
       if (conn?.ready && msg.msgid) conn.send(`REDACT ${activeChanName} ${msg.msgid}`);
     },
+    isSaved: msg => !!findSaved(activeNet, msg.msgid),
+    toggleSave: msg => {
+      const cur = findSaved(activeNet, msg.msgid);
+      if (cur) unsave(cur); else saveMessage(activeNet, activeChanName, msg);
+    },
+    remind: (msg, at) => { saveMessage(activeNet, activeChanName, msg, at); },
     findMessage: msgid => replyIndex.byMsgid.get(msgid) || null,
     replyCount: msgid => replyIndex.replies.get(msgid) || 0,
     jumpTo: jumpToParent,
@@ -1040,13 +1050,17 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden",minWidth:0}}>
 
 
-      <ChatHeader onSearch={()=>{ setSearchPreset(""); setShowSearch(true); }} isMobile={isMobile} setSidebarOpen={setSidebarOpen} setShowLeftSidebar={setShowLeftSidebar} showLeftSidebar={showLeftSidebar} activeChanName={activeChanName} isStatusChan={isStatusChan} activeNetObj={activeNetObj} activeTopic={activeTopic} isConnected={isConnected} setShowUsersMobile={setShowUsersMobile} setShowUsers={setShowUsers} showUsersMobile={showUsersMobile} showUsers={showUsers} activeMembers={activeMembers} networkOrder={networkOrder}/>
+      <ChatHeader onSaved={()=>setShowSaved(s=>!s)} onSearch={()=>{ setSearchPreset(""); setShowSearch(true); }} isMobile={isMobile} setSidebarOpen={setSidebarOpen} setShowLeftSidebar={setShowLeftSidebar} showLeftSidebar={showLeftSidebar} activeChanName={activeChanName} isStatusChan={isStatusChan} activeNetObj={activeNetObj} activeTopic={activeTopic} isConnected={isConnected} setShowUsersMobile={setShowUsersMobile} setShowUsers={setShowUsers} showUsersMobile={showUsersMobile} showUsers={showUsers} activeMembers={activeMembers} networkOrder={networkOrder}/>
 
         {/* Messages + member list */}
         <div style={{flex:1,display:"flex",overflow:"hidden",position:"relative"}}>
       <MsgActionsContext.Provider value={isStatusChan?null:msgActions}>
       <MessageList unreadCursor={unreadBanner&&unreadBanner.key===activeMsgKey?unreadBanner.cursor:""} highlightId={highlightId} msgsRef={msgsRef} activeMsgs={activeMsgs} activeChanName={activeChanName} isStatusChan={isStatusChan} loadingChans={loadingChans} loadingOlder={!!loadingOlder[activeMsgKey]} reachedStart={!!historyPagesRef.current[activeMsgKey] && !historyPagesRef.current[activeMsgKey].hasOlder} activeMsgKey={activeMsgKey} currentNick={currentNick} setMsgNickMenu={setMsgNickMenu} activeNet={activeNet} onMediaLoad={onMediaLoad} bottomRef={bottomRef}/>
       </MsgActionsContext.Provider>
+          {showSaved&&(
+            <SavedPanel myNick={currentNick} networks={state.networks} onClose={()=>setShowSaved(false)}
+              onOpen={it=>{ setShowSaved(false); goToResult({ network_id:it.network_id, channel:it.target, msgid:it.msgid }); }}/>
+          )}
           {thread&&thread.netId===activeNet&&!isStatusChan&&(
             <ThreadPanel netId={thread.netId} msgid={thread.msgid} myNick={currentNick}
               onClose={()=>setThread(null)} onJump={jumpToParent}/>

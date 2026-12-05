@@ -61,6 +61,8 @@ export const historyPosts = [];
 export const photoUploads = [];
 export const previewRequests = [];
 export const tagLines = [];
+export const savedPosts = [];
+const savedList = [];
 export const markerPuts = [];
 export const markAllCalls = [];
 export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
@@ -73,6 +75,24 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
   await page.route("**/api/v1/**", route => {
     const url = new URL(route.request().url());
     const path = url.pathname.replace("/api/v1", "");
+    if (path === "/saved" || path.startsWith("/saved/")) {
+      const method = route.request().method();
+      if (method === "GET") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(savedList) });
+      if (method === "DELETE") {
+        const id = Number(path.split("/").pop());
+        const i = savedList.findIndex(x => x.id === id);
+        if (i >= 0) savedList.splice(i, 1);
+        return route.fulfill({ status: 204 });
+      }
+      const b = route.request().postDataJSON();
+      savedPosts.push(b);
+      let it = savedList.find(x => x.network_id === b.network_id && x.msgid === b.msgid);
+      if (!it) { it = { id: savedList.length + 1, created_at: new Date().toISOString() }; savedList.unshift(it); }
+      Object.assign(it, { network_id: b.network_id, target: b.target.toLowerCase(), msgid: b.msgid, nick: b.nick, text: b.text, msg_time: b.msg_time });
+      if (b.remind_at) { it.remind_at = b.remind_at; delete it.reminded_at; }
+      if (b.clear_reminder) delete it.remind_at;
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(it) });
+    }
     if (path === "/thread") {
       const at = d => new Date(Date.now() - d * 86400000).toISOString();
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([
@@ -188,6 +208,10 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
         if (tg) {
           // A server that relays tags echoes them back with the sender's name.
           if (/\+draft\/(un)?react=/.test(tg[1])) send(`@${tg[1]};time=${new Date().toISOString()} :koree!k@h TAGMSG ${tg[2]}`);
+          continue;
+        }
+        if (/^ISON kc-reminder-test$/i.test(line)) {
+          send(`:*bnc* NOTICE * :reminder:{"id":9,"target":"#ameth","msgid":"story1","nick":"kavey","text":"worth a read"}`);
           continue;
         }
         const m = line.replace(/^@\S+ /, "").match(/^(ISON|PRIVMSG) (\S+)/i);
