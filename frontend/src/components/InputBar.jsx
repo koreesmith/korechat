@@ -17,7 +17,7 @@ export const SNIPPET_LANGS = [
   ["json","JSON"],["bash","Bash/Shell"],["sql","SQL"],["yaml","YAML"],
 ];
 
-export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, disabled, netId, target }) {
+export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, disabled, netId, target, replyTo, onCancelReply }) {
   const [val,        setVal]      = useState("");
   // Sent lines per window, newest first. Loaded from the server the first
   // time a window is shown, so recall survives reloads and restarts.
@@ -56,6 +56,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
     setEmojiIdx(0);
   };
   const [sugIdx,     setSugIdx]   = useState(0);
+  useEffect(() => { if (replyTo) inputRef.current?.focus(); }, [replyTo]);
   const [uploading,  setUploading]= useState(false);
   const [attachment, setAttachment] = useState(null); // { file, url, extra }
   const [attachNote, setAttachNote] = useState("");
@@ -221,6 +222,13 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
           </div>
         </div>
       )}
+      {replyTo&&(
+        <div style={{display:"flex",alignItems:"center",gap:10,background:T.bgPanel,border:`1px solid ${T.accentDim}`,borderRadius:6,padding:"5px 10px",marginBottom:8,fontSize:13,color:T.textDim}}>
+          <span style={{flexShrink:0}}>Replying to <b style={{color:T.text}}>{replyTo.nick}</b></span>
+          <span style={{flex:1,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",color:T.textFaint}}>{replyTo.text}</span>
+          <button onClick={onCancelReply} aria-label="Cancel reply" style={{background:"none",border:"none",color:T.textDim,cursor:"pointer",fontSize:15}}>✕</button>
+        </div>
+      )}
       {dragging&&(
         <div style={{position:"fixed",inset:0,zIndex:350,background:"#00000099",display:"flex",alignItems:"center",justifyContent:"center",pointerEvents:"none"}}>
           <div style={{border:`3px dashed ${T.accent}`,borderRadius:16,padding:"36px 56px",color:T.textBright,fontSize:20,background:T.bgPanel}}>Drop a picture to send it</div>
@@ -320,6 +328,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
             const el=e.currentTarget;
             if (attachment&&e.key==="Enter"&&!e.shiftKey&&!val.trim()) { e.preventDefault(); sendAttachment(); return; }
             if (attachment&&e.key==="Escape") { dropAttachment(); setAttachNote(""); return; }
+            if (replyTo&&e.key==="Escape"&&!emojiSug&&!suggest.length) { onCancelReply?.(); return; }
             if ((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&["b","i"].includes(e.key.toLowerCase())) {
               e.preventDefault(); format(e.key.toLowerCase()==="b"?"*":"_"); return;
             }

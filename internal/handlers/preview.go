@@ -79,3 +79,24 @@ func (a *API) GetReactions(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, list)
 }
+
+// GetThread GET /api/v1/thread?network_id=&msgid=
+// Returns a message with the replies around it, oldest first.
+func (a *API) GetThread(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	netID, msgID := r.URL.Query().Get("network_id"), r.URL.Query().Get("msgid")
+	if netID == "" || msgID == "" {
+		writeErr(w, http.StatusBadRequest, "network_id and msgid are required")
+		return
+	}
+	if _, err := a.store.GetNetwork(claims.UserID, netID); err != nil {
+		writeErr(w, http.StatusNotFound, "network not found")
+		return
+	}
+	list, err := a.logger.Thread(claims.UserID, netID, msgID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not load the thread")
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}

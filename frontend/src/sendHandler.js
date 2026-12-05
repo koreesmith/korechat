@@ -20,10 +20,14 @@ export function handleSendText(c, text) {
     if (!text.startsWith("/")) {
       if (!conn?.ready) { sys("Not connected. Type /connect to connect."); return; }
       if (!chan||chan===STATUS_CHAN) { sys("Join a channel first (/join #channel)."); return; }
-      conn.send(`PRIVMSG ${chan} :${text}`);
+      // A reply names the message it answers; it only applies in the window it was started in.
+      const rp = c.replyRef?.current;
+      const replyTo = rp && rp.netId===netId && rp.chan===chan ? rp.msgid : "";
+      conn.send(`${replyTo?`@+draft/reply=${replyTo} `:""}PRIVMSG ${chan} :${text}`);
       dispatch({ type:"ADD_MSG", netId, chan, msg:{
-        type:"message", nick:me, text, time:new Date().toISOString(), id:Math.random().toString(36)
+        type:"message", nick:me, text, time:new Date().toISOString(), id:Math.random().toString(36), replyTo
       }});
+      if (replyTo) c.clearReply?.();
       return;
     }
 

@@ -12,7 +12,7 @@ function setPage(ref, key, data) {
 
 const toChat = e => (e.type === "PRIVMSG" || e.type === "NOTICE") ? {
   type: "message", nick: e.nick, text: e.text, time: e.timestamp,
-  id: e.msgid || `log-${e.id}`, msgid: e.msgid || "",
+  id: e.msgid || `log-${e.id}`, msgid: e.msgid || "", replyTo: e.reply_to || "",
 } : null;
 const MEMBERSHIP = new Set(["JOIN","PART","QUIT","KICK","MODE"]);
 const toMembership = e => MEMBERSHIP.has(e.type) ? {
@@ -134,6 +134,7 @@ export function loadChannelHistory(c, netId, chan, { limit=150, force=false }={}
         time:   e.timestamp,
         id:     e.msgid || `log-${e.id}`,
         msgid:  e.msgid || "",
+        replyTo: e.reply_to || "",
       };
     };
 

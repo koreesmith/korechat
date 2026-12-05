@@ -7,6 +7,7 @@ import { Avatar } from "./Avatar.jsx";
 import { LinkPreview } from "./LinkPreview.jsx";
 import { ActionBar, ReactionChips } from "./MessageActions.jsx";
 import { MsgActionsContext } from "./msgActions.js";
+import { quoteText, repliesLabel } from "../threads.js";
 import { ImageModal, LinkSafetyModal } from "./Overlays.jsx";
 
 // ─── Message row ──────────────────────────────────────────────────────────────
@@ -180,7 +181,10 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
         onMouseEnter={()=>setHov(true)} onMouseLeave={()=>setHov(false)}
         onClick={()=>{ if (actions && msg.msgid && window.matchMedia?.("(hover: none)").matches) setTapped(t=>!t); }}>
         {actions&&msg.msgid&&(hov||tapped)&&(
-          <ActionBar onReact={emoji=>{ actions.react(msg, emoji); setTapped(false); }}/>
+          <ActionBar onReact={emoji=>{ actions.react(msg, emoji); setTapped(false); }}>
+            <button title="Reply" aria-label="Reply" onClick={()=>{ actions.reply(msg); setTapped(false); }}
+              style={{background:"transparent",border:"none",cursor:"pointer",fontSize:16,lineHeight:1,padding:"4px 6px",borderRadius:4,color:T.textDim}}>↩</button>
+          </ActionBar>
         )}
         <div style={{width:32,flexShrink:0,paddingTop:cont?0:2,cursor:msg.nick?"pointer":"default",
             textAlign:"right"}}
@@ -203,10 +207,29 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
               <span style={{fontSize:size-4,color:T.textDim,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>{fmtTime(msg.time)}</span>
             </div>
           )}
+          {msg.replyTo&&(()=>{
+            const parent=actions?.findMessage(msg.replyTo);
+            return (
+              <button onClick={()=>actions?.jumpTo(msg.replyTo)} disabled={!actions} data-testid="reply-quote"
+                style={{display:"block",maxWidth:"100%",textAlign:"left",background:"transparent",border:"none",
+                  borderLeft:`3px solid ${T.border}`,padding:"1px 0 1px 8px",marginBottom:3,cursor:actions?"pointer":"default",
+                  fontSize:size-2,color:T.textDim,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
+                {parent
+                  ? <><b style={{color:nickColor(parent.nick)}}>{parent.nick}</b> {quoteText(parent.text)}</>
+                  : <i>Replying to an earlier message</i>}
+              </button>
+            );
+          })()}
           <div style={{fontSize:size,color:T.text,lineHeight:1.6,wordBreak:"break-word"}}>
             {renderText(msg.text,myNick,T,setPendingLink,onImgLoad,setImgModal)}
           </div>
           {msg.type!=="system"&&<LinkPreview text={msg.text} onImgLoad={onImgLoad}/>}
+          {actions&&msg.msgid&&actions.replyCount(msg.msgid)>0&&(
+            <button onClick={()=>actions.openThread(msg)} data-testid="thread-link"
+              style={{background:"transparent",border:"none",color:T.accent,cursor:"pointer",fontSize:size-2,padding:"2px 0",display:"block"}}>
+              {repliesLabel(actions.replyCount(msg.msgid))}
+            </button>
+          )}
           {msg.msgid&&<ReactionChips netId={netId} msgid={msg.msgid} myNick={myNick} onToggle={actions?emoji=>actions.react(msg,emoji):undefined}/>}
         </div>
       </div>

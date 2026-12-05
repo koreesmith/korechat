@@ -121,7 +121,7 @@ func (l *Logger) History(userID string, p HistoryParams) (*HistoryPage, error) {
 		}
 		args = append(args, limit)
 		rows, err := l.db.Query(fmt.Sprintf(`
-			SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target
+			SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target, reply_to
 			FROM message_logs WHERE %s ORDER BY %s LIMIT $%d`, where, order, len(args)), args...)
 		if err != nil {
 			return nil, err
@@ -131,7 +131,7 @@ func (l *Logger) History(userID string, p HistoryParams) (*HistoryPage, error) {
 		for rows.Next() {
 			e := &Entry{}
 			if err := rows.Scan(&e.ID, &e.UserID, &e.NetworkID, &e.NetworkName,
-				&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target); err != nil {
+				&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target, &e.ReplyTo); err != nil {
 				return nil, err
 			}
 			out = append(out, &HistoryEntry{Entry: e, Cursor: MakeCursor(e.Timestamp, e.ID)})

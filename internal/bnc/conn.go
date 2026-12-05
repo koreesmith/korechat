@@ -638,7 +638,14 @@ func (c *Conn) Send(line string) {
 		return
 	}
 
-	c.sendRaw(line)
+	// A server that does not relay message tags is sent the bare command, so
+	// a reply tag cannot make it reject the line. The tag is still kept for
+	// the person's own devices through selfEcho below.
+	sendLine := line
+	if bare != line && !c.hasAckedCap("message-tags") {
+		sendLine = bare
+	}
+	c.sendRaw(sendLine)
 
 	// When the server has not negotiated echo-message, outgoing PRIVMSGs and
 	// NOTICEs are never echoed back through the read loop, so they are never

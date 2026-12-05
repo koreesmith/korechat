@@ -393,6 +393,16 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v21 (reactions): %w", err)
 	}
 
+	// v22: which message a line replies to (+draft/reply), so replies and
+	// threads survive a reload.
+	if _, err := s.db.Exec(`
+		ALTER TABLE message_logs ADD COLUMN IF NOT EXISTS reply_to TEXT NOT NULL DEFAULT '';
+		CREATE INDEX IF NOT EXISTS message_logs_reply
+		  ON message_logs(user_id, network_id, reply_to) WHERE reply_to <> '';
+	`); err != nil {
+		return fmt.Errorf("migrate v22 (reply_to): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
