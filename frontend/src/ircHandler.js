@@ -6,6 +6,7 @@ import { nickOf, parseIRC } from "./irc.js";
 import { mentionsNick } from "./mentions.js";
 import { parseMetadataLine, setExternalAvatar, setNetworkAvatars } from "./avatars.js";
 import { API } from "./api.js";
+import { failProfile, parseWhoisChannels, resolveProfile, wantsProfile } from "./profiles.js";
 
 export function handleIrcLine(c, netId, raw) {
   const { isonRef, addSys, myNickRef, networksRef, channelsRef, dispatch, ensureChan, monitorUnsupportedRef, connections, motdBufRef, batchBufRef, defaultChansRef, replayDoneRef, loadChannelHistory, namesBufRef, loadServerHistory, notifPrefsRef, whoisBufRef } = c;
@@ -425,25 +426,35 @@ export function handleIrcLine(c, netId, raw) {
       case "311": { // RPL_WHOISUSER — start buffer
         whoisBufRef.current[netId] = {
           nick: params[1],
+          info: { nick: params[1], user: params[2], host: params[3], realname: params[5]||"", channels: [], server: "", serverInfo: "", account: "", oper: false, secure: false, idle: null, signon: null, away: "" },
           lines: [`⦿ ${params[1]}  (${params[2]}@${params[3]})  —  ${params[5]||""}`]
         };
         break;
       }
-      case "319": { const w=whoisBufRef.current[netId]; if(w) w.lines.push(`  Channels: ${params[2]||""}`); break; }
-      case "312": { const w=whoisBufRef.current[netId]; if(w) w.lines.push(`  Server: ${params[2]}  (${params[3]||""})`); break; }
-      case "330": { const w=whoisBufRef.current[netId]; if(w) w.lines.push(`  Account: ${params[2]}`); break; }
-      case "313": { const w=whoisBufRef.current[netId]; if(w) w.lines.push(`  IRC Operator`); break; }
+      case "319": { const w=whoisBufRef.current[netId]; if(w) { w.lines.push(`  Channels: ${params[2]||""}`); w.info.channels.push(...parseWhoisChannels(params[2])); } break; }
+      case "312": { const w=whoisBufRef.current[netId]; if(w) { w.lines.push(`  Server: ${params[2]}  (${params[3]||""})`); w.info.server=params[2]||""; w.info.serverInfo=params[3]||""; } break; }
+      case "330": { const w=whoisBufRef.current[netId]; if(w) { w.lines.push(`  Account: ${params[2]}`); w.info.account=params[2]||""; } break; }
+      case "313": { const w=whoisBufRef.current[netId]; if(w) { w.lines.push(`  IRC Operator`); w.info.oper=true; } break; }
       case "320": { const w=whoisBufRef.current[netId]; if(w) w.lines.push(`  ${params[params.length-1]||"Network Administrator"}`); break; }
-      case "671": { const w=whoisBufRef.current[netId]; if(w) w.lines.push(`  Secure connection`); break; }
+      case "671": { const w=whoisBufRef.current[netId]; if(w) { w.lines.push(`  Secure connection`); w.info.secure=true; } break; }
+      case "301": { // RPL_AWAY: part of a WHOIS reply, otherwise shown as before
+        const w=whoisBufRef.current[netId];
+        if (w && w.nick.toLowerCase()===(params[1]||"").toLowerCase()) { w.info.away=params[2]||"away"; w.lines.push(`  Away: ${params[2]||""}`); }
+        else if (params[params.length-1]) { ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN, params[params.length-1]); }
+        break;
+      }
       case "307": break; // Registered nick — redundant with Account field, suppress
       case "317": { // RPL_WHOISIDLE
         const w=whoisBufRef.current[netId];
-        if(w) { const idle=parseInt(params[2]||0); const h=Math.floor(idle/3600),m=Math.floor((idle%3600)/60),s=idle%60; w.lines.push(`  Idle: ${h?h+"h ":""}${m?m+"m ":""}${s}s`); }
+        if(w) { w.info.idle=parseInt(params[2]||0); w.info.signon=parseInt(params[3]||0)||null; const idle=parseInt(params[2]||0); const h=Math.floor(idle/3600),m=Math.floor((idle%3600)/60),s=idle%60; w.lines.push(`  Idle: ${h?h+"h ":""}${m?m+"m ":""}${s}s`); }
         break;
       }
       case "318": { // RPL_ENDOFWHOIS — flush buffer
         const w=whoisBufRef.current[netId];
         delete whoisBufRef.current[netId];
+        // A profile card asked for this one: hand it over instead of printing.
+        const asked=w?.nick||params[1]||"";
+        if (wantsProfile(netId,asked)) { if (w) resolveProfile(netId,asked,w.info); else failProfile(netId,asked); break; }
         if(w?.lines?.length) {
           w.lines.push(`  ─── end of whois ───`);
           ensureChan(netId, w.nick);
@@ -505,6 +516,7 @@ export function handleIrcLine(c, netId, raw) {
       case "401": { // ERR_NOSUCHNICK: say so in the conversation it refers to
         const target=params[1]||"";
         if (!target) break;
+        if (wantsProfile(netId,target)) { failProfile(netId,target); break; }
         if (isChanName(target)) { ensureChan(netId,target); sys(target,`No such channel: ${target}`); break; }
         ensureChan(netId,target);
         dispatch({type:"SET_PRESENCE",netId,nick:target,status:"offline"});

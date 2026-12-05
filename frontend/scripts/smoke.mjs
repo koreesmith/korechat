@@ -472,6 +472,51 @@ for (const size of ["medium", "large"]) {
   await page.close();
 }
 
+// Profile cards: opened from the member list, filled from WHOIS.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await page.getByText(/^Voiced/).waitFor({ timeout: 5000 });
+
+    step = "open for a person";
+    const member = (n) => page.locator("xpath=//span[normalize-space(text())='" + n + "']").last();
+    await member("alice").click();
+    await page.getByText("View profile").click();
+    const card = page.getByRole("dialog", { name: "Profile of alice" });
+    await card.waitFor({ timeout: 3000 });
+    await card.getByText("Alice Example").waitFor({ timeout: 3000 });
+    await card.getByText("alice_acct").waitFor({ timeout: 2000 });
+    await card.getByText("out for lunch").waitFor({ timeout: 2000 });
+    await card.getByText("Idle for 2 hours 10 minutes").or(card.getByText("Away")).first().waitFor({ timeout: 2000 });
+    await card.getByText("Encrypted").waitFor({ timeout: 2000 });
+    await card.getByRole("button", { name: "#ameth" }).waitFor({ timeout: 2000 });
+    if (await page.getByText(/WHOIS list|End of whois|end of whois/).count()) errors.push("whois text leaked into a window");
+
+    step = "message from the card";
+    await card.getByRole("button", { name: "Message", exact: true }).click();
+    await page.getByPlaceholder(/Message alice/).waitFor({ timeout: 3000 });
+
+    step = "someone who is not there";
+    await page.getByText("ameth", { exact: true }).first().click();
+    await member("ghost").click();
+    await page.getByText("View profile").click();
+    await page.getByText(/no one called ghost/).waitFor({ timeout: 3000 });
+    await page.keyboard.press("Escape");
+    if (await page.getByRole("dialog", { name: "Profile of ghost" }).count()) errors.push("card did not close on Escape");
+  } catch (e) {
+    errors.push(`profile card (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} profile card${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {

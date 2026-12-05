@@ -132,6 +132,20 @@ export async function installFixture(page, { authed = true, theme = "dark" } = {
     const online = new Set(["alice", "bob", "chanserv", "nickserv", "betamax", "amethbot", "koree"]);
     ws.onMessage(raw => {
       for (const line of String(raw).split(/\r?\n/).filter(Boolean)) {
+        const wm = line.match(/^WHOIS (\S+)/i);
+        if (wm) {
+          const n = wm[1];
+          if (!online.has(n.toLowerCase())) { send(`:irc.test 401 koree ${n} :No such nick/channel`); send(`:irc.test 318 koree ${n} :End of /WHOIS list.`); continue; }
+          send(`:irc.test 311 koree ${n} ${n.toLowerCase()} host.example * :${n === "alice" ? "Alice Example" : n}`);
+          send(`:irc.test 319 koree ${n} :@#ameth +#korechat`);
+          send(`:irc.test 312 koree ${n} irc.test :Test Server`);
+          if (n === "alice") send(`:irc.test 330 koree ${n} alice_acct :is logged in as`);
+          if (n === "alice") send(`:irc.test 301 koree ${n} :out for lunch`);
+          send(`:irc.test 671 koree ${n} :is using a secure connection`);
+          send(`:irc.test 317 koree ${n} 7800 1700000000 :seconds idle, signon time`);
+          send(`:irc.test 318 koree ${n} :End of /WHOIS list.`);
+          continue;
+        }
         const m = line.match(/^(ISON|PRIVMSG) (\S+)/i);
         if (!m) continue;
         const nick = m[2], isOn = online.has(nick.toLowerCase());
@@ -147,7 +161,7 @@ export async function installFixture(page, { authed = true, theme = "dark" } = {
       p.channels.forEach((c, i) => {
         send(`:koree!k@h JOIN ${c}`);
         send(`:irc.test 332 koree ${c} :Topic for ${c}`);
-        send(`:irc.test 353 koree = ${c} :~koree @ChanServ +bob alice`);
+        send(`:irc.test 353 koree = ${c} :~koree @ChanServ +bob alice ghost`);
         send(`:irc.test 366 koree ${c} :End of /NAMES list.`);
         send(`@time=${t(120 - i)} :bob!b@h PRIVMSG ${c} :earlier message in ${c}`);
       });

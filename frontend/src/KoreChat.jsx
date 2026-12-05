@@ -18,6 +18,8 @@ import { MSG_SIZES, MsgSizeCtx } from "./prefs.js";
 import { DaySeparator, MembershipGroup, MsgRow } from "./components/Messages.jsx";
 import { InputBar } from "./components/InputBar.jsx";
 import { SearchPanel } from "./components/SearchPanel.jsx";
+import { ProfileCard } from "./components/ProfileCard.jsx";
+import { startProfile } from "./profiles.js";
 import { loadServerHistory as loadServerHistoryImpl, loadChannelHistory as loadChannelHistoryImpl } from "./chatHistory.js";
 import { queueNickCheck } from "./nickCheck.js";
 import { loadOlderHistory as loadOlderHistoryImpl, loadNewerHistory as loadNewerHistoryImpl, jumpToMessage as jumpToMessageImpl, jumpToLatest as jumpToLatestImpl } from "./chatHistory.js";
@@ -153,6 +155,7 @@ export function KoreChat({ currentUser: _currentUser, onLogout, onAdmin, appThem
   const _netOrderReady = React.useRef(false);
   const [draggingNetId, setDraggingNetId] = useState(null);
   const [dragOverNetId, setDragOverNetId] = useState(null);
+  const [profileCard,  setProfileCard]  = useState(null); // {netId, nick, role}
   const [userMenu,     setUserMenu]     = useState(null); // {nick, pfx, x, y, chan, netId}
   const [ignoredNicks, setIgnoredNicks] = useState(() => {
     try { return new Set(JSON.parse(_currentUser?.sidebar_ignored || "[]")); } catch { return new Set(); }
@@ -650,6 +653,12 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
   const voiced  = Object.entries(activeMembers).filter(([,p])=>p==="+");
   const normal  = Object.entries(activeMembers).filter(([,p])=>!p);
 
+  const openProfile = useCallback((netId, nick, role) => {
+    startProfile(netId, nick);
+    connections.current[netId]?.send(`WHOIS ${nick}`);
+    setProfileCard({ netId, nick, role: role || "" });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Am I an op (or higher) in the active channel?
   const myPrefix = currentNick ? (activeMembers[currentNick]||"") : "";
   const amIop = myPrefix==="~"||myPrefix==="&"||myPrefix==="@";
@@ -679,6 +688,16 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
             setTimeout(()=>loadChannelHistory(netId,chan),100);
           }}
         />
+      )}
+
+      {profileCard&&(
+        <ProfileCard netId={profileCard.netId} nick={profileCard.nick} role={profileCard.role}
+          isSelf={profileCard.nick.toLowerCase()===(myNick[profileCard.netId]||"").toLowerCase()}
+          networkName={networks[profileCard.netId]?.name}
+          onClose={()=>setProfileCard(null)}
+          onMessage={()=>{ openQuery(profileCard.netId,profileCard.nick); setProfileCard(null); }}
+          onOpenChannel={name=>{ ensureChan(profileCard.netId,name); dispatch({type:"SET_ACTIVE_NET",id:profileCard.netId}); dispatch({type:"SET_ACTIVE_CHAN",netId:profileCard.netId,chan:name}); setProfileCard(null); }}
+          onRawWhois={()=>{ const p=profileCard; connections.current[p.netId]?.send(`WHOIS ${p.nick}`); ensureChan(p.netId,p.nick); dispatch({type:"SET_ACTIVE_NET",id:p.netId}); dispatch({type:"SET_ACTIVE_CHAN",netId:p.netId,chan:p.nick}); setProfileCard(null); }}/>
       )}
 
       {showSearch&&(
@@ -745,6 +764,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       {userMenu&&(
         <UserMenuPopup
           menu={userMenu}
+          onProfile={()=>{ openProfile(userMenu.netId,userMenu.nick,userMenu.pfx); setUserMenu(null); }}
           onClose={()=>setUserMenu(null)}
           myPrefix={myPrefix}
           currentNick={currentNick}
@@ -795,7 +815,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         </div>
       )}
 
-      <ContextMenus openQuery={openQuery} chanCtxMenu={chanCtxMenu} setChanCtxMenu={setChanCtxMenu} isStarred={isStarred} toggleStar={toggleStar} isMuted={isMuted} toggleMute={toggleMute} isDefault={isDefault} toggleDefault={toggleDefault} connections={connections} dispatch={dispatch} dmCtxMenu={dmCtxMenu} setDmCtxMenu={setDmCtxMenu} ensureChan={ensureChan} setIgnoredNicks={setIgnoredNicks} monitorUnsupportedRef={monitorUnsupportedRef} msgNickMenu={msgNickMenu} setMsgNickMenu={setMsgNickMenu} channels={channels}/>
+      <ContextMenus openProfile={openProfile} activeMembers={activeMembers} activeNet={activeNet} openQuery={openQuery} chanCtxMenu={chanCtxMenu} setChanCtxMenu={setChanCtxMenu} isStarred={isStarred} toggleStar={toggleStar} isMuted={isMuted} toggleMute={toggleMute} isDefault={isDefault} toggleDefault={toggleDefault} connections={connections} dispatch={dispatch} dmCtxMenu={dmCtxMenu} setDmCtxMenu={setDmCtxMenu} ensureChan={ensureChan} setIgnoredNicks={setIgnoredNicks} monitorUnsupportedRef={monitorUnsupportedRef} msgNickMenu={msgNickMenu} setMsgNickMenu={setMsgNickMenu} channels={channels}/>
 
       {/* ── Mobile overlay ── */}
       {sidebarOpen&&isMobile&&(
