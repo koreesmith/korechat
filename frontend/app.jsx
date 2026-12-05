@@ -568,12 +568,45 @@ function LinkSafetyModal({ url, onConfirm, onCancel, T }) {
 const CHAN_KEY    = (netId, chan) => `${netId}::${chan}`;
 const STATUS_CHAN = "__status__";
 
+// True when name looks like a channel rather than a nick. Accepts every
+// channel prefix of RFC 2811; none of them can start a nick. The network's
+// exact CHANTYPES is available in state.isupport[netId].CHANTYPES.
+const isChanName = n => !!n && "#&!+".includes(n[0]);
+
+// A real server msgid, as opposed to the synthetic "log-<row id>" the BNC
+// assigns to logged rows that never had one. Returns "" when there is none.
+const realMsgId = id => (id && !/^log-\d+$/.test(id) ? id : "");
+
+// Content fingerprint used only as a fallback when a message has no server
+// msgid to compare. Second precision, so two identical lines a minute apart
+// are no longer collapsed.
+const msgFp = m =>
+  `${m.nick}|${m.time ? new Date(m.time).toISOString().slice(0,19) : ""}|${(m.text||"").slice(0,40)}`;
+
+// Two messages that both carry a real msgid are distinct unless the ids match
+// (handled by seenMsgIds), so the fingerprint may only merge when at least one
+// side lacks one: echo-message reflections, synthetic self-echoes and servers
+// without message-tags.
+// seenMsgIds only needs to remember ids still on screen. Once it has grown
+// well past what the retained messages can account for, rebuild it from them.
+const SEEN_PRUNE_THRESHOLD = 20000;
+function pruneSeenMsgIds(messages, seen, count) {
+  if (count < SEEN_PRUNE_THRESHOLD) return { seen, count };
+  const next = {};
+  Object.values(messages).forEach(list => list.forEach(m => { if (m.id) next[m.id] = true; }));
+  return { seen: next, count: Object.keys(next).length };
+}
+
+const isFpDuplicate = (a, b) => !(a.msgid && b.msgid) && msgFp(a) === msgFp(b);
+
 // ─── Reducer ──────────────────────────────────────────────────────────────────
 const INIT = {
   networks:{}, networkOrder:[],
   channels:{}, messages:{}, unread:{},
   activeNet:null, activeChan:{}, myNick:{},
   seenMsgIds:{}, // msgid→true for dedup of server history replay
+  seenCount:0,   // approximate size of seenMsgIds, drives pruning
+  isupport:{},   // { [netId]: { CHANTYPES, CASEMAPPING, PREFIX, NETWORK, ... } } from the BNC
   replaying:new Set(), // netIds currently in BNC ring buffer replay — suppress unread
   presence:{}, // { [netId]: { [nick]: "online"|"offline" } }
 };
@@ -695,13 +728,9 @@ function reducer(s, a) {
       // (echo-message arrives within ms so a narrow window is fine and fast).
       const existing=s.messages[k]||[];
       if (existing.length) {
-        const fp=`${a.msg.nick}|${a.msg.time?new Date(a.msg.time).toISOString().slice(0,16):""}|${(a.msg.text||"").slice(0,40)}`;
         const isReplayingNow=s.replaying.has(a.netId);
         const recent=isReplayingNow?existing:existing.length>30?existing.slice(-30):existing;
-        if (recent.some(m=>{
-          const t=m.time?new Date(m.time).toISOString().slice(0,16):"";
-          return `${m.nick}|${t}|${(m.text||"").slice(0,40)}`===fp;
-        })) return s;
+        if (recent.some(m=>isFpDuplicate(m,a.msg))) return s;
       }
       const msgs=[...existing,a.msg].slice(-1000);
       const isActive=s.activeNet===a.netId&&s.activeChan[a.netId]===a.chan;
@@ -711,9 +740,15 @@ function reducer(s, a) {
       // (INIT), so "leave unchanged" is equivalent to "zero point". On a mid-session
       // WS reconnect this also correctly preserves the counts the user accumulated
       // before the drop, which isReplaying?0 would have incorrectly wiped.
+      const messagesNext={...s.messages,[k]:msgs};
+      const pruned=pruneSeenMsgIds(
+        messagesNext,
+        a.msg.id ? {...s.seenMsgIds, [a.msg.id]:true} : s.seenMsgIds,
+        s.seenCount+(a.msg.id?1:0));
       return { ...s,
-        messages:   {...s.messages,  [k]:msgs},
-        seenMsgIds: a.msg.id ? {...s.seenMsgIds, [a.msg.id]:true} : s.seenMsgIds,
+        messages:   messagesNext,
+        seenMsgIds: pruned.seen,
+        seenCount:  pruned.count,
         unread:     isReplaying ? s.unread : {...s.unread, [k]:isActive?0:(s.unread[k]||0)+1},
       };
     }
@@ -724,19 +759,20 @@ function reducer(s, a) {
       const k=CHAN_KEY(a.netId,a.chan);
       const existing=s.messages[k]||[];
       let newSeen={...s.seenMsgIds};
-      // Build a fingerprint set from existing messages for content-based dedup
-      const existingFps=new Set(existing.map(m=>{
-        const t=m.time?new Date(m.time).toISOString().slice(0,16):""; // minute precision
-        return `${m.nick}|${t}|${(m.text||"").slice(0,40)}`;
-      }));
+      // Fingerprint index of existing messages for the no-msgid fallback.
+      const existingByFp=new Map();
+      existing.forEach(m=>{
+        const fp=msgFp(m);
+        if (!existingByFp.has(fp)) existingByFp.set(fp,[]);
+        existingByFp.get(fp).push(m);
+      });
       const fresh=a.msgs.filter(m=>{
         if (m.id && newSeen[m.id]) return false;
         if (m.id) newSeen[m.id]=true;
-        // Content fingerprint dedup
-        const t=m.time?new Date(m.time).toISOString().slice(0,16):"";
-        const fp=`${m.nick}|${t}|${(m.text||"").slice(0,40)}`;
-        if (existingFps.has(fp)) return false;
-        existingFps.add(fp);
+        const fp=msgFp(m);
+        const peers=existingByFp.get(fp);
+        if (peers && peers.some(x=>isFpDuplicate(x,m))) return false;
+        if (peers) peers.push(m); else existingByFp.set(fp,[m]);
         return true;
       });
       if (!fresh.length) return s;
@@ -747,10 +783,16 @@ function reducer(s, a) {
           return td !== 0 ? td : 0;
         })
         .slice(-1000);
+      const messagesNext={...s.messages,[k]:combined};
+      const pruned=pruneSeenMsgIds(messagesNext, newSeen, s.seenCount+fresh.length);
       return { ...s,
-        messages:   {...s.messages,  [k]:combined},
-        seenMsgIds: newSeen,
+        messages:   messagesNext,
+        seenMsgIds: pruned.seen,
+        seenCount:  pruned.count,
       };
+    }
+    case "SET_ISUPPORT": {
+      return { ...s, isupport:{...s.isupport, [a.netId]:a.values} };
     }
     case "REPLAY_START": {
       const r=new Set(s.replaying); r.add(a.netId);
@@ -1032,6 +1074,78 @@ function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad }) {
 }
 
 // ─── Network Settings Modal ───────────────────────────────────────────────────
+// Shared TLS and SASL fields for the add and edit network forms.
+// hasCert says a client certificate is already stored (the key is never sent
+// back to the browser, so an empty box means "keep what is stored").
+function AuthFields({ form, set, setForm, IS, LS, T, hasCert, onEnter }) {
+  const mech = form.sasl_mechanism;
+  const needsLogin = mech === "PLAIN" || mech === "SCRAM-SHA-256";
+  const check = (k, label, hint) => (
+    <label style={{display:"flex",alignItems:"flex-start",gap:8,fontSize:14,color:T.text,cursor:"pointer",
+      fontFamily:"'Inter var','Inter',sans-serif"}}>
+      <input type="checkbox" checked={!!form[k]} onChange={e=>setForm(f=>({...f,[k]:e.target.checked}))}
+        style={{marginTop:3}} />
+      <span>{label}{hint&&<span style={{display:"block",fontSize:12,color:T.textFaint}}>{hint}</span>}</span>
+    </label>
+  );
+  const TA = { ...IS, fontFamily:"monospace", fontSize:12, minHeight:70, resize:"vertical" };
+  return (<>
+    <div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.borderFaint}`,paddingTop:12,marginTop:2}}>
+      <div style={{...LS,marginBottom:8}}>SASL Authentication <span style={{opacity:0.6}}>(optional)</span></div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        <div style={{gridColumn:"1/-1"}}>
+          <label style={LS}>Mechanism</label>
+          <select value={mech} onChange={set("sasl_mechanism")} style={{...IS,cursor:"pointer"}}>
+            <option value="">Disabled</option>
+            <option value="PLAIN">PLAIN</option>
+            <option value="SCRAM-SHA-256">SCRAM-SHA-256</option>
+            <option value="EXTERNAL">EXTERNAL (client certificate)</option>
+          </select>
+        </div>
+        {needsLogin&&(<>
+          <div>
+            <label style={LS}>SASL Username</label>
+            <input value={form.sasl_username} onChange={set("sasl_username")}
+              placeholder="account name" style={IS} />
+          </div>
+          <div>
+            <label style={LS}>SASL Password</label>
+            <input value={form.sasl_password} onChange={set("sasl_password")}
+              type="password" style={IS} onKeyDown={e=>e.key==="Enter"&&onEnter&&onEnter()} />
+          </div>
+        </>)}
+        {mech==="EXTERNAL"&&(
+          <div style={{gridColumn:"1/-1",fontSize:13,color:T.textDim,fontFamily:"'Inter var','Inter',sans-serif"}}>
+            The server identifies you by the client certificate below. TLS must be on.
+          </div>
+        )}
+        {mech&&(
+          <div style={{gridColumn:"1/-1"}}>
+            {check("require_sasl","Require SASL","If login fails, disconnect and retry instead of staying connected without logging in.")}
+          </div>
+        )}
+      </div>
+    </div>
+    <div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.borderFaint}`,paddingTop:12,marginTop:2}}>
+      <div style={{...LS,marginBottom:8}}>TLS <span style={{opacity:0.6}}>(optional)</span></div>
+      <div style={{display:"grid",gap:12}}>
+        {check("tls_insecure","Accept invalid certificate","For servers with a self-signed certificate. The connection is encrypted but the server is not verified.")}
+        <div>
+          <label style={LS}>Client certificate (PEM){hasCert&&!form.clear_client_cert&&<span style={{opacity:0.6,textTransform:"none",marginLeft:6}}>stored; paste a new pair to replace it</span>}</label>
+          <textarea value={form.client_cert} onChange={set("client_cert")} spellCheck={false}
+            placeholder="-----BEGIN CERTIFICATE-----" style={TA} />
+        </div>
+        <div>
+          <label style={LS}>Client private key (PEM)</label>
+          <textarea value={form.client_key} onChange={set("client_key")} spellCheck={false}
+            placeholder="-----BEGIN PRIVATE KEY-----" style={TA} />
+        </div>
+        {hasCert&&check("clear_client_cert","Remove the stored client certificate")}
+      </div>
+    </div>
+  </>);
+}
+
 function NetworkSettingsModal({ net, onClose, onSaved, onDelete }) {
   const T = useTheme();
   const MONO = { fontFamily:"'Inter var','Inter',sans-serif" };
@@ -1049,6 +1163,11 @@ function NetworkSettingsModal({ net, onClose, onSaved, onDelete }) {
     sasl_mechanism: net.sasl_mechanism || "",
     sasl_username:  net.sasl_username  || "",
     sasl_password:  net.sasl_password  || "",
+    require_sasl:   net.require_sasl   || false,
+    tls_insecure:   net.tls_insecure   || false,
+    client_cert:    "",
+    client_key:     "",
+    clear_client_cert: false,
     on_connect:     net.on_connect  || [],  // array of raw IRC commands
   });
   const [newCmd, setNewCmd] = useState("");
@@ -1082,6 +1201,10 @@ function NetworkSettingsModal({ net, onClose, onSaved, onDelete }) {
         sasl_mechanism: form.sasl_mechanism,
         sasl_username:  form.sasl_username.trim(),
         sasl_password:  form.sasl_password,
+        require_sasl:   !!form.sasl_mechanism && form.require_sasl,
+        tls_insecure:   form.tls_insecure,
+        ...(form.client_cert.trim() ? { client_cert: form.client_cert.trim()+"\n", client_key: form.client_key.trim()+"\n" } : {}),
+        clear_client_cert: form.clear_client_cert,
       };
       const updated = await API.updateNetwork(net.id, body);
       if (updated.error) { setErr(updated.error); return; }
@@ -1177,32 +1300,7 @@ function NetworkSettingsModal({ net, onClose, onSaved, onDelete }) {
               placeholder="#linux, #python, #chat" style={IS} />
           </div>
 
-          {/* SASL */}
-          <div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.borderFaint}`,paddingTop:12,marginTop:2}}>
-            <div style={{...LS,marginBottom:8}}>SASL Authentication <span style={{opacity:0.6}}>(optional)</span></div>
-            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-              <div style={{gridColumn:"1/-1"}}>
-                <label style={LS}>Mechanism</label>
-                <select value={form.sasl_mechanism} onChange={set("sasl_mechanism")}
-                  style={{...IS,cursor:"pointer"}}>
-                  <option value="">Disabled</option>
-                  <option value="PLAIN">PLAIN</option>
-                </select>
-              </div>
-              {form.sasl_mechanism&&(<>
-                <div>
-                  <label style={LS}>SASL Username</label>
-                  <input value={form.sasl_username} onChange={set("sasl_username")}
-                    placeholder="account name" style={IS} />
-                </div>
-                <div>
-                  <label style={LS}>SASL Password</label>
-                  <input value={form.sasl_password} onChange={set("sasl_password")}
-                    type="password" style={IS} />
-                </div>
-              </>)}
-            </div>
-          </div>
+          <AuthFields form={form} set={set} setForm={setForm} IS={IS} LS={LS} T={T} hasCert={!!net.has_client_cert} />
 
           {/* Perform / on-connect commands */}
           <div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.borderFaint}`,paddingTop:12,marginTop:2}}>
@@ -1325,7 +1423,7 @@ const PRESETS = [
   { label:"QuakeNet",    host:"irc.quakenet.org",   port:6667, tls:false },
   { label:"Custom",      host:"",                   port:6667, tls:false },
 ];
-const BLANK = { name:"", host:"", port:"6667", tls:false, nick:"", alt_nick:"", username:"", realname:"", password:"", auto_join:"", sasl_mechanism:"", sasl_username:"", sasl_password:"" };
+const BLANK = { name:"", host:"", port:"6667", tls:false, nick:"", alt_nick:"", username:"", realname:"", password:"", auto_join:"", sasl_mechanism:"", sasl_username:"", sasl_password:"", require_sasl:false, tls_insecure:false, client_cert:"", client_key:"" };
 
 function AddNetworkModal({ onClose, onAdded }) {
   const [form, setForm] = useState(BLANK);
@@ -1362,6 +1460,9 @@ function AddNetworkModal({ onClose, onAdded }) {
         sasl_mechanism: form.sasl_mechanism,
         sasl_username:  form.sasl_username.trim(),
         sasl_password:  form.sasl_password,
+        require_sasl:   !!form.sasl_mechanism && form.require_sasl,
+        tls_insecure:   form.tls_insecure,
+        ...(form.client_cert.trim() ? { client_cert: form.client_cert.trim()+"\n", client_key: form.client_key.trim()+"\n" } : {}),
       };
       const result = await API.createNetwork(body);
       if (result?.error) { setErr(result.error); return; }
@@ -1464,33 +1565,7 @@ function AddNetworkModal({ onClose, onAdded }) {
               <input value={form.auto_join} onChange={set("auto_join")} placeholder="#linux, #python, #chat" style={IS} />
             </div>
 
-            {/* SASL section */}
-            <div style={{gridColumn:"1/-1",borderTop:`1px solid ${T.borderFaint}`,paddingTop:12,marginTop:2}}>
-              <div style={{...LS,marginBottom:8}}>SASL Authentication <span style={{opacity:0.6}}>(optional)</span></div>
-              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
-                <div style={{gridColumn:"1/-1"}}>
-                  <label style={LS}>Mechanism</label>
-                  <select value={form.sasl_mechanism} onChange={set("sasl_mechanism")}
-                    style={{...IS,cursor:"pointer"}}>
-                    <option value="">Disabled</option>
-                    <option value="PLAIN">PLAIN</option>
-                  </select>
-                </div>
-                {form.sasl_mechanism&&(<>
-                  <div>
-                    <label style={LS}>SASL Username</label>
-                    <input value={form.sasl_username} onChange={set("sasl_username")}
-                      placeholder="your account name" style={IS} />
-                  </div>
-                  <div>
-                    <label style={LS}>SASL Password</label>
-                    <input value={form.sasl_password} onChange={set("sasl_password")}
-                      type="password" placeholder="your account password" style={IS}
-                      onKeyDown={e=>e.key==="Enter"&&submit()} />
-                  </div>
-                </>)}
-              </div>
-            </div>
+            <AuthFields form={form} set={set} setForm={setForm} IS={IS} LS={LS} T={T} hasCert={false} onEnter={submit} />
           </div>
         </div>
 
@@ -3471,7 +3546,7 @@ function QuickSwitcherModal({ channels, networks, networkOrder, onClose, onSelec
               No channels found
             </div>
           ) : filtered.map((item, i) => {
-            const isDM = !item.chan.startsWith("#");
+            const isDM = !isChanName(item.chan);
             const active = i === cursor;
             return (
               <div key={item.netId + "::" + item.chan}
@@ -3758,7 +3833,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
   const ensureChan = useCallback((netId, chan) => {
     dispatch({ type:"CHAN_JOIN", netId, chan });
-    if (chan !== STATUS_CHAN && !chan.startsWith("#")) {
+    if (chan !== STATUS_CHAN && !isChanName(chan)) {
       const conn = connections.current[netId];
       if (conn?.ready && !monitorUnsupportedRef.current[netId]) conn.send(`MONITOR + ${chan}`);
     }
@@ -3798,7 +3873,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     if (force) loadedHistoryRef.current.delete(key);
     loadedHistoryRef.current.add(key);
 
-    const isChannel = chan.startsWith("#") || chan.startsWith("&");
+    const isChannel = isChanName(chan);
     const isDM = !isChannel && chan !== STATUS_CHAN;
 
     // STATUS_CHAN history is loaded separately by loadServerHistory.
@@ -3825,7 +3900,9 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       order: "desc",
     });
     if (isChannel) params.set("channel", chan);
-    else if (isDM)  params.set("nick", chan);
+    // Direct messages: exact conversation match, so your own messages are
+    // included and "bob" no longer matches "bobby".
+    else if (isDM)  params.set("conversation", chan);
     // Fetch only entries that are strictly older than what we already have.
     if (oldestExisting !== null) {
       params.set("date_to_iso", new Date(oldestExisting).toISOString());
@@ -3843,7 +3920,8 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         nick:   e.nick,
         text:   e.text,
         time:   e.timestamp,
-        id:     `log-${e.id}`,
+        id:     e.msgid || `log-${e.id}`,
+        msgid:  e.msgid || "",
       };
     };
 
@@ -3858,12 +3936,13 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         nick:    e.nick,
         text:    e.text,
         time:    e.timestamp,
-        id:      `log-${e.id}`,
+        id:      e.msgid || `log-${e.id}`,
+        msgid:   e.msgid || "",
       };
     };
 
     fetch(`/api/v1/logs?${params}`, { credentials:"include" })
-      .then(r => (r.ok ? r.json() : null))
+      .then(r => { if (!r.ok) throw new Error(`logs ${r.status}`); return r.json(); })
       .then(data => {
         clearLoading();
         if (!data?.entries?.length) return;
@@ -3884,7 +3963,12 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           conn.send(`CHATHISTORY LATEST ${chan} timestamp=${newestLogTs} 100`);
         }, 200);
       })
-      .catch(() => { clearLoading(); });
+      .catch(() => {
+        // A failed fetch must not mark the channel as loaded, or it would have
+        // no history until a full page reload. Let the next visit retry.
+        clearLoading();
+        loadedHistoryRef.current.delete(key);
+      });
 
     // JOIN/QUIT/PART/KICK/MODE events are filtered from BNC ring buffer replay
     // (no accurate timestamp at replay time) but are persisted in the log DB.
@@ -3944,7 +4028,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     }
 
     fetch(`/api/v1/logs?${params}`, { credentials:"include" })
-      .then(r => (r.ok ? r.json() : null))
+      .then(r => { if (!r.ok) throw new Error(`logs ${r.status}`); return r.json(); })
       .then(data => {
         if (!data?.entries?.length) return;
         const msgs = data.entries.map(e => ({
@@ -3952,12 +4036,13 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           nick:  e.nick,
           text:  e.text,
           time:  e.timestamp,
-          id:    `log-${e.id}`,
+          id:    e.msgid || `log-${e.id}`,
+          msgid: e.msgid || "",
         }));
         ensureChan(netId, STATUS_CHAN);
         dispatch({ type:"PREPEND_MSGS", netId, chan:STATUS_CHAN, msgs });
       })
-      .catch(() => {});
+      .catch(() => { loadedHistoryRef.current.delete(key); });
   }, [ensureChan]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── IRC line handler ────────────────────────────────────────────────────────
@@ -3985,7 +4070,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           const existingDMs = Object.keys(channelsRef.current)
             .filter(k=>k.startsWith(netId+"::"))
             .map(k=>k.split("::")[1])
-            .filter(n=>n!==STATUS_CHAN&&!n.startsWith("#"));
+            .filter(n=>n!==STATUS_CHAN&&!isChanName(n));
           if (existingDMs.length && !monitorUnsupportedRef.current[netId]) {
             const conn=connections.current[netId];
             if (conn?.ready) conn.send(`MONITOR + ${existingDMs.join(",")}`);
@@ -4165,6 +4250,16 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
             dispatch({ type:"REPLAY_START", netId });
             break;
           }
+          // isupport:<KEY=value ...>: the network 005 values the BNC exposes
+          if (text.startsWith("isupport:")) {
+            const values={};
+            text.slice(9).split(" ").forEach(kv=>{
+              const i=kv.indexOf("=");
+              if (i>0) values[kv.slice(0,i)]=kv.slice(i+1);
+            });
+            dispatch({ type:"SET_ISUPPORT", netId, values });
+            break;
+          }
           // replay-done nick:<nick> — BNC ring buffer replay complete, update our nick.
           // Now silently load full history for all open windows from our own logs.
           if (text.startsWith("replay-done")) {
@@ -4217,7 +4312,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
                 // may reflect a stale snapshot (e.g. before ChanServ restored
                 // modes), and the corrective MODE lines are suppressed during
                 // replay. Sending NAMES now gets the authoritative current list.
-                if (chan.startsWith("#")) {
+                if (isChanName(chan)) {
                   setTimeout(() => {
                     if (connections.current[netId]?.ready) connections.current[netId].send(`NAMES ${chan}`);
                   }, namesDelay);
@@ -4258,7 +4353,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         }
         const isAction=text.startsWith("\x01ACTION ")&&text.endsWith("\x01");
         const displayText=isAction?`* ${from} ${text.slice(8,-1)}`:text;
-        const isDM=target&&!target.startsWith("#");
+        const isDM=target&&!isChanName(target);
         // If the sender has no ! it's a server hostname, not a user — fold into status channel
         const isServer=!prefix.includes("!");
         // For DMs, use `target` when we're the sender (echo-message reflection),
@@ -4266,7 +4361,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         const chan=isServer?STATUS_CHAN:isDM?(from===me?target:from):target;
 
         if (!chan) break;
-        const msgObj={ type:"message", nick:from, text:displayText, time, id:tags.msgid||Math.random().toString(36) };
+        const msgObj={ type:"message", nick:from, text:displayText, time, id:tags.msgid||Math.random().toString(36), msgid:realMsgId(tags.msgid) };
         // If this message carries a batch tag, route it into the batch accumulator
         if (tags.batch) {
           const bkey=netId+"::"+tags.batch;
@@ -4287,7 +4382,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           const tabVisible = !document.hidden;
           if (!onlyHidden || !tabVisible) {
             const myNick = myNickRef.current[netId] || "";
-            const isDM = !chan.startsWith("#");
+            const isDM = !isChanName(chan);
             const isMention = !isDM && myNick && msgObj.text &&
               msgObj.text.toLowerCase().includes(myNick.toLowerCase()) &&
               msgObj.nick !== myNick;
@@ -4398,7 +4493,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           if (b?.type === "chathistory" || b?.type === "draft/chathistory") break;
         }
         const target=params[0], modeStr=params.slice(1).join(" ");
-        if (target?.startsWith("#")) {
+        if (isChanName(target)) {
           sys(target,`${from} sets mode ${modeStr}`,"membership");
           // Update member prefixes for mode changes that affect them
           const modeChars=params[1]||"";
@@ -4715,7 +4810,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
       case "/join": {
         if (!conn?.ready) { sys("Not connected. Type /connect first."); break; }
-        const target=args[0]?(args[0].startsWith("#")?args[0]:"#"+args[0]):null;
+        const target=args[0]?(isChanName(args[0])?args[0]:"#"+args[0]):null;
         if (!target) { sys("Usage: /join #channel"); break; }
         conn.send(`JOIN ${target}`);
         break;
@@ -5543,10 +5638,10 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
             const starredNames = (starred[netId] || []).filter(n => keepWhenFiltered(n)).sort((a,b)=>a.localeCompare(b));
             const starredSet = new Set(starred[netId] || []);
             const chans = sortChannelNames(
-              allNames.filter(n=>n!==STATUS_CHAN && n.startsWith("#") && !starredSet.has(n) && keepWhenFiltered(n))
+              allNames.filter(n=>n!==STATUS_CHAN && isChanName(n) && !starredSet.has(n) && keepWhenFiltered(n))
             );
             const dms = sortChannelNames(
-              allNames.filter(n=>n!==STATUS_CHAN && !n.startsWith("#") && !starredSet.has(n) && keepWhenFiltered(n))
+              allNames.filter(n=>n!==STATUS_CHAN && !isChanName(n) && !starredSet.has(n) && keepWhenFiltered(n))
             );
 
             const chansKey = netId+"::channels";
@@ -5684,7 +5779,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
                     <SectionHeader label="Starred" count={starredNames.length}
                       open={starredOpen} onToggle={()=>toggle(starredKey)} compact={compactMode} unread={starredUnread}/>
                     {starredOpen&&starredNames.map(name=>{
-                      const isChannel = name.startsWith("#");
+                      const isChannel = isChanName(name);
                       const chanLeft = isChannel && channels[CHAN_KEY(netId,name)]?.left;
                       const pres = !isChannel ? presence[netId]?.[name] : undefined;
                       return (
@@ -5805,7 +5900,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
                     onClick={()=>{
                       const ch=prompt("Channel to join:");
                       if (!ch) return;
-                      connections.current[netId]?.send(`JOIN ${ch.startsWith("#")?ch:"#"+ch}`);
+                      connections.current[netId]?.send(`JOIN ${isChanName(ch)?ch:"#"+ch}`);
                     }}
                     onMouseEnter={e=>e.currentTarget.style.color=T.accent}
                     onMouseLeave={e=>e.currentTarget.style.color=T.textDim}>

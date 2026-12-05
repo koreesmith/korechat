@@ -282,6 +282,51 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v15 (sidebar_ignored): %w", err)
 	}
 
+	// v16: store the server-assigned msgid so every history source can dedup
+	// on a real identifier. The partial unique index leaves rows without a
+	// msgid under the v14 content key. Idempotent and cheap: the column add
+	// is metadata only and the partial index starts empty.
+	if _, err := s.db.Exec(`
+		ALTER TABLE message_logs ADD COLUMN IF NOT EXISTS msgid TEXT NOT NULL DEFAULT '';
+		CREATE UNIQUE INDEX IF NOT EXISTS message_logs_msgid
+		  ON message_logs(user_id, network_id, msgid) WHERE msgid <> ''
+	`); err != nil {
+		return fmt.Errorf("migrate v16 (message_logs_msgid): %w", err)
+	}
+
+	// v17: conversation partner for direct messages, so DM history can be
+	// queried by exact conversation. Best-effort one-shot backfill: user
+	// traffic with no channel is attributed to the sender's nick (all that
+	// older rows recorded). Server notices carry a dotted server name and are
+	// left with an empty target so they stay in the status window.
+	if applied, err := s.migrationApplied(17); err != nil {
+		return err
+	} else if !applied {
+		if _, err := s.db.Exec(`
+			ALTER TABLE message_logs ADD COLUMN IF NOT EXISTS target TEXT NOT NULL DEFAULT '';
+			CREATE INDEX IF NOT EXISTS message_logs_target
+			  ON message_logs(user_id, network_id, target, timestamp DESC) WHERE target <> '';
+			UPDATE message_logs SET target = lower(nick)
+			 WHERE channel = '' AND target = '' AND type IN ('PRIVMSG','NOTICE')
+			   AND nick <> '' AND position('.' in nick) = 0
+		`); err != nil {
+			return fmt.Errorf("migrate v17 (message_logs_target): %w", err)
+		}
+		if err := s.markMigrationApplied(17); err != nil {
+			return fmt.Errorf("migrate v17: mark applied: %w", err)
+		}
+	}
+
+	// v18: TLS and authentication options (idempotent)
+	if _, err := s.db.Exec(`
+		ALTER TABLE networks ADD COLUMN IF NOT EXISTS tls_insecure BOOLEAN NOT NULL DEFAULT FALSE;
+		ALTER TABLE networks ADD COLUMN IF NOT EXISTS client_cert  TEXT    NOT NULL DEFAULT '';
+		ALTER TABLE networks ADD COLUMN IF NOT EXISTS client_key   TEXT    NOT NULL DEFAULT '';
+		ALTER TABLE networks ADD COLUMN IF NOT EXISTS require_sasl BOOLEAN NOT NULL DEFAULT FALSE;
+	`); err != nil {
+		return fmt.Errorf("migrate v18 (network tls/sasl options): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
@@ -494,14 +539,16 @@ func (s *DB) CreateNetwork(userID string, n *networks.Network) (*networks.Networ
 	_, err := s.db.Exec(
 		`INSERT INTO networks
 		 (id, user_id, name, host, port, tls, password, nick, alt_nick, username, realname, auto_join,
-		  sasl_mechanism, sasl_username, sasl_password, on_connect, created_at, updated_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+		  sasl_mechanism, sasl_username, sasl_password, on_connect, created_at, updated_at,
+		  tls_insecure, client_cert, client_key, require_sasl)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
 		n.ID, userID, n.Name, n.Host, n.Port, n.TLS, n.Password,
 		n.Nick, n.AltNick, n.Username, n.Realname,
 		autoJoinToDB(n.AutoJoin),
 		n.SASLMechanism, n.SASLUsername, n.SASLPassword,
 		autoJoinToDB(n.OnConnect),
 		n.CreatedAt, n.UpdatedAt,
+		n.TLSInsecure, n.ClientCert, n.ClientKey, n.RequireSASL,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create network: %w", err)
@@ -512,7 +559,7 @@ func (s *DB) CreateNetwork(userID string, n *networks.Network) (*networks.Networ
 // GetNetwork fetches a network by ID, verifying it belongs to userID.
 func (s *DB) GetNetwork(userID, networkID string) (*networks.Network, error) {
 	return s.scanNetwork(s.db.QueryRow(
-		`SELECT id, name, host, port, tls, password, nick, alt_nick, username, realname, auto_join, sasl_mechanism, sasl_username, sasl_password, on_connect, joined_chans, created_at, updated_at
+		`SELECT id, name, host, port, tls, password, nick, alt_nick, username, realname, auto_join, sasl_mechanism, sasl_username, sasl_password, on_connect, joined_chans, created_at, updated_at, tls_insecure, client_cert, client_key, require_sasl
 		 FROM networks WHERE id=$1 AND user_id=$2`,
 		networkID, userID,
 	))
@@ -521,7 +568,7 @@ func (s *DB) GetNetwork(userID, networkID string) (*networks.Network, error) {
 // ListNetworks returns all networks for a user.
 func (s *DB) ListNetworks(userID string) ([]*networks.Network, error) {
 	rows, err := s.db.Query(
-		`SELECT id, name, host, port, tls, password, nick, alt_nick, username, realname, auto_join, sasl_mechanism, sasl_username, sasl_password, on_connect, joined_chans, created_at, updated_at
+		`SELECT id, name, host, port, tls, password, nick, alt_nick, username, realname, auto_join, sasl_mechanism, sasl_username, sasl_password, on_connect, joined_chans, created_at, updated_at, tls_insecure, client_cert, client_key, require_sasl
 		 FROM networks WHERE user_id=$1 ORDER BY created_at ASC`,
 		userID,
 	)
@@ -544,7 +591,7 @@ func (s *DB) ListNetworks(userID string) ([]*networks.Network, error) {
 // ListAllNetworks returns every network in the DB (for BNC startup).
 func (s *DB) ListAllNetworks() ([]*networks.Network, error) {
 	rows, err := s.db.Query(
-		`SELECT id, user_id, name, host, port, tls, password, nick, alt_nick, username, realname, auto_join, sasl_mechanism, sasl_username, sasl_password, on_connect, joined_chans, created_at, updated_at
+		`SELECT id, user_id, name, host, port, tls, password, nick, alt_nick, username, realname, auto_join, sasl_mechanism, sasl_username, sasl_password, on_connect, joined_chans, created_at, updated_at, tls_insecure, client_cert, client_key, require_sasl
 		 FROM networks ORDER BY created_at ASC`,
 	)
 	if err != nil {
@@ -605,19 +652,35 @@ func (s *DB) UpdateNetwork(userID, networkID string, patch *networks.Network) (*
 	if patch.SASLPassword != "" {
 		n.SASLPassword = patch.SASLPassword
 	}
+	n.TLSInsecure = patch.TLSInsecure
+	n.RequireSASL = patch.RequireSASL
+	// The key is never sent back to the client, so an update that carries no
+	// certificate keeps the stored pair; it is replaced only when a new pair
+	// arrives and removed only on request.
+	if patch.ClearClientCert {
+		n.ClientCert, n.ClientKey = "", ""
+	} else if patch.ClientCert != "" || patch.ClientKey != "" {
+		n.ClientCert, n.ClientKey = patch.ClientCert, patch.ClientKey
+	}
+	n.HasClientCert = n.ClientCert != "" && n.ClientKey != ""
+	if err := n.ValidateAuth(); err != nil {
+		return nil, &networks.InvalidError{Msg: err.Error()}
+	}
 	n.UpdatedAt = time.Now()
 
 	_, err = s.db.Exec(
 		`UPDATE networks SET name=$1, host=$2, port=$3, tls=$4, password=$5,
 		 nick=$6, alt_nick=$7, username=$8, realname=$9, auto_join=$10,
-		 sasl_mechanism=$11, sasl_username=$12, sasl_password=$13, on_connect=$14, updated_at=$15
-		 WHERE id=$16 AND user_id=$17`,
+		 sasl_mechanism=$11, sasl_username=$12, sasl_password=$13, on_connect=$14, updated_at=$15,
+		 tls_insecure=$16, client_cert=$17, client_key=$18, require_sasl=$19
+		 WHERE id=$20 AND user_id=$21`,
 		n.Name, n.Host, n.Port, n.TLS, n.Password,
 		n.Nick, n.AltNick, n.Username, n.Realname,
 		autoJoinToDB(n.AutoJoin),
 		n.SASLMechanism, n.SASLUsername, n.SASLPassword,
 		autoJoinToDB(n.OnConnect),
 		n.UpdatedAt,
+		n.TLSInsecure, n.ClientCert, n.ClientKey, n.RequireSASL,
 		n.ID, userID,
 	)
 	if err != nil {
@@ -671,6 +734,7 @@ func (s *DB) scanNetwork(row scannable) (*networks.Network, error) {
 		pqArray(&onConnect),
 		pqArray(&joinedChans),
 		&n.CreatedAt, &n.UpdatedAt,
+		&n.TLSInsecure, &n.ClientCert, &n.ClientKey, &n.RequireSASL,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errors.New("network not found")
@@ -681,6 +745,7 @@ func (s *DB) scanNetwork(row scannable) (*networks.Network, error) {
 	n.AutoJoin = autoJoin
 	n.OnConnect = onConnect
 	n.JoinedChans = joinedChans
+	n.HasClientCert = n.ClientCert != "" && n.ClientKey != ""
 	n.Status = networks.StatusDisconnected
 	return n, nil
 }
@@ -696,6 +761,7 @@ func (s *DB) scanNetworkRow(rows *sql.Rows) (*networks.Network, error) {
 		pqArray(&onConnect),
 		pqArray(&joinedChans),
 		&n.CreatedAt, &n.UpdatedAt,
+		&n.TLSInsecure, &n.ClientCert, &n.ClientKey, &n.RequireSASL,
 	)
 	if err != nil {
 		return nil, err
@@ -703,6 +769,7 @@ func (s *DB) scanNetworkRow(rows *sql.Rows) (*networks.Network, error) {
 	n.AutoJoin = autoJoin
 	n.OnConnect = onConnect
 	n.JoinedChans = joinedChans
+	n.HasClientCert = n.ClientCert != "" && n.ClientKey != ""
 	n.Status = networks.StatusDisconnected
 	return n, nil
 }
@@ -718,6 +785,7 @@ func (s *DB) scanNetworkRowWithUserID(rows *sql.Rows) (*networks.Network, error)
 		pqArray(&onConnect),
 		pqArray(&joinedChans),
 		&n.CreatedAt, &n.UpdatedAt,
+		&n.TLSInsecure, &n.ClientCert, &n.ClientKey, &n.RequireSASL,
 	)
 	if err != nil {
 		return nil, err
@@ -725,6 +793,7 @@ func (s *DB) scanNetworkRowWithUserID(rows *sql.Rows) (*networks.Network, error)
 	n.AutoJoin = autoJoin
 	n.OnConnect = onConnect
 	n.JoinedChans = joinedChans
+	n.HasClientCert = n.ClientCert != "" && n.ClientKey != ""
 	n.Status = networks.StatusDisconnected
 	return n, nil
 }

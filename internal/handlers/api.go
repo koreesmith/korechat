@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -123,7 +124,7 @@ func (a *API) SetupCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Issue session cookie immediately — admin is logged in after setup
-	if err := auth.IssueToken(w, a.jwtSecret,
+	if err := auth.IssueToken(w, r, a.jwtSecret,
 		created.ID, created.Username, created.DisplayName, string(created.Role),
 	); err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not issue session")
@@ -153,7 +154,7 @@ func (a *API) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := auth.IssueToken(w, a.jwtSecret,
+	if err := auth.IssueToken(w, r, a.jwtSecret,
 		u.ID, u.Username, u.DisplayName, string(u.Role),
 	); err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not issue session")
@@ -164,7 +165,7 @@ func (a *API) Login(w http.ResponseWriter, r *http.Request) {
 
 // Logout POST /api/v1/auth/logout
 func (a *API) Logout(w http.ResponseWriter, r *http.Request) {
-	auth.ClearToken(w)
+	auth.ClearToken(w, r)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged out"})
 }
 
@@ -196,7 +197,23 @@ func (a *API) ListNetworks(w http.ResponseWriter, r *http.Request) {
 	for _, n := range nets {
 		n.Status = a.bncMgr.NetworkStatus(n.ID)
 	}
-	writeJSON(w, http.StatusOK, nets)
+	writeJSON(w, http.StatusOK, redactNetworks(nets))
+}
+
+// redactNetwork returns a copy of n that is safe to send to the browser: the
+// client certificate private key is never returned.
+func redactNetwork(n *networks.Network) *networks.Network {
+	c := *n
+	c.ClientKey = ""
+	return &c
+}
+
+func redactNetworks(nets []*networks.Network) []*networks.Network {
+	out := make([]*networks.Network, len(nets))
+	for i, n := range nets {
+		out[i] = redactNetwork(n)
+	}
+	return out
 }
 
 // CreateNetwork POST /api/v1/networks
@@ -218,7 +235,7 @@ func (a *API) CreateNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.bncMgr.AddNetwork(created)
-	writeJSON(w, http.StatusCreated, created)
+	writeJSON(w, http.StatusCreated, redactNetwork(created))
 }
 
 // GetNetwork GET /api/v1/networks/{id}
@@ -231,7 +248,7 @@ func (a *API) GetNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n.Status = a.bncMgr.NetworkStatus(n.ID)
-	writeJSON(w, http.StatusOK, n)
+	writeJSON(w, http.StatusOK, redactNetwork(n))
 }
 
 // UpdateNetwork PATCH /api/v1/networks/{id}
@@ -246,12 +263,17 @@ func (a *API) UpdateNetwork(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := a.store.UpdateNetwork(claims.UserID, id, &patch)
 	if err != nil {
+		var invalid *networks.InvalidError
+		if errors.As(err, &invalid) {
+			writeErr(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
 	// Restart the persistent BNC connection so new settings (TLS, SASL, host, etc.) take effect.
 	a.bncMgr.RestartNetwork(updated)
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, redactNetwork(updated))
 }
 
 // DeleteNetwork DELETE /api/v1/networks/{id}
@@ -433,7 +455,7 @@ func (a *API) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	auth.ClearToken(w)
+	auth.ClearToken(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -780,11 +802,12 @@ func (a *API) QueryLogs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
 	p := logging.QueryParams{
-		NetworkID: q.Get("network_id"),
-		Channel:   q.Get("channel"),
-		Nick:      q.Get("nick"),
-		Search:    q.Get("search"),
-		MsgType:   q.Get("type"),
+		NetworkID:    q.Get("network_id"),
+		Channel:      q.Get("channel"),
+		Nick:         q.Get("nick"),
+		Search:       q.Get("search"),
+		MsgType:      q.Get("type"),
+		Conversation: q.Get("conversation"),
 	}
 	if v := q.Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {

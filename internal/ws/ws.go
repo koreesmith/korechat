@@ -12,7 +12,9 @@ package ws
 import (
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -35,13 +37,57 @@ const (
 	pongWait       = 24 * time.Hour
 	pingPeriod     = 50 * time.Second
 	maxMessageSize = 8192
-	sendBufSize    = 8192 // must absorb full ring buffer replay (500 lines × N channels)
+	sendBufSize    = 8192 // live-traffic queue; replay applies backpressure instead of filling it
+	// replayHighWater is how full the send queue may get during the initial
+	// replay. The remainder is headroom for live lines, which are never allowed
+	// to block the upstream read loop and are dropped if the queue is full.
+	replayHighWater = sendBufSize / 2
+	// replayStallTimeout aborts a replay whose client has stopped draining.
+	replayStallTimeout = 30 * time.Second
+	replayPollInterval = 2 * time.Millisecond
 )
 
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  4096,
-	WriteBufferSize: 4096,
-	CheckOrigin:     func(r *http.Request) bool { return true },
+// originAllowed decides whether a websocket handshake from origin may proceed.
+// Browsers always send Origin; with cookie auth, accepting any of them would
+// let another site open a socket as the logged-in user. Requests with no
+// Origin (non-browser clients) are allowed. Otherwise the origin's hostname
+// must match the host the request was addressed to, or an allowlist entry.
+// Ports are ignored for the host comparison because the reverse proxy
+// forwards the Host header without its port, and cookies are not port-scoped.
+func originAllowed(origin, host string, allowed []string) bool {
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	oh := strings.ToLower(u.Hostname())
+	if h := strings.ToLower(hostOnly(host)); h != "" && oh == h {
+		return true
+	}
+	for _, a := range allowed {
+		a = strings.ToLower(strings.TrimSpace(a))
+		if a == "" {
+			continue
+		}
+		if strings.Contains(a, "://") {
+			if strings.EqualFold(strings.TrimRight(a, "/"), strings.ToLower(u.Scheme+"://"+u.Host)) {
+				return true
+			}
+		} else if hostOnly(a) == oh {
+			return true
+		}
+	}
+	return false
+}
+
+// hostOnly strips an optional :port from a host.
+func hostOnly(h string) string {
+	if hh, _, err := net.SplitHostPort(h); err == nil {
+		return hh
+	}
+	return strings.Trim(h, "[]")
 }
 
 // Server handles incoming WebSocket upgrade requests.
@@ -51,14 +97,29 @@ type Server struct {
 	serverName string
 	mu         sync.Mutex
 	sessionSeq uint64
+	upgrader   websocket.Upgrader
 }
 
-func NewServer(h *hub.Hub, bm *bnc.Manager, serverName string) *Server {
-	return &Server{hub: h, bncMgr: bm, serverName: serverName}
+// NewServer builds the websocket server. allowedOrigins lists origins (or bare
+// hosts) permitted to connect in addition to the host being served.
+func NewServer(h *hub.Hub, bm *bnc.Manager, serverName string, allowedOrigins []string) *Server {
+	s := &Server{hub: h, bncMgr: bm, serverName: serverName}
+	s.upgrader = websocket.Upgrader{
+		ReadBufferSize:  4096,
+		WriteBufferSize: 4096,
+		CheckOrigin: func(r *http.Request) bool {
+			ok := originAllowed(r.Header.Get("Origin"), r.Host, allowedOrigins)
+			if !ok {
+				log.Printf("ws: rejected cross-origin websocket from %q (host %q)", r.Header.Get("Origin"), r.Host)
+			}
+			return ok
+		},
+	}
+	return s
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	conn, err := upgrader.Upgrade(w, r, nil)
+	conn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("ws: upgrade error: %v", err)
 		return
@@ -185,6 +246,35 @@ type bncSession struct {
 	conn      *websocket.Conn
 	sendCh    chan string
 	mgr       *bnc.Manager
+	// writerDone is closed when writePump exits, so a blocked replay can stop.
+	writerDone chan struct{}
+}
+
+// sendWithBackpressure queues line on sendCh, waiting while the queue is above
+// replayHighWater. It returns false if the session ends, the writer exits, or
+// no progress is made for replayStallTimeout.
+func sendWithBackpressure(sendCh chan string, done, writerDone <-chan struct{}, line string) bool {
+	deadline := time.Now().Add(replayStallTimeout)
+	for len(sendCh) >= replayHighWater {
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-done:
+			return false
+		case <-writerDone:
+			return false
+		case <-time.After(replayPollInterval):
+		}
+	}
+	select {
+	case sendCh <- line:
+		return true
+	case <-done:
+		return false
+	case <-writerDone:
+		return false
+	}
 }
 
 func (s *Server) runBNCSession(conn *websocket.Conn, id, networkID string, r *http.Request) {
@@ -206,7 +296,17 @@ func (s *Server) runBNCSession(conn *websocket.Conn, id, networkID string, r *ht
 		}
 	}
 
-	sess := &bncSession{id: id, networkID: networkID, conn: conn, sendCh: sendCh, mgr: s.bncMgr}
+	writerDone := make(chan struct{}) // closed when writePump exits (client gone)
+
+	// replayFn delivers the initial replay with backpressure: it waits while the
+	// queue is above replayHighWater instead of dropping, so replay lines and the
+	// replay-done notice always arrive. It gives up (false) if the session ends
+	// or the client stops draining for replayStallTimeout.
+	replayFn := func(line string) bool {
+		return sendWithBackpressure(sendCh, doneCh, writerDone, line)
+	}
+
+	sess := &bncSession{id: id, networkID: networkID, conn: conn, sendCh: sendCh, mgr: s.bncMgr, writerDone: writerDone}
 
 	// writerReady is closed by writePump once it enters its select loop,
 	// guaranteeing it is draining sendCh before Subscribe fires the replay.
@@ -229,7 +329,7 @@ func (s *Server) runBNCSession(conn *websocket.Conn, id, networkID string, r *ht
 		// Wait until writePump is actually running before Subscribe floods sendCh.
 		<-writerReady
 
-		if err := s.bncMgr.Subscribe(networkID, id, sendFn); err != nil {
+		if err := s.bncMgr.Subscribe(networkID, id, sendFn, replayFn); err != nil {
 			log.Printf("ws/bnc: [%s] subscribe to %q failed: %v", id, networkID, err)
 			conn.WriteMessage(websocket.CloseMessage,
 				websocket.FormatCloseMessage(websocket.CloseNormalClosure, err.Error()))
@@ -269,7 +369,13 @@ func (s *bncSession) readPump() {
 
 func (s *bncSession) writePump(ready chan struct{}) {
 	ticker := time.NewTicker(pingPeriod)
-	defer func() { ticker.Stop(); s.conn.Close() }()
+	defer func() {
+		ticker.Stop()
+		s.conn.Close()
+		if s.writerDone != nil {
+			close(s.writerDone)
+		}
+	}()
 	// Signal that we are ready to drain sendCh before entering the select loop.
 	close(ready)
 	for {

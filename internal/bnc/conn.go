@@ -25,11 +25,15 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"log"
+	"math/rand"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/koree/korechat/internal/networks"
 )
@@ -37,15 +41,32 @@ import (
 const (
 	dialTimeout       = 15 * time.Second
 	writeTimeout      = 10 * time.Second
-	keepaliveInterval = 30 * time.Second  // how often we PING the upstream
-	keepaliveTimeout  = 90 * time.Second  // how long without any data before giving up
-	BufferSize        = 5000              // lines retained per channel/server
-	maxBackoff        = 30 * time.Second   // cap at 30s so reconnect is prompt
-	initialBackoff    = 2 * time.Second
+	keepaliveInterval = 30 * time.Second // how often we PING the upstream
+	keepaliveTimeout  = 90 * time.Second // how long without any data before giving up
+	BufferSize        = 5000             // lines retained per channel/server
+	// ReplayLinesPerChannel caps how many history lines Subscribe replays for a
+	// single channel (ring buffer first, topped up from Postgres). The ring
+	// buffer and the log can hold far more; the client pages older history in
+	// over REST. Keeping the replay bounded means a user in many busy channels
+	// cannot overflow the websocket send queue.
+	ReplayLinesPerChannel = 500
+	maxBackoff            = 30 * time.Second // cap for the first few failures so reconnect is prompt
+	maxBackoffRepeated    = 5 * time.Minute  // cap once a server keeps refusing us
+	repeatedFailures      = 5                // failures before the longer cap applies
+	maxLineBytes          = 16384            // IRCv3 allows 8191 of tags plus 512 of body; leave headroom
+	initialBackoff        = 2 * time.Second
 )
 
-// SendFunc delivers a raw IRC line to one WebSocket client.
+// SendFunc delivers a raw IRC line to one WebSocket client. It must not block:
+// it is called from the upstream read loop for every live line, and may drop
+// the line if the client has fallen behind.
 type SendFunc func(line string)
+
+// ReplaySendFunc delivers one line during the initial replay in Subscribe. Unlike
+// SendFunc it may block (applying backpressure) so that replay lines and the
+// control notices around them (status, channels, replay-done) are never
+// dropped. It returns false once the client is gone, so the replay can stop.
+type ReplaySendFunc func(line string) bool
 
 // subscriber is one active browser WS session attached to a Conn.
 type subscriber struct {
@@ -95,7 +116,7 @@ func (r *RingBuffer) Lines() []string {
 
 // LogFunc is called for every loggable incoming IRC line.
 // userID is the owner of the network.
-type LogFunc func(userID, networkID, networkName, rawLine string)
+type LogFunc func(userID, networkID, networkName, ownNick, rawLine string)
 
 // ReplayFunc fetches historical IRC lines from persistent storage to fill
 // gaps not covered by the in-memory ring buffer. Returns raw IRC lines in
@@ -116,11 +137,12 @@ type Conn struct {
 	tcpConn     net.Conn
 	currentNick string
 	nickRetries int
-	stopped     bool      // true = intentional shutdown (no reconnect)
+	stopped     bool // true = intentional shutdown (no reconnect)
 	connected   bool
 
 	// channels we have JOINed on the upstream
 	joinedChans map[string]bool
+	isup        *isupport // RPL_ISUPPORT state for the current upstream connection
 
 	// per-channel (and "__server__") ring buffers
 	buffers map[string]*RingBuffer
@@ -133,7 +155,17 @@ type Conn struct {
 
 	// reconnect
 	backoff    time.Duration
-	retryCount int // number of reconnect attempts since last successful connect
+	retryCount int  // number of reconnect attempts since last successful connect
+	fatal      bool // registration failed in a way retrying cannot fix (bad password, ban)
+	started    bool
+	doneCh     chan struct{} // closed when connectLoop has returned
+	altTried   bool          // the alternate nick was used after ERR_ERRONEUSNICKNAME
+
+	// SASL exchange state, reset on every dial.
+	saslMech  string       // mechanism chosen for this connection
+	scram     *scramClient // SCRAM-SHA-256 exchange in progress
+	scramStep int
+	authBuf   string // reassembly buffer for chunked AUTHENTICATE payloads
 
 	// keepalive tracking
 	lastPong time.Time
@@ -154,10 +186,12 @@ type Conn struct {
 	saslDone bool
 
 	// IRCv3 capability tracking
-	serverCaps  map[string]bool // caps advertised by server in CAP LS
-	ackedCaps   map[string]bool // caps we successfully negotiated
-	capQueue    []string        // caps waiting to be REQ'd one at a time
-	capInflight bool            // true when a CAP REQ has been sent but not yet ACK/NAK'd
+	serverCaps  map[string]bool   // caps advertised by server in CAP LS
+	ackedCaps   map[string]bool   // caps we successfully negotiated
+	capQueue    []string          // caps waiting to be REQ'd one at a time
+	capInflight bool              // true when a CAP REQ has been sent but not yet ACK/NAK'd
+	capValues   map[string]string // cap name -> value from CAP LS ("sasl" -> "PLAIN,EXTERNAL")
+	capEnded    bool              // CAP END has been sent (or negotiation is not applicable)
 }
 
 func newConn(n *networks.Network, store *networks.Store, mgr *Manager, logFn LogFunc) *Conn {
@@ -175,13 +209,16 @@ func newConn(n *networks.Network, store *networks.Store, mgr *Manager, logFn Log
 		logFn:       logFn,
 		ircDebug:    mgr.ircDebug,
 		joinedChans: joined,
+		isup:        newISupport(),
 		buffers:     make(map[string]*RingBuffer),
 		subs:        make(map[string]*subscriber),
 		stopCh:      make(chan struct{}),
+		doneCh:      make(chan struct{}),
 		currentNick: n.Nick,
 		backoff:     initialBackoff,
 		lastPong:    time.Now(),
 		serverCaps:  make(map[string]bool),
+		capValues:   make(map[string]string),
 		ackedCaps:   make(map[string]bool),
 		recentNicks: make(map[string]time.Time),
 	}
@@ -190,7 +227,30 @@ func newConn(n *networks.Network, store *networks.Store, mgr *Manager, logFn Log
 // Start launches the upstream connection in the background.
 // Called once by the Manager when the network is added.
 func (c *Conn) Start() {
-	go c.connectLoop()
+	c.mu.Lock()
+	c.started = true
+	c.mu.Unlock()
+	go func() {
+		defer close(c.doneCh)
+		c.connectLoop()
+	}()
+}
+
+// Wait blocks until the connect loop has fully unwound after Stop, or the
+// timeout passes. It returns true when the loop is gone (or never started).
+func (c *Conn) Wait(timeout time.Duration) bool {
+	c.mu.Lock()
+	started := c.started
+	c.mu.Unlock()
+	if !started {
+		return true
+	}
+	select {
+	case <-c.doneCh:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 // Stop shuts down the connection permanently (no reconnect).
@@ -239,7 +299,13 @@ func parseTimeTag(line string) time.Time {
 // Subscribe attaches a new browser session to this connection.
 // It immediately replays the ring buffer to the subscriber, with a Postgres
 // fallback for channels whose ring buffer has wrapped (high-volume channels).
-func (c *Conn) Subscribe(id string, send SendFunc) {
+//
+// send is used for live traffic and must not block. replaySend is used for
+// the replay itself and may block; if nil, send is used (and may drop lines).
+func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
+	if replaySend == nil {
+		replaySend = func(line string) bool { send(line); return true }
+	}
 	// ── Phase 1: register subscriber and snapshot state (lock held briefly) ───
 	c.mu.Lock()
 	c.subs[id] = &subscriber{id: id, send: send}
@@ -263,93 +329,151 @@ func (c *Conn) Subscribe(id string, send SendFunc) {
 	// Collect replay lines: server messages first, then per-channel.
 	var replay []string
 	if buf := c.buffers["__server__"]; buf != nil {
-		replay = append(replay, buf.Lines()...)
+		serverLines := buf.Lines()
+		if len(serverLines) > ReplayLinesPerChannel {
+			serverLines = serverLines[len(serverLines)-ReplayLinesPerChannel:]
+		}
+		replay = append(replay, serverLines...)
 	}
 
-	// For channels whose ring buffer is full (wrapping), queue a Postgres
-	// fallback query to recover history that was evicted from the buffer.
+	// Per channel: replay the newest ReplayLinesPerChannel lines from the ring
+	// buffer, and if the buffer holds fewer than that, top up with older lines
+	// from Postgres (queued here, fetched after the lock is released).
 	type pgQuery struct {
 		chanName string
 		before   time.Time
+		limit    int
 	}
 	var pgQueries []pgQuery
 
-	for chanName, buf := range c.buffers {
-		if chanName == "__server__" || buf == nil {
-			continue
+	// Ring buffers are memory-only, so after a restart a joined but quiet
+	// channel has no buffer at all. Walk the union of buffered and joined
+	// channels so those still get their Postgres replay.
+	for _, chanName := range c.replayChannels() {
+		buf := c.buffers[chanName]
+		var bufLines []string
+		if buf != nil {
+			bufLines = buf.Lines()
 		}
+
 		// Find the oldest tagged line in the buffer to use as the Postgres
 		// boundary. Using -1ns makes the boundary strictly exclusive so that
 		// boundary message isn't fetched from both sources.
 		bufCutoff := time.Time{}
-		for _, line := range buf.Lines() {
+		for _, line := range bufLines {
 			if t := parseTimeTag(line); !t.IsZero() {
 				bufCutoff = t.Add(-time.Nanosecond)
 				break
 			}
 		}
 
-		// Only replay ring buffer lines that carry a @time= tag. Untagged lines
-		// have no reliable client-side timestamp and are always covered by the
-		// Postgres query below (logged with the receive time), so including them
-		// here would produce duplicates. When no tagged lines exist at all
-		// (e.g. a server that doesn't support server-time), skip the ring buffer
-		// entirely — Postgres covers the full history in that case.
+		// Only replay ring buffer lines that carry a @time= tag. Every line
+		// reaching the buffer is stamped (server time when the server sent it,
+		// otherwise the receive time via stampReceiveTime) and that same stamp
+		// is what gets logged, so the Postgres boundary below lines up exactly
+		// with the ring buffer even on servers without server-time.
+		var chanReplay []string
 		if !bufCutoff.IsZero() {
-			for _, line := range buf.Lines() {
+			for _, line := range bufLines {
 				if !parseTimeTag(line).IsZero() && !isMembershipReplayLine(line) {
-					replay = append(replay, line)
+					chanReplay = append(chanReplay, line)
 				}
 			}
 		}
+		if len(chanReplay) > ReplayLinesPerChannel {
+			chanReplay = chanReplay[len(chanReplay)-ReplayLinesPerChannel:]
+		}
+		replay = append(replay, chanReplay...)
 
 		if c.replayFn != nil {
-			// Always prepend older history from Postgres — not only when the ring
-			// buffer is full. On servers that don't support CHATHISTORY (e.g.
-			// Libera.chat's ircd-seven), the ring buffer may be sparse or empty
-			// while Postgres still holds messages logged in prior sessions.
+			// Always top up with older history from Postgres, not only when the
+			// ring buffer is full. On servers that don't support CHATHISTORY
+			// (e.g. Libera.chat's ircd-seven), the ring buffer may be sparse or
+			// empty while Postgres still holds messages logged in prior sessions.
+			// When the ring buffer alone already fills the per-channel budget
+			// there is nothing left to fetch.
+			remaining := ReplayLinesPerChannel - len(chanReplay)
+			if remaining <= 0 {
+				continue
+			}
 			before := bufCutoff
 			if before.IsZero() {
 				before = time.Now()
+			} else if len(chanReplay) > 0 {
+				// The boundary must be the oldest line we actually replay, which
+				// can be newer than the oldest buffered line if the ring buffer
+				// held membership events at its head.
+				if t := parseTimeTag(chanReplay[0]); !t.IsZero() {
+					before = t.Add(-time.Nanosecond)
+				}
 			}
-			pgQueries = append(pgQueries, pgQuery{chanName, before})
+			pgQueries = append(pgQueries, pgQuery{chanName, before, remaining})
 		}
+	}
+
+	// Direct message conversations: replay the newest lines from each buffer.
+	// No Postgres top-up here; opening a conversation loads its history from
+	// the log by conversation.
+	for key, buf := range c.buffers {
+		if !strings.HasPrefix(key, dmKeyPrefix) || buf == nil {
+			continue
+		}
+		lines := buf.Lines()
+		if len(lines) > ReplayLinesPerChannel {
+			lines = lines[len(lines)-ReplayLinesPerChannel:]
+		}
+		replay = append(replay, lines...)
 	}
 
 	c.mu.Unlock()
 
 	// ── Phase 2: send replay WITHOUT holding the lock ─────────────────────────
 	// The upstream readLoop can now continue processing IRC lines (keepalive
-	// PINGs, PRIVMSGs, etc.) while we push potentially hundreds of buffered
-	// lines to this subscriber.
+	// PINGs, PRIVMSGs, etc.) while we push buffered lines to this subscriber.
+	// replaySend may block to apply backpressure, so nothing here is dropped;
+	// it returns false when the client has gone away and we stop early.
 	//
 	// Send an early status hint so the UI can update immediately while the
 	// replay is loading. This may be stale if the upstream IRC connection
 	// transitions (e.g. "connecting" → "connected") during the replay below,
 	// so we follow up with a fresh authoritative status after the replay.
-	send(fmt.Sprintf(":*bnc* NOTICE * :status:%s", status))
+	if !replaySend(fmt.Sprintf(":*bnc* NOTICE * :status:%s", status)) {
+		return
+	}
 
 	// Pre-announce joined channels so the client creates all tabs immediately,
 	// before any replay messages arrive.
 	if len(joinedChans) > 0 {
-		send(fmt.Sprintf(":*bnc* NOTICE * :channels:%s", strings.Join(joinedChans, " ")))
+		if !replaySend(fmt.Sprintf(":*bnc* NOTICE * :channels:%s", strings.Join(joinedChans, " "))) {
+			return
+		}
+	}
+
+	if c.isup.Seen() {
+		if !replaySend(":*bnc* NOTICE * :isupport:" + c.isup.Summary()) {
+			return
+		}
 	}
 
 	// Postgres fallback: send older history (before ring buffer) first so the
 	// client receives messages in roughly chronological order.
 	for _, q := range pgQueries {
-		lines, err := c.replayFn(c.net.UserID, c.net.ID, q.chanName, q.before, 2000)
+		lines, err := c.replayFn(c.net.UserID, c.net.ID, q.chanName, q.before, q.limit)
 		if err != nil {
 			log.Printf("bnc[%s]: postgres replay for %s: %v", c.net.ID, q.chanName, err)
 			continue
 		}
 		for _, line := range lines {
-			send(line)
+			if !replaySend(line) {
+				return
+			}
 		}
 	}
 
 	for _, line := range replay {
-		send(line)
+		if !replaySend(line) {
+			return
+		}
 	}
 
 	// ── Final authoritative status ────────────────────────────────────────────
@@ -364,15 +488,66 @@ func (c *Conn) Subscribe(id string, send SendFunc) {
 	c.mu.Unlock()
 	finalStatus := string(c.store.StatusOf(c.net.ID))
 
-	send(fmt.Sprintf(":*bnc* NOTICE * :status:%s", finalStatus))
+	if !replaySend(fmt.Sprintf(":*bnc* NOTICE * :status:%s", finalStatus)) {
+		return
+	}
 	// Always send replay-done so the client flushes its replay buffer even when
 	// the upstream IRC connection is not yet established (e.g. BNC reconnecting).
 	// The nick suffix is only included when we are actually connected.
 	if finalConnected {
-		send(fmt.Sprintf(":*bnc* NOTICE * :replay-done nick:%s", finalNick))
+		replaySend(fmt.Sprintf(":*bnc* NOTICE * :replay-done nick:%s", finalNick))
 	} else {
-		send(":*bnc* NOTICE * :replay-done")
+		replaySend(":*bnc* NOTICE * :replay-done")
 	}
+}
+
+// replayChannels returns every channel that should be considered for replay:
+// those with a ring buffer plus those the connection has joined, deduplicated
+// case-insensitively (a buffer key wins over a joined name). The server buffer
+// is excluded. Caller must hold c.mu.
+func (c *Conn) replayChannels() []string {
+	seen := make(map[string]bool, len(c.buffers)+len(c.joinedChans))
+	fold := c.isup.Fold
+	out := make([]string, 0, len(c.buffers)+len(c.joinedChans))
+	for name, buf := range c.buffers {
+		if name == "__server__" || strings.HasPrefix(name, dmKeyPrefix) || buf == nil {
+			continue
+		}
+		seen[fold(name)] = true
+		out = append(out, name)
+	}
+	for name := range c.joinedChans {
+		if seen[fold(name)] {
+			continue
+		}
+		seen[fold(name)] = true
+		out = append(out, name)
+	}
+	return out
+}
+
+// stampReceiveTime adds a @time= tag carrying the current time to a line that
+// has none, so the line is buffered, fanned out and logged with one identical
+// timestamp. Lines that already carry server-time are returned unchanged.
+func stampReceiveTime(line string) string {
+	if !parseTimeTag(line).IsZero() {
+		return line
+	}
+	if strings.HasPrefix(line, "@") {
+		sp := strings.Index(line, " ")
+		if sp > 0 {
+			for _, tag := range strings.Split(line[1:sp], ";") {
+				if strings.HasPrefix(tag, "time=") {
+					return line // present but unparseable: leave it alone
+				}
+			}
+		}
+	}
+	ts := time.Now().UTC().Format(time.RFC3339Nano)
+	if strings.HasPrefix(line, "@") {
+		return line[:1] + "time=" + ts + ";" + line[1:]
+	}
+	return "@time=" + ts + " " + line
 }
 
 // Unsubscribe detaches a browser session. The upstream TCP stays alive.
@@ -421,6 +596,17 @@ func (c *Conn) Send(line string) {
 		}
 	}
 
+	// Drop MONITOR once the server has shown it does not support it, instead
+	// of letting it answer 421 for every request.
+	if strings.HasPrefix(upperBare, "MONITOR") && c.isup.Seen() && !c.isup.HasMonitor() {
+		return
+	}
+
+	// Keep CHATHISTORY requests within the limit the server advertised.
+	if strings.HasPrefix(upperBare, "CHATHISTORY") {
+		line = clampChatHistoryLimit(line, c.isup.ChatHistoryLimit())
+	}
+
 	c.sendRaw(line)
 
 	// When the server has not negotiated echo-message, outgoing PRIVMSGs and
@@ -433,7 +619,7 @@ func (c *Conn) Send(line string) {
 	}
 }
 
-// selfEcho synthesises an incoming IRC line for an outgoing channel PRIVMSG or
+// selfEcho synthesises an incoming IRC line for an outgoing PRIVMSG or
 // NOTICE and feeds it through the buffer/fanOut/log pipeline. Only called when
 // the server has not negotiated echo-message, to ensure sent messages are
 // persisted and replayed on reconnect.
@@ -457,9 +643,14 @@ func (c *Conn) selfEcho(bare string) {
 	}
 	target := rest[:sp]
 
-	// Only handle channel messages; DM persistence is tracked separately.
-	if !strings.HasPrefix(target, "#") && !strings.HasPrefix(target, "&") {
-		return
+	// Direct messages are persisted too, keyed to the conversation partner.
+	// Anything that could carry a credential is never echoed, buffered or
+	// logged: services targets and identify-style commands.
+	if !c.isChannel(target) {
+		text := strings.TrimPrefix(rest[sp+1:], ":")
+		if isSensitiveDM(target, text) {
+			return
+		}
 	}
 
 	c.mu.Lock()
@@ -476,11 +667,182 @@ func (c *Conn) selfEcho(bare string) {
 	c.buffer(synthetic)
 	c.fanOut(synthetic)
 	if c.logFn != nil && c.net.UserID != "" {
-		c.logFn(c.net.UserID, c.net.ID, c.net.Name, synthetic)
+		c.logFn(c.net.UserID, c.net.ID, c.net.Name, nick, synthetic)
 	}
 }
 
 // ─── Internal ─────────────────────────────────────────────────────────────────
+
+// nextBackoff doubles the delay, capped at maxBackoff for the first few
+// failures and at maxBackoffRepeated after that.
+func nextBackoff(cur time.Duration, failures int) time.Duration {
+	limit := maxBackoff
+	if failures >= repeatedFailures {
+		limit = maxBackoffRepeated
+	}
+	next := cur * 2
+	if next > limit {
+		next = limit
+	}
+	return next
+}
+
+// jitter spreads reconnects by up to +/-20% so many networks (or a flapping
+// one) do not retry in lockstep and trip "reconnecting too fast" throttles.
+func jitter(d time.Duration) time.Duration {
+	if d <= 0 {
+		return d
+	}
+	spread := int64(d) / 5
+	return d - time.Duration(spread) + time.Duration(rand.Int63n(2*spread+1))
+}
+
+// readIRCLine reads one line of at most max bytes without its line ending.
+// A longer line is consumed to its end and reported as tooLong so the caller
+// can skip it instead of dropping the connection. Invalid UTF-8 is decoded as
+// Latin-1, the usual legacy encoding on older networks.
+func readIRCLine(r *bufio.Reader, max int) (line string, tooLong bool, err error) {
+	var buf []byte
+	for {
+		chunk, isPrefix, rerr := r.ReadLine()
+		if rerr != nil {
+			return "", false, rerr
+		}
+		if !tooLong {
+			if len(buf)+len(chunk) > max {
+				tooLong = true
+				buf = nil
+			} else {
+				buf = append(buf, chunk...)
+			}
+		}
+		if !isPrefix {
+			if tooLong {
+				return "", true, nil
+			}
+			return decodeIRC(buf), false, nil
+		}
+	}
+}
+
+// decodeIRC returns b as a valid UTF-8 string.
+func decodeIRC(b []byte) string {
+	if utf8.Valid(b) {
+		return string(b)
+	}
+	runes := make([]rune, len(b))
+	for i, x := range b {
+		runes[i] = rune(x)
+	}
+	return string(runes)
+}
+
+// saslStep advances the SASL exchange with the server's (reassembled) payload,
+// "" meaning the empty challenge sent as "+".
+func (c *Conn) saslStep(mech, full string) {
+	fail := func(format string, args ...interface{}) {
+		log.Printf("bnc[%s]: SASL %s: "+format, append([]interface{}{c.net.ID, mech}, args...)...)
+		c.sendRaw("AUTHENTICATE *")
+	}
+	switch mech {
+	case "PLAIN":
+		if full != "" {
+			break
+		}
+		raw := "\x00" + c.net.SASLUsername + "\x00" + c.net.SASLPassword
+		log.Printf("bnc[%s]: sending AUTHENTICATE PLAIN credentials (username=%q)", c.net.ID, c.net.SASLUsername)
+		c.sendAuth(base64.StdEncoding.EncodeToString([]byte(raw)))
+
+	case "EXTERNAL":
+		if full != "" {
+			break
+		}
+		if c.net.ClientCert == "" {
+			// Nothing to do on our side: the server identifies us from the
+			// certificate, which may be the one the server already knows.
+			log.Printf("bnc[%s]: SASL EXTERNAL without a stored client certificate", c.net.ID)
+		}
+		// An empty authorization identity: the server derives it from the cert.
+		c.sendRaw("AUTHENTICATE +")
+
+	case "SCRAM-SHA-256":
+		c.mu.Lock()
+		step := c.scramStep
+		sc := c.scram
+		c.mu.Unlock()
+		switch step {
+		case 0:
+			if full != "" {
+				fail("unexpected server data")
+				return
+			}
+			var err error
+			sc, err = newSCRAMClient(c.net.SASLUsername, c.net.SASLPassword)
+			if err != nil {
+				fail("cannot start: %v", err)
+				return
+			}
+			c.mu.Lock()
+			c.scram, c.scramStep = sc, 1
+			c.mu.Unlock()
+			c.sendAuth(base64.StdEncoding.EncodeToString([]byte(sc.First())))
+		case 1:
+			data, err := base64.StdEncoding.DecodeString(full)
+			if err != nil {
+				fail("bad server-first message")
+				return
+			}
+			final, err := sc.Final(string(data))
+			if err != nil {
+				fail("%v", err)
+				return
+			}
+			c.mu.Lock()
+			c.scramStep = 2
+			c.mu.Unlock()
+			c.sendAuth(base64.StdEncoding.EncodeToString([]byte(final)))
+		case 2:
+			data, err := base64.StdEncoding.DecodeString(full)
+			if err != nil {
+				fail("bad server-final message")
+				return
+			}
+			if err := sc.Verify(string(data)); err != nil {
+				fail("%v", err)
+				return
+			}
+			c.mu.Lock()
+			c.scramStep = 3
+			c.mu.Unlock()
+			c.sendRaw("AUTHENTICATE +")
+		}
+
+	default:
+		c.sendRaw("AUTHENTICATE *")
+		log.Printf("bnc[%s]: unsupported SASL mechanism %q", c.net.ID, mech)
+	}
+}
+
+func (c *Conn) isRegistered() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.connected
+}
+
+// failRegistration marks a failure that retrying cannot fix: the connection
+// stays down and the user is told why.
+func (c *Conn) failRegistration(msg string) {
+	c.mu.Lock()
+	c.fatal = true
+	tc := c.tcpConn
+	c.mu.Unlock()
+	log.Printf("bnc[%s]: fatal: %s", c.net.ID, msg)
+	c.notice("⚠ " + msg + ". Not retrying; fix the network settings and reconnect.")
+	c.store.SetStatus(c.net.ID, networks.StatusError, msg)
+	if tc != nil {
+		tc.Close()
+	}
+}
 
 func (c *Conn) connectLoop() {
 	for {
@@ -500,9 +862,15 @@ func (c *Conn) connectLoop() {
 			c.mu.Unlock()
 			return
 		}
+		if c.fatal {
+			// Retrying cannot help (bad password, banned). Stay down until the
+			// user edits the network, which starts a fresh Conn.
+			c.mu.Unlock()
+			return
+		}
 		c.retryCount++
 		retry := c.retryCount
-		backoff := c.backoff
+		backoff := jitter(c.backoff)
 		c.mu.Unlock()
 
 		// Exponential backoff
@@ -518,15 +886,13 @@ func (c *Conn) connectLoop() {
 		}
 
 		c.mu.Lock()
-		c.backoff *= 2
-		if c.backoff > maxBackoff {
-			c.backoff = maxBackoff
-		}
+		c.backoff = nextBackoff(c.backoff, c.retryCount)
 		c.mu.Unlock()
 	}
 }
 
 func (c *Conn) dial() {
+	c.isup.reset()
 	addr := c.net.Addr()
 	c.store.SetStatus(c.net.ID, networks.StatusConnecting, "")
 	proto := "TCP"
@@ -544,7 +910,7 @@ func (c *Conn) dial() {
 				KeepAlive: 60 * time.Second,
 			},
 			"tcp", addr,
-			&tls.Config{ServerName: c.net.Host},
+			c.tlsConfig(),
 		)
 	} else {
 		tc, err = (&net.Dialer{
@@ -566,16 +932,32 @@ func (c *Conn) dial() {
 	c.nickRetries = 0
 	c.currentNick = c.net.Nick
 	c.saslDone = false
-	c.capQueue    = nil
+	c.capQueue = nil
 	c.capInflight = false
 	c.serverCaps = make(map[string]bool)
-	c.ackedCaps  = make(map[string]bool)
+	c.capValues = make(map[string]string)
+	c.capEnded = false
+	c.saslMech, c.scram, c.scramStep, c.authBuf = "", nil, 0, ""
+	c.ackedCaps = make(map[string]bool)
 	c.mu.Unlock()
 
 	log.Printf("bnc[%s]: %s connected to %s", c.net.ID, proto, addr)
 
 	// IRC registration — always negotiate CAP so we can conditionally use SASL
 	c.sendRaw("CAP LS 302")
+	// A silent server (or a SASL exchange that never completes) must not stall
+	// registration forever.
+	capTimer := time.AfterFunc(capTimeout, func() {
+		c.mu.Lock()
+		stale := c.tcpConn != tc || c.capEnded
+		c.mu.Unlock()
+		if stale {
+			return
+		}
+		log.Printf("bnc[%s]: CAP negotiation timed out after %v, sending CAP END", c.net.ID, capTimeout)
+		c.endCap()
+	})
+	defer capTimer.Stop()
 	if c.net.Password != "" {
 		c.sendRaw("PASS :" + c.net.Password)
 	}
@@ -633,8 +1015,7 @@ func (c *Conn) readLoop(tc net.Conn) {
 	}()
 	defer close(kaStop)
 
-	scanner := bufio.NewScanner(tc)
-	scanner.Buffer(make([]byte, 8192), 8192)
+	reader := bufio.NewReaderSize(tc, 4096)
 
 	// Track active chathistory BATCH IDs so we can suppress re-logging of
 	// messages the server sends in response to our CHATHISTORY request.
@@ -642,7 +1023,8 @@ func (c *Conn) readLoop(tc net.Conn) {
 	// logging them again on every reconnect/rejoin multiplies DB entries.
 	chathistoryBatches := make(map[string]bool)
 
-	for scanner.Scan() {
+	var readErr error
+	for {
 		select {
 		case <-c.stopCh:
 			tc.Close()
@@ -650,7 +1032,15 @@ func (c *Conn) readLoop(tc net.Conn) {
 		default:
 		}
 
-		line := scanner.Text()
+		line, tooLong, err := readIRCLine(reader, maxLineBytes)
+		if err != nil {
+			readErr = err
+			break
+		}
+		if tooLong {
+			log.Printf("bnc[%s]: skipped an oversized line (over %d bytes)", c.net.ID, maxLineBytes)
+			continue
+		}
 		// Raw receive log — redact AUTHENTICATE credential lines
 		if c.ircDebug {
 			logLine := line
@@ -687,7 +1077,10 @@ func (c *Conn) readLoop(tc net.Conn) {
 		// buffer twice (once live, once via the next chathistory replay) and
 		// shows as a duplicate on reconnect. Still fanOut so currently-open
 		// sessions see the history delivered by the server on join.
+		// Stamp once so the ring buffer, the live fan-out and the Postgres log
+		// all agree on the timestamp when the server sends no server-time.
 		if !inHistoryBatch {
+			line = stampReceiveTime(line)
 			c.buffer(line)
 		}
 		c.fanOut(line)
@@ -703,12 +1096,12 @@ func (c *Conn) readLoop(tc net.Conn) {
 			// unique-dedup key.  Live-traffic events (outside a batch) are
 			// always logged regardless of type.
 			if !inHistoryBatch || isChatHistoryText(line) {
-				c.logFn(c.net.UserID, c.net.ID, c.net.Name, line)
+				c.logFn(c.net.UserID, c.net.ID, c.net.Name, c.nickNow(), line)
 			}
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
+	if err := readErr; err != nil && err != io.EOF {
 		msg := fmt.Sprintf("Connection to %s lost: %v", c.net.Name, err)
 		log.Printf("bnc[%s]: %s", c.net.ID, msg)
 		c.store.SetStatus(c.net.ID, networks.StatusError, msg)
@@ -797,9 +1190,10 @@ func (c *Conn) intercept(line string) {
 			// Accumulate advertised caps across multiline responses
 			for _, cap := range strings.Fields(caps) {
 				// Caps may have values: "cap=value" — store just the name
-				name := strings.SplitN(cap, "=", 2)[0]
+				name, val, _ := strings.Cut(cap, "=")
 				c.mu.Lock()
 				c.serverCaps[strings.ToLower(name)] = true
+				c.capValues[strings.ToLower(name)] = val
 				c.mu.Unlock()
 			}
 			if isContinuation {
@@ -814,34 +1208,21 @@ func (c *Conn) intercept(line string) {
 			c.mu.Unlock()
 			log.Printf("bnc[%s]: CAP LS final, server advertises: %v", c.net.ID, allCaps)
 
-			// Build request list filtered to caps the server actually advertised.
-			// This avoids bulk NAK → individual retry round trips for unsupported caps.
-			// For chathistory, prefer the draft name if that's what the server uses.
-			desired := []string{
-				"batch",
-				"server-time",
-				"message-tags",
-				"echo-message",
-				"chathistory",
-				"multi-prefix",
-			}
-			if useSASL {
-				desired = append(desired, "sasl")
-			}
+			// Request only caps the server advertised, which avoids a bulk
+			// NAK and individual retries for unsupported ones.
 			c.mu.Lock()
 			serverCapsSnap := make(map[string]bool, len(c.serverCaps))
 			for k, v := range c.serverCaps {
 				serverCapsSnap[k] = v
 			}
 			c.mu.Unlock()
-			var wantCaps []string
-			for _, cap := range desired {
-				if serverCapsSnap[cap] {
-					wantCaps = append(wantCaps, cap)
-				} else if cap == "chathistory" && serverCapsSnap["draft/chathistory"] {
-					// Server uses the draft name — request that instead
-					wantCaps = append(wantCaps, "draft/chathistory")
-				}
+			wantCaps := wantedCaps(serverCapsSnap, useSASL)
+			if len(wantCaps) == 0 {
+				// Nothing we want is on offer. A CAP REQ with an empty list
+				// would wait for an ACK that never comes, so finish at once.
+				log.Printf("bnc[%s]: server offers none of the wanted caps", c.net.ID)
+				c.finishCapNegotiation(useSASL, "")
+				break
 			}
 			log.Printf("bnc[%s]: CAP REQ: %v", c.net.ID, wantCaps)
 			c.sendRaw("CAP REQ :" + strings.Join(wantCaps, " "))
@@ -850,7 +1231,12 @@ func (c *Conn) intercept(line string) {
 			// Record which caps were granted
 			for _, cap := range strings.Fields(caps) {
 				c.mu.Lock()
-				c.ackedCaps[strings.ToLower(strings.TrimPrefix(cap, "-"))] = true
+				if strings.HasPrefix(cap, "-") {
+					// "-cap" means the capability was disabled, not acquired.
+					delete(c.ackedCaps, strings.ToLower(strings.TrimPrefix(cap, "-")))
+				} else {
+					c.ackedCaps[strings.ToLower(cap)] = true
+				}
 				c.mu.Unlock()
 			}
 			c.mu.Lock()
@@ -874,14 +1260,7 @@ func (c *Conn) intercept(line string) {
 				// More caps to request — send next one
 				c.sendRaw("CAP REQ :" + nextCap)
 			} else {
-				// Queue empty and nothing inflight — proceed
-				if useSASL && c.hasAckedCap("sasl") {
-					log.Printf("bnc[%s]: CAP negotiation complete, sending AUTHENTICATE %s", c.net.ID, c.net.SASLMechanism)
-					c.sendRaw("AUTHENTICATE " + c.net.SASLMechanism)
-				} else {
-					log.Printf("bnc[%s]: CAP negotiation complete, sending CAP END (no SASL)", c.net.ID)
-					c.sendRaw("CAP END")
-				}
+				c.finishCapNegotiation(useSASL, "")
 			}
 
 		case "NAK":
@@ -913,40 +1292,71 @@ func (c *Conn) intercept(line string) {
 				if nextCap != "" {
 					c.sendRaw("CAP REQ :" + nextCap)
 				} else {
-					// Nothing left — proceed
-					if useSASL && c.hasAckedCap("sasl") {
-						log.Printf("bnc[%s]: CAP negotiation complete (via NAK), sending AUTHENTICATE %s", c.net.ID, c.net.SASLMechanism)
-						c.sendRaw("AUTHENTICATE " + c.net.SASLMechanism)
-					} else {
-						log.Printf("bnc[%s]: CAP negotiation complete (via NAK), sending CAP END", c.net.ID)
-						c.sendRaw("CAP END")
-					}
+					c.finishCapNegotiation(useSASL, " (via NAK)")
 				}
+			}
+
+		case "NEW":
+			// cap-notify: the server now offers more capabilities. Request the
+			// ones we want and do not already have.
+			newCaps := map[string]bool{}
+			for _, cap := range strings.Fields(caps) {
+				name, val, _ := strings.Cut(cap, "=")
+				name = strings.ToLower(name)
+				c.mu.Lock()
+				c.serverCaps[name] = true
+				c.capValues[name] = val
+				c.mu.Unlock()
+				newCaps[name] = true
+			}
+			var req []string
+			for _, w := range wantedCaps(newCaps, useSASL) {
+				if !c.hasAckedCap(w) && w != "sasl" { // SASL only happens during registration
+					req = append(req, w)
+				}
+			}
+			if len(req) > 0 {
+				log.Printf("bnc[%s]: CAP NEW, requesting %v", c.net.ID, req)
+				c.sendRaw("CAP REQ :" + strings.Join(req, " "))
+			}
+
+		case "DEL":
+			// The server withdrew capabilities; forget them.
+			for _, cap := range strings.Fields(caps) {
+				name := strings.ToLower(strings.SplitN(cap, "=", 2)[0])
+				c.mu.Lock()
+				delete(c.serverCaps, name)
+				delete(c.capValues, name)
+				delete(c.ackedCaps, name)
+				c.mu.Unlock()
 			}
 		}
 
 	case "AUTHENTICATE":
-		// Server is ready for our credentials (sent "AUTHENTICATE +")
 		payload := ""
 		if len(parts) > idx+1 {
 			payload = strings.TrimPrefix(parts[idx+1], ":")
 		}
-		log.Printf("bnc[%s]: AUTHENTICATE payload=%q", c.net.ID, payload)
-		if payload != "+" {
+		log.Printf("bnc[%s]: AUTHENTICATE payload length %d", c.net.ID, len(payload))
+		// Server payloads arrive in chunks of 400 bytes; a shorter chunk or a
+		// lone "+" after full chunks ends the message.
+		c.mu.Lock()
+		if payload != "+" && len(payload) == 400 {
+			c.authBuf += payload
+			c.mu.Unlock()
 			break
 		}
-		mech := strings.ToUpper(c.net.SASLMechanism)
-		switch mech {
-		case "PLAIN":
-			// PLAIN: base64("\x00username\x00password")
-			raw := "\x00" + c.net.SASLUsername + "\x00" + c.net.SASLPassword
-			encoded := base64.StdEncoding.EncodeToString([]byte(raw))
-			log.Printf("bnc[%s]: sending AUTHENTICATE PLAIN credentials (username=%q)", c.net.ID, c.net.SASLUsername)
-			c.sendRaw("AUTHENTICATE " + encoded)
-		default:
-			c.sendRaw("AUTHENTICATE *")
-			log.Printf("bnc[%s]: unsupported SASL mechanism %q", c.net.ID, mech)
+		full := c.authBuf
+		if payload != "+" {
+			full += payload
 		}
+		c.authBuf = ""
+		mech := c.saslMech
+		c.mu.Unlock()
+		if mech == "" {
+			mech = strings.ToUpper(c.net.SASLMechanism)
+		}
+		c.saslStep(mech, full)
 
 	case "900": // RPL_LOGGEDIN
 		c.mu.Lock()
@@ -956,7 +1366,7 @@ func (c *Conn) intercept(line string) {
 		if !alreadyDone {
 			log.Printf("bnc[%s]: SASL logged in (900)", c.net.ID)
 			c.notice("✓ SASL authentication successful")
-			c.sendRaw("CAP END")
+			c.endCap()
 		}
 
 	case "901": // RPL_LOGGEDOUT — shouldn't happen during connect
@@ -974,7 +1384,7 @@ func (c *Conn) intercept(line string) {
 				// Some servers send 903 without 900
 				log.Printf("bnc[%s]: SASL success (903)", c.net.ID)
 				c.notice("✓ SASL authentication successful")
-				c.sendRaw("CAP END")
+				c.endCap()
 			} else {
 				log.Printf("bnc[%s]: SASL 903 received (CAP END already sent via 900)", c.net.ID)
 			}
@@ -985,8 +1395,27 @@ func (c *Conn) intercept(line string) {
 				msg = strings.TrimPrefix(msg, ":")
 			}
 			log.Printf("bnc[%s]: SASL error %s: %s", c.net.ID, cmd, msg)
-			c.notice(fmt.Sprintf("⚠ SASL failed (%s): %s — connected without authentication", cmd, msg))
-			c.sendRaw("CAP END")
+			if c.net.RequireSASL {
+				c.abortSASL(fmt.Sprintf("SASL failed (%s): %s", cmd, msg))
+				break
+			}
+			c.notice(fmt.Sprintf("⚠ SASL failed (%s): %s, connected without authentication", cmd, msg))
+			c.endCap()
+		}
+
+	case "421":
+		// A server with no CAP support answers CAP LS with 421. There is then
+		// nothing to negotiate and no CAP END to send.
+		if len(parts) > idx+2 && strings.EqualFold(parts[idx+2], "CAP") {
+			c.mu.Lock()
+			c.capEnded = true
+			c.mu.Unlock()
+		}
+
+	case "005":
+		if tokens, ok := parseISupportLine(line); ok {
+			c.isup.apply(tokens)
+			c.fanOut(":*bnc* NOTICE * :isupport:" + c.isup.Summary())
 		}
 
 	case "001":
@@ -1070,9 +1499,7 @@ func (c *Conn) intercept(line string) {
 				if ch == "" {
 					return
 				}
-				if !strings.HasPrefix(ch, "#") {
-					ch = "#" + ch
-				}
+				ch = c.withChanPrefix(ch)
 				if !seen[ch] {
 					seen[ch] = true
 					chans = append(chans, ch)
@@ -1093,8 +1520,48 @@ func (c *Conn) intercept(line string) {
 			}
 		}()
 
-	case "433":
-		// ERR_NICKNAMEINUSE
+	case "464", "465":
+		// ERR_PASSWDMISMATCH / ERR_YOUREBANNEDCREEP: reconnecting will fail
+		// the same way and risks a longer ban, so stop and say why.
+		msg := "Server rejected the connection password"
+		if cmd == "465" {
+			msg = "Banned from this server"
+		}
+		if t := strings.TrimPrefix(parts[len(parts)-1], ":"); len(parts) > idx+1 && t != "" {
+			msg += ": " + t
+		}
+		c.failRegistration(msg)
+
+	case "432":
+		// ERR_ERRONEUSNICKNAME: the nick has characters or a length the server
+		// refuses. Try the alternate nick once, then give up. After
+		// registration it is just the answer to a /nick the user typed.
+		if c.isRegistered() {
+			break
+		}
+		c.mu.Lock()
+		tried := c.altTried
+		c.altTried = true
+		alt := c.net.AltNick
+		c.mu.Unlock()
+		if tried || alt == "" {
+			c.failRegistration("Server refused the nickname " + c.net.Nick)
+			break
+		}
+		c.mu.Lock()
+		c.currentNick = alt
+		c.mu.Unlock()
+		c.notice("⚠ Nickname refused, trying " + alt)
+		c.sendRaw("NICK " + alt)
+
+	case "433", "436", "437":
+		// ERR_NICKNAMEINUSE, ERR_NICKCOLLISION, ERR_UNAVAILRESOURCE
+		// 437 is also the reply to joining a channel that is temporarily
+		// unavailable, so 436/437 only mean "pick another nick" during
+		// registration.
+		if cmd != "433" && c.isRegistered() {
+			break
+		}
 		c.mu.Lock()
 		c.nickRetries++
 		retries := c.nickRetries
@@ -1137,9 +1604,7 @@ func (c *Conn) intercept(line string) {
 		c.mu.Unlock()
 		if from == me && len(parts) > idx {
 			ch := strings.TrimPrefix(parts[idx+1], ":")
-			c.mu.Lock()
-			c.joinedChans[ch] = true
-			c.mu.Unlock()
+			c.markJoined(ch)
 			c.saveJoinedChans()
 			// Request server-side scrollback if chathistory is negotiated
 			go func() {
@@ -1164,16 +1629,12 @@ func (c *Conn) intercept(line string) {
 			if len(parts) > idx+2 {
 				target := parts[idx+2]
 				if target == me {
-					c.mu.Lock()
-					delete(c.joinedChans, ch)
-					c.mu.Unlock()
+					c.markParted(ch)
 					c.saveJoinedChans()
 				}
 			}
 		} else if from == me {
-			c.mu.Lock()
-			delete(c.joinedChans, ch)
-			c.mu.Unlock()
+			c.markParted(ch)
 			c.saveJoinedChans()
 		}
 
@@ -1198,7 +1659,8 @@ func (c *Conn) intercept(line string) {
 }
 
 // buffer stores a line in the appropriate ring buffer.
-// Channel messages go to the channel buffer; everything else to __server__.
+// Channel messages go to the channel buffer, direct messages to a per
+// conversation buffer and everything else to __server__.
 // Membership events (JOIN/PART/QUIT/KICK/MODE) are not buffered — they are
 // ephemeral state changes that have no value when replayed. Replaying them
 // causes phantom join/mode events on every browser reconnect with misleading
@@ -1206,31 +1668,318 @@ func (c *Conn) intercept(line string) {
 func (c *Conn) buffer(line string) {
 	// Determine target channel (if any) from the line
 	// PRIVMSG/NOTICE/JOIN/PART/KICK/TOPIC/MODE lines have a channel target
-	chan_ := channelFromLine(line)
+	chan_ := channelFromLineWith(line, c.isChannel)
 
-	// Stamp @time tag if not already present so replayed lines have correct timestamps.
-	hasTime := strings.HasPrefix(line, "@") && strings.Contains(strings.SplitN(line+" ", " ", 2)[0], "time=")
-	if !hasTime {
-		ts := "@time=" + time.Now().UTC().Format(time.RFC3339Nano)
-		if strings.HasPrefix(line, "@") {
-			// Already has tags but no time — append time to existing tag block
-			line = line[:1] + "time=" + time.Now().UTC().Format(time.RFC3339Nano) + ";" + line[1:]
-		} else {
-			line = ts + " " + line
-		}
-	}
+	// Stamp @time if the caller has not already, so replayed lines always
+	// carry a timestamp.
+	line = stampReceiveTime(line)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	key := "__server__"
 	if chan_ != "" {
-		key = chan_
+		key = c.isup.Fold(chan_)
+	} else if partner := dmPartner(line, c.currentNick, c.isChannel); partner != "" {
+		// Direct messages get their own buffer per conversation so server
+		// noise cannot evict them and the 001 reset of __server__ keeps them.
+		key = dmKeyPrefix + partner
 	}
 	if c.buffers[key] == nil {
 		c.buffers[key] = newRingBuffer(BufferSize)
 	}
 	c.buffers[key].Push(line)
+}
+
+// isChannel reports whether name is a channel on this network, using the
+// server's CHANTYPES once known.
+func (c *Conn) isChannel(name string) bool { return c.isup.IsChannel(name) }
+
+// withChanPrefix adds a channel prefix to a bare name ("chat" -> "#chat"),
+// leaving names that already start with a channel type untouched.
+func (c *Conn) withChanPrefix(name string) string {
+	if c.isChannel(name) {
+		return name
+	}
+	return "#" + name
+}
+
+// markJoined records a joined channel, replacing any entry that differs only
+// by case so "#Foo" and "#foo" are one channel.
+func (c *Conn) markJoined(ch string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f := c.isup.Fold(ch)
+	for existing := range c.joinedChans {
+		if c.isup.Fold(existing) == f {
+			delete(c.joinedChans, existing)
+		}
+	}
+	c.joinedChans[ch] = true
+}
+
+// markParted forgets a channel regardless of how its case was spelled.
+func (c *Conn) markParted(ch string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f := c.isup.Fold(ch)
+	for existing := range c.joinedChans {
+		if c.isup.Fold(existing) == f {
+			delete(c.joinedChans, existing)
+		}
+	}
+}
+
+// clampChatHistoryLimit lowers the trailing numeric limit of a CHATHISTORY
+// command to max. max <= 0 means no advertised limit.
+func clampChatHistoryLimit(line string, max int) string {
+	if max <= 0 {
+		return line
+	}
+	idx := strings.LastIndex(line, " ")
+	if idx < 0 {
+		return line
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(line[idx+1:]))
+	if err != nil || n <= max {
+		return line
+	}
+	return line[:idx+1] + strconv.Itoa(max)
+}
+
+// capTimeout bounds how long registration may wait on CAP negotiation (or
+// SASL) before the BNC gives up waiting and sends CAP END.
+var capTimeout = 20 * time.Second
+
+// desiredCaps are the IRCv3 capabilities the BNC asks for. The frontend
+// ignores commands it does not know and reads only the leading channel
+// parameter of JOIN, so these are safe to add. userhost-in-names and
+// labeled-response are deliberately absent: they change NAMES nick format and
+// require label tracking the client does not have.
+var desiredCaps = []string{
+	"batch",
+	"server-time",
+	"message-tags",
+	"echo-message",
+	"chathistory",
+	"multi-prefix",
+	"account-tag",
+	"extended-join",
+	"away-notify",
+	"chghost",
+	"setname",
+	"cap-notify",
+}
+
+// wantedCaps returns the caps from desiredCaps (plus sasl when useSASL) that
+// the server offers, preferring the draft name for chathistory.
+func wantedCaps(offered map[string]bool, useSASL bool) []string {
+	want := append([]string(nil), desiredCaps...)
+	if useSASL {
+		want = append(want, "sasl")
+	}
+	var out []string
+	for _, cap := range want {
+		if offered[cap] {
+			out = append(out, cap)
+		} else if cap == "chathistory" && offered["draft/chathistory"] {
+			out = append(out, "draft/chathistory")
+		}
+	}
+	return out
+}
+
+// chooseSASLMech returns the mechanism to use given the configured one and the
+// sasl= value from CAP LS (empty when the server did not list mechanisms, in
+// which case the configured one is tried). It returns "" and a reason when the
+// server lists mechanisms and the configured one is not among them.
+func chooseSASLMech(configured, offered string) (mech, why string) {
+	want := strings.ToUpper(configured)
+	if strings.TrimSpace(offered) == "" {
+		return want, ""
+	}
+	var list []string
+	for _, m := range strings.Split(offered, ",") {
+		m = strings.ToUpper(strings.TrimSpace(m))
+		if m == want {
+			return want, ""
+		}
+		list = append(list, m)
+	}
+	return "", fmt.Sprintf("the server does not offer SASL %s (it offers %s)", want, strings.Join(list, ", "))
+}
+
+// saslUnavailable handles SASL being impossible for this connection: abort and
+// retry when the network requires SASL, otherwise carry on unauthenticated.
+func (c *Conn) saslUnavailable(why string) {
+	if c.net.RequireSASL {
+		c.abortSASL("SASL is required but " + why)
+		return
+	}
+	c.notice("⚠ SASL skipped: " + why)
+	c.endCap()
+}
+
+// abortSASL drops the connection so the reconnect loop tries again, used when
+// the network requires SASL and it did not succeed.
+func (c *Conn) abortSASL(msg string) {
+	c.mu.Lock()
+	tc := c.tcpConn
+	c.mu.Unlock()
+	log.Printf("bnc[%s]: %s", c.net.ID, msg)
+	c.notice("⚠ " + msg + ". Disconnecting and retrying.")
+	c.store.SetStatus(c.net.ID, networks.StatusError, msg)
+	if tc != nil {
+		tc.Close()
+	}
+}
+
+// tlsConfig builds the client TLS settings for this network.
+func (c *Conn) tlsConfig() *tls.Config {
+	cfg := &tls.Config{
+		ServerName:         c.net.Host,
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: c.net.TLSInsecure,
+	}
+	if c.net.ClientCert != "" && c.net.ClientKey != "" {
+		cert, err := tls.X509KeyPair([]byte(c.net.ClientCert), []byte(c.net.ClientKey))
+		if err != nil {
+			log.Printf("bnc[%s]: ignoring invalid client certificate: %v", c.net.ID, err)
+		} else {
+			cfg.Certificates = []tls.Certificate{cert}
+		}
+	}
+	return cfg
+}
+
+// sendAuth sends a base64 payload as AUTHENTICATE lines of at most 400 bytes,
+// ending with "+" when the payload is empty or a multiple of 400.
+func (c *Conn) sendAuth(b64 string) {
+	if b64 == "" {
+		c.sendRaw("AUTHENTICATE +")
+		return
+	}
+	for len(b64) > 0 {
+		n := len(b64)
+		if n > 400 {
+			n = 400
+		}
+		c.sendRaw("AUTHENTICATE " + b64[:n])
+		b64 = b64[n:]
+		if len(b64) == 0 && n == 400 {
+			c.sendRaw("AUTHENTICATE +")
+		}
+	}
+}
+
+// endCap sends CAP END once per connection.
+func (c *Conn) endCap() {
+	c.mu.Lock()
+	if c.capEnded {
+		c.mu.Unlock()
+		return
+	}
+	c.capEnded = true
+	c.mu.Unlock()
+	c.sendRaw("CAP END")
+}
+
+// finishCapNegotiation runs once every requested capability has been ACKed or
+// NAKed: authenticate if SASL was granted, otherwise end negotiation. It does
+// nothing after registration, so a later CAP NEW cannot restart SASL.
+func (c *Conn) finishCapNegotiation(useSASL bool, via string) {
+	c.mu.Lock()
+	registered := c.connected
+	c.mu.Unlock()
+	if registered {
+		return
+	}
+	if useSASL && c.hasAckedCap("sasl") {
+		c.mu.Lock()
+		offered := c.capValues["sasl"]
+		c.mu.Unlock()
+		mech, why := chooseSASLMech(c.net.SASLMechanism, offered)
+		if mech == "" {
+			c.saslUnavailable(why)
+			return
+		}
+		c.mu.Lock()
+		c.saslMech = mech
+		c.mu.Unlock()
+		log.Printf("bnc[%s]: CAP negotiation complete%s, sending AUTHENTICATE %s", c.net.ID, via, mech)
+		c.sendRaw("AUTHENTICATE " + mech)
+		return
+	}
+	if useSASL {
+		c.saslUnavailable("the server does not offer SASL")
+		return
+	}
+	log.Printf("bnc[%s]: CAP negotiation complete%s, sending CAP END", c.net.ID, via)
+	c.endCap()
+}
+
+// nickNow returns the nick currently in use on this connection.
+func (c *Conn) nickNow() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.currentNick
+}
+
+// dmKeyPrefix marks ring buffer keys that hold a direct message conversation.
+// Channel names never start with it.
+const dmKeyPrefix = "dm:"
+
+// dmPartner returns the lowercased conversation partner of a user-to-user
+// PRIVMSG or NOTICE line: the sender for incoming messages, the target for
+// our own (echoed) messages. Returns "" for channel messages, server notices
+// (prefix without a user host) and everything else.
+func dmPartner(line, own string, isChan func(string) bool) string {
+	if strings.HasPrefix(line, "@") {
+		sp := strings.Index(line, " ")
+		if sp < 0 {
+			return ""
+		}
+		line = strings.TrimLeft(line[sp+1:], " ")
+	}
+	if !strings.HasPrefix(line, ":") {
+		return ""
+	}
+	parts := strings.SplitN(line[1:], " ", 4)
+	if len(parts) < 3 {
+		return ""
+	}
+	prefix, cmd, target := parts[0], strings.ToUpper(parts[1]), parts[2]
+	if cmd != "PRIVMSG" && cmd != "NOTICE" {
+		return ""
+	}
+	bang := strings.Index(prefix, "!")
+	if bang <= 0 || isChan(target) || target == "*" {
+		return ""
+	}
+	sender := prefix[:bang]
+	if strings.EqualFold(sender, own) {
+		return strings.ToLower(target)
+	}
+	return strings.ToLower(sender)
+}
+
+// isSensitiveDM reports whether an outgoing direct message may carry a
+// credential and so must not be echoed, buffered or logged.
+func isSensitiveDM(target, text string) bool {
+	t := strings.ToLower(target)
+	if strings.HasSuffix(t, "serv") || t == "q" || t == "x" || t == "l" {
+		return true
+	}
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return false
+	}
+	switch strings.ToUpper(fields[0]) {
+	case "IDENTIFY", "ID", "LOGIN", "AUTH", "REGISTER", "GHOST", "RECOVER",
+		"RELEASE", "REGAIN", "OPER", "PASS", "PASSWORD", "SENDPASS", "GROUP":
+		return true
+	}
+	return false
 }
 
 // fanOut sends a line to all current subscribers.
@@ -1470,6 +2219,14 @@ func nickFrom(prefix string) string {
 // channelFromLine returns the channel name for lines that target a channel,
 // or "" for server/global messages.
 func channelFromLine(line string) string {
+	return channelFromLineWith(line, func(s string) bool {
+		return s != "" && strings.IndexByte(defaultChanTypes, s[0]) >= 0
+	})
+}
+
+// channelFromLineWith extracts the channel a line belongs to, using isChan to
+// decide what counts as a channel name.
+func channelFromLineWith(line string, isChan func(string) bool) string {
 	// Strip IRCv3 message tags
 	if strings.HasPrefix(line, "@") {
 		if sp := strings.Index(line, " "); sp >= 0 {
@@ -1500,16 +2257,16 @@ func channelFromLine(line string) string {
 	switch cmd {
 	case "PRIVMSG", "NOTICE", "TOPIC":
 		target = strings.TrimPrefix(target, ":")
-		if strings.HasPrefix(target, "#") || strings.HasPrefix(target, "&") {
+		if isChan(target) {
 			return target
 		}
 	case "JOIN":
 		ch := strings.TrimPrefix(parts[idx+1], ":")
-		if strings.HasPrefix(ch, "#") || strings.HasPrefix(ch, "&") {
+		if isChan(ch) {
 			return ch
 		}
 	case "PART", "KICK", "MODE":
-		if strings.HasPrefix(target, "#") || strings.HasPrefix(target, "&") {
+		if isChan(target) {
 			return target
 		}
 	case "353": // RPL_NAMREPLY — parts are: me = * #channel :nicks
@@ -1518,7 +2275,7 @@ func channelFromLine(line string) string {
 		// Need a deeper parse
 		if len(parts) >= 4 {
 			sub := strings.SplitN(parts[3], " ", 3)
-			if len(sub) >= 2 && (strings.HasPrefix(sub[1], "#") || strings.HasPrefix(sub[1], "&")) {
+			if len(sub) >= 2 && isChan(sub[1]) {
 				return sub[1]
 			}
 		}
@@ -1526,7 +2283,7 @@ func channelFromLine(line string) string {
 		// target is the nick (parts[idx+1]), channel is parts[idx+2]
 		if len(parts) >= 4 {
 			ch := strings.SplitN(parts[3], " ", 2)[0]
-			if strings.HasPrefix(ch, "#") || strings.HasPrefix(ch, "&") {
+			if isChan(ch) {
 				return ch
 			}
 		}
@@ -1545,18 +2302,20 @@ func (c *Conn) hasAckedCap(cap string) bool {
 // using whichever history capability the server supports.
 // Called after joining a channel.
 func (c *Conn) requestHistory(ch string) {
-	hasCH   := c.hasAckedCap("chathistory")
+	hasCH := c.hasAckedCap("chathistory")
 	hasDraft := c.hasAckedCap("draft/chathistory")
 	if !hasCH && !hasDraft {
 		return // server doesn't support chathistory
 	}
 	// CHATHISTORY LATEST <target> * <limit>
 	// "* " means "from the newest message going back"
-	c.sendRaw(fmt.Sprintf("CHATHISTORY LATEST %s * 500", ch))
+	limit := 500
+	if max := c.isup.ChatHistoryLimit(); max > 0 && max < limit {
+		limit = max
+	}
+	c.sendRaw(fmt.Sprintf("CHATHISTORY LATEST %s * %d", ch, limit))
 	log.Printf("bnc[%s]: requested chathistory for %s", c.net.ID, ch)
 }
-
-
 
 // performToRaw translates a user-facing slash command (as stored in OnConnect)
 // into a raw IRC protocol line ready to send upstream.
@@ -1640,7 +2399,7 @@ func performToRaw(cmd, nick string) string {
 		if ch == "" {
 			return ""
 		}
-		if !strings.HasPrefix(ch, "#") && !strings.HasPrefix(ch, "&") {
+		if strings.IndexByte(defaultChanTypes, ch[0]) < 0 {
 			ch = "#" + ch
 		}
 		if key := arg(1); key != "" {

@@ -128,7 +128,7 @@ func (m *Manager) ReconnectNetwork(n *networks.Network) {
 }
 
 // Subscribe attaches a WS session to a network's persistent connection.
-func (m *Manager) Subscribe(networkID, sessionID string, send SendFunc) error {
+func (m *Manager) Subscribe(networkID, sessionID string, send SendFunc, replaySend ReplaySendFunc) error {
 	m.mu.RLock()
 	c, ok := m.conns[networkID]
 	m.mu.RUnlock()
@@ -136,7 +136,7 @@ func (m *Manager) Subscribe(networkID, sessionID string, send SendFunc) error {
 	if !ok {
 		return fmt.Errorf("no BNC connection for network %q", networkID)
 	}
-	c.Subscribe(sessionID, send)
+	c.Subscribe(sessionID, send, replaySend)
 	return nil
 }
 
@@ -221,9 +221,11 @@ func (m *Manager) startConn(n *networks.Network) {
 
 	if hadOld {
 		old.Stop()
-		// Give the old goroutine a moment to unwind before we dial again,
-		// avoiding races where both goroutines try to use the same network slot.
-		time.Sleep(200 * time.Millisecond)
+		// Wait for the old goroutines to unwind so two connections never
+		// share the network slot.
+		if !old.Wait(5 * time.Second) {
+			log.Printf("bnc: old connection for network %s did not stop within 5s", n.Name)
+		}
 	}
 
 	c.Start()

@@ -5,7 +5,10 @@ A self-hosted IRC bouncer (BNC) with a modern web frontend. Connect to any IRC n
 ## Features
 
 - **IRC Bouncer** — persistent upstream connections survive browser disconnects; replay history on reconnect
-- **IRCv3** — full capability negotiation with 15+ IRCv3 caps supported
+- **IRCv3**: full capability negotiation with 15+ IRCv3 caps supported; the bouncer requests server-time, echo-message, chathistory, batch, away-notify, extended-join, account-tag, chghost, setname and cap-notify from upstream servers
+- **Network compatibility**: reads ISUPPORT (CHANTYPES, CASEMAPPING, MONITOR, CHATHISTORY), works with servers that have no CAP support, tolerates long lines and non-UTF-8 text, and backs off with jitter when a server refuses connections
+- **Authentication**: SASL PLAIN, SCRAM-SHA-256 and EXTERNAL, TLS client certificates, an option to accept self-signed server certificates, and an option to require SASL
+- **Scrollback**: bounded replay on reconnect from ring buffers and Postgres, per-conversation direct message history, and dedup by server msgid
 - **Multi-user** — user accounts with roles (admin/user), registration flow, avatar uploads
 - **Message logging** — per-network searchable logs with export
 - **Web frontend** — React single-page app served via nginx, PWA-ready
@@ -88,13 +91,19 @@ korechat/
 │   ├── Dockerfile.frontend
 │   ├── sw.js                       — service worker (PWA)
 │   └── manifest.json
-├── deploy/
-│   └── nginx-reverse-proxy.example.conf
 ├── Dockerfile
 ├── docker-compose.yml
 ├── Makefile
 └── .env.example
 ```
+
+## Testing
+
+```bash
+make test
+```
+
+Runs `go vet` equivalents through `go test -race`. The bouncer tests drive the real connection code against an in-process fake IRC server (`internal/bnc/fakeircd_test.go`) with profiles modelled on Ergo, ircd-seven (Libera) and a bare RFC 1459 server. CI runs the same on pushes to `main` and version branches and on pull requests. Postgres migrations and the browser app are not covered by automated tests.
 
 ## Environment Variables
 
@@ -105,7 +114,9 @@ korechat/
 | `SERVER_NAME` | `korechat.net` | IRC server name in numerics |
 | `SERVER_VERSION` | `KoreChat/1.0` | Version string in 002 numeric |
 | `MOTD` | `Welcome…` | Message of the Day |
-| `JWT_SECRET` | — | JWT signing secret — **required in production** (`openssl rand -hex 32`) |
+| `JWT_SECRET` | none | JWT signing secret. **Required**: the server refuses to start if it is empty, a `changeme` placeholder, or shorter than 32 characters (`openssl rand -hex 32`) |
+| `COOKIE_SECURE` | `auto` | `auto` sets the cookie `Secure` flag when the request was https (direct or via `X-Forwarded-Proto`); `true` always, `false` never |
+| `ALLOWED_ORIGINS` | none | Extra origins allowed to open a websocket, comma separated. The serving host is always allowed; other sites are refused |
 | `POSTGRES_DB` | `korechat` | Database name (used by postgres container on first init only) |
 | `POSTGRES_USER` | `korechat` | Database user (used by postgres container on first init only) |
 | `POSTGRES_PASSWORD` | — | Database password (used by postgres container on first init only) |

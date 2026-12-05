@@ -4,6 +4,7 @@ package auth
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -16,6 +17,31 @@ const (
 	// Ensures active sessions never expire without a login.
 	refreshWindow = 7 * 24 * time.Hour
 )
+
+var cookieSecureMode = "auto"
+
+// SetCookieSecure sets how the Secure cookie flag is chosen: "auto", "true"
+// or "false". Call it once at startup.
+func SetCookieSecure(mode string) { cookieSecureMode = mode }
+
+// secureFor reports whether the session cookie should carry the Secure flag
+// for this request. In auto mode that is when the connection is TLS or a
+// reverse proxy says the client used https.
+func secureFor(r *http.Request) bool {
+	switch cookieSecureMode {
+	case "true":
+		return true
+	case "false":
+		return false
+	}
+	if r == nil {
+		return false
+	}
+	if r.TLS != nil {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https")
+}
 
 type contextKey string
 
@@ -31,7 +57,7 @@ type Claims struct {
 }
 
 // IssueToken creates a signed JWT and sets it as an httpOnly cookie.
-func IssueToken(w http.ResponseWriter, secret, userID, username, displayName, role string) error {
+func IssueToken(w http.ResponseWriter, r *http.Request, secret, userID, username, displayName, role string) error {
 	claims := &Claims{
 		UserID:      userID,
 		Username:    username,
@@ -55,13 +81,13 @@ func IssueToken(w http.ResponseWriter, secret, userID, username, displayName, ro
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(cookieTTL.Seconds()),
-		// Secure: true — enable this when serving over HTTPS
+		Secure:   secureFor(r),
 	})
 	return nil
 }
 
 // ClearToken deletes the session cookie.
-func ClearToken(w http.ResponseWriter) {
+func ClearToken(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    "",
@@ -69,6 +95,7 @@ func ClearToken(w http.ResponseWriter) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
+		Secure:   secureFor(r),
 	})
 }
 
@@ -104,7 +131,7 @@ func Middleware(secret string) func(http.Handler) http.Handler {
 			}
 			// Refresh token if it expires within the refresh window.
 			if claims.ExpiresAt != nil && time.Until(claims.ExpiresAt.Time) < refreshWindow {
-				_ = IssueToken(w, secret, claims.UserID, claims.Username, claims.DisplayName, claims.Role)
+				_ = IssueToken(w, r, secret, claims.UserID, claims.Username, claims.DisplayName, claims.Role)
 			}
 			ctx := context.WithValue(r.Context(), claimsKey, claims)
 			next.ServeHTTP(w, r.WithContext(ctx))
