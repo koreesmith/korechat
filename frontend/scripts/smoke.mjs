@@ -681,6 +681,51 @@ for (const on of [false, true]) {
   await page.close();
 }
 
+// Emoji: the picker, and :shortcode: completion while typing.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const input = page.getByPlaceholder(/Message #ameth/);
+    await input.waitFor();
+
+    step = "picker";
+    await page.getByRole("button", { name: "Emoji" }).click();
+    const dialog = page.getByRole("dialog", { name: "Emoji" });
+    await dialog.getByPlaceholder("Search emoji").fill("tada");
+    await dialog.getByRole("button", { name: "🎉" }).first().click({ timeout: 8000 });
+    if (!(await input.inputValue()).includes("🎉")) errors.push("the picked emoji was not inserted: " + (await input.inputValue()));
+    await dialog.getByPlaceholder("Search emoji").fill("");
+    await page.keyboard.press("Escape");
+
+    step = "completion";
+    await input.fill("");
+    await input.focus();
+    await page.keyboard.type("great :smil");
+    await page.getByRole("listbox", { name: "Emoji suggestions" }).waitFor({ timeout: 8000 });
+    await page.keyboard.press("Enter");
+    const v = await input.inputValue();
+    if (!/^great \p{Extended_Pictographic}/u.test(v)) errors.push(`completion did not insert an emoji: "${v}"`);
+    if (v.includes(":smil")) errors.push("the typed query was left behind: " + v);
+
+    step = "not for times";
+    await input.fill("");
+    await page.keyboard.type("see you at 10:30");
+    await page.waitForTimeout(300);
+    if (await page.getByRole("listbox", { name: "Emoji suggestions" }).count()) errors.push("suggestions appeared inside a time");
+  } catch (e) {
+    errors.push(`emoji (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} emoji${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {

@@ -3,6 +3,8 @@ import { CMDS } from "../commands.js";
 import { useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { MAX_DIRECT_LINES, splitLines, commandLines, caretOnFirstLine, caretOnLastLine } from "../composer.js";
+import { EmojiPicker } from "./EmojiPicker.jsx";
+import { applyEmoji, insertAt, loadEmoji, rememberEmoji, replaceShortcodes, searchEmoji, shortcodeAt } from "../emoji.js";
 import { navigate, pushEntry, mergeEntries, isSensitiveInput, redactInput, rememberServices } from "../history.js";
 
 // ─── Input bar ────────────────────────────────────────────────────────────────
@@ -22,6 +24,27 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
   const navRef    = useRef({ idx:-1, draft:"" });
   const winKey    = netId ? netId+"::"+(target||"").toLowerCase() : "";
   const [suggest,    setSuggest]  = useState([]);
+  const [emojiIndex, setEmojiIndex] = useState(null);
+  const [emojiOpen,  setEmojiOpen]  = useState(false);
+  const [emojiSug,   setEmojiSug]   = useState(null); // { start, items }
+  const [emojiIdx,   setEmojiIdx]   = useState(0);
+  const needEmoji = () => { if (!emojiIndex) loadEmoji().then(setEmojiIndex).catch(() => {}); };
+  // Put the caret back after the text changes under it.
+  const placeCaret = pos => requestAnimationFrame(() => { const el = inputRef.current; if (el) { el.focus(); el.setSelectionRange(pos, pos); } });
+  const chooseEmoji = char => {
+    const el = inputRef.current;
+    const caret = el ? el.selectionStart : val.length;
+    const r = emojiSug ? applyEmoji(val, caret, emojiSug.start, char) : insertAt(val, caret, char);
+    setVal(r.text); setEmojiSug(null); rememberEmoji(char); placeCaret(r.caret);
+  };
+  const updateEmojiSug = (text, caret) => {
+    const sc = shortcodeAt(text, caret);
+    if (!sc) { setEmojiSug(null); return; }
+    if (!emojiIndex) { needEmoji(); return; }
+    const items = searchEmoji(emojiIndex, sc.query, 8);
+    setEmojiSug(items.length ? { start: sc.start, items } : null);
+    setEmojiIdx(0);
+  };
   const [sugIdx,     setSugIdx]   = useState(0);
   const [uploading,  setUploading]= useState(false);
   const [pending,    setPending]  = useState(null); // lines awaiting confirmation
@@ -64,7 +87,8 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
   }, [val]);
 
   const sendLine = v => {
-    onSend(v);
+    // :tada: written out in full is sent as the emoji, except in commands.
+    onSend(emojiIndex && (!v.startsWith("/") || /^\/me\s/i.test(v)) ? replaceShortcodes(v, emojiIndex) : v);
     if (winKey) {
       const secret = isSensitiveInput(target, v);
       if (!secret || rememberServices()) {
@@ -155,6 +179,20 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
           </div>
         </div>
       )}
+      {emojiSug&&(
+        <div role="listbox" aria-label="Emoji suggestions" style={{background:T.bgPanel,border:`1px solid ${T.accentDim}`,borderRadius:6,padding:"4px 0",marginBottom:8,maxHeight:260,overflowY:"auto"}}>
+          {emojiSug.items.map((e,n)=>(
+            <div key={e.char} role="option" aria-selected={n===emojiIdx} onMouseDown={ev=>{ev.preventDefault();chooseEmoji(e.char);}} onMouseEnter={()=>setEmojiIdx(n)}
+              style={{padding:"4px 14px",fontSize:14,cursor:"pointer",display:"flex",gap:12,alignItems:"center",
+                background:n===emojiIdx?T.accentBg:"transparent",color:n===emojiIdx?T.accent:T.textDim}}>
+              <span style={{fontSize:20,width:26}}>{e.char}</span>
+              <span>:{e.codes[0]||e.name}:</span>
+              <span style={{fontSize:12,color:T.textFaint}}>{e.name}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {emojiOpen&&<EmojiPicker index={emojiIndex} onClose={()=>setEmojiOpen(false)} onPick={char=>{chooseEmoji(char);}}/>}
       {suggest.length>0&&(
         <div style={{background:T.bgPanel,border:`1px solid ${T.accentDim}`,borderRadius:6,
           padding:"4px 0",marginBottom:8,maxHeight:200,overflowY:"auto"}}>
@@ -203,10 +241,16 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
           flexShrink:0,userSelect:"none",lineHeight:LINE_H+"px"}}>{label}</span>
         <span style={{color:T.textFaint,flexShrink:0,fontSize:16,lineHeight:LINE_H+"px"}}>›</span>
         <textarea ref={inputRef} value={val} disabled={disabled} rows={1}
-          onChange={e=>{setVal(e.target.value);updateSuggest(e.target.value);if(pending)setPending(null);}}
+          onChange={e=>{setVal(e.target.value);updateSuggest(e.target.value);updateEmojiSug(e.target.value,e.target.selectionStart);if(pending)setPending(null);}}
           onKeyDown={e=>{
             if (e.nativeEvent.isComposing) return;
             const el=e.currentTarget;
+            if (emojiSug) {
+              if (e.key==="ArrowDown") { e.preventDefault(); setEmojiIdx(i=>Math.min(emojiSug.items.length-1,i+1)); return; }
+              if (e.key==="ArrowUp")   { e.preventDefault(); setEmojiIdx(i=>Math.max(0,i-1)); return; }
+              if (e.key==="Enter"||e.key==="Tab") { e.preventDefault(); chooseEmoji(emojiSug.items[emojiIdx].char); return; }
+              if (e.key==="Escape") { e.preventDefault(); setEmojiSug(null); return; }
+            }
             if (e.key==="Enter") {
               if (e.shiftKey) return; // new line
               e.preventDefault();
@@ -235,6 +279,10 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
             color:T.text,fontSize:17,caretColor:T.accent,fontFamily:"inherit",
             lineHeight:LINE_H+"px",resize:"none",padding:0,margin:0,overflowY:"hidden"}}
         />
+        <button title="Emoji" aria-label="Emoji" data-emoji-toggle disabled={disabled}
+          onClick={()=>{ needEmoji(); setEmojiOpen(o=>!o); }}
+          style={{background:"none",border:"none",cursor:disabled?"default":"pointer",padding:"2px 4px",fontSize:18,lineHeight:1,
+            opacity:disabled?0.4:0.7,flexShrink:0}}>😀</button>
         {onPhotoUpload&&(
           <>
             <input ref={photoRef} type="file" accept="image/*" style={{display:"none"}} onChange={handlePhoto}/>
