@@ -375,6 +375,24 @@ func (s *DB) migrate() error {
 		}
 	}
 
+	// v21: emoji reactions to messages, kept by message id.
+	if _, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS reactions (
+			user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			network_id TEXT NOT NULL,
+			target     TEXT NOT NULL,
+			msgid      TEXT NOT NULL,
+			nick       TEXT NOT NULL,
+			emoji      TEXT NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (user_id, network_id, msgid, nick, emoji)
+		);
+		CREATE INDEX IF NOT EXISTS reactions_window
+		  ON reactions(user_id, network_id, target, created_at DESC);
+	`); err != nil {
+		return fmt.Errorf("migrate v21 (reactions): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
@@ -761,6 +779,9 @@ func (s *DB) DeleteNetwork(userID, networkID string) error {
 	// The history has no foreign key to networks, so remove it here.
 	if _, err := s.db.Exec(`DELETE FROM input_history WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {
 		log.Printf("store: delete input history for network %s: %v", networkID, err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM reactions WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {
+		return err
 	}
 	if _, err := s.db.Exec(`DELETE FROM read_markers WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {
 		log.Printf("store: delete read markers for network %s: %v", networkID, err)

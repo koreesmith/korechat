@@ -54,7 +54,7 @@ func TestSelfEcho_ChannelPrivmsg(t *testing.T) {
 	logged, fanned := captureConn(c)
 
 	before := time.Now()
-	c.selfEcho("PRIVMSG #general :hello world")
+	c.selfEcho("PRIVMSG #general :hello world", "")
 	after := time.Now()
 
 	if len(*logged) != 1 {
@@ -89,7 +89,7 @@ func TestSelfEcho_ChannelNotice(t *testing.T) {
 	c := makeTestConn("Alice", "alice", "uid-1")
 	logged, _ := captureConn(c)
 
-	c.selfEcho("NOTICE #ops :server restart in 5 minutes")
+	c.selfEcho("NOTICE #ops :server restart in 5 minutes", "")
 
 	if len(*logged) != 1 {
 		t.Fatalf("expected 1 logged line, got %d", len(*logged))
@@ -103,7 +103,7 @@ func TestSelfEcho_PersistsDM(t *testing.T) {
 	c := makeTestConn("Alice", "alice", "uid-1")
 	logged, fanned := captureConn(c)
 
-	c.selfEcho("PRIVMSG Bob :private message")
+	c.selfEcho("PRIVMSG Bob :private message", "")
 
 	if len(*logged) != 1 || len(*fanned) != 1 {
 		t.Fatalf("DM should be logged and fanned once, got logged=%d fanned=%d", len(*logged), len(*fanned))
@@ -123,7 +123,7 @@ func TestSelfEcho_SkipsCredentialDMs(t *testing.T) {
 		"PRIVMSG Bob :login hunter2",
 		"PRIVMSG Q :AUTH me hunter2",
 	} {
-		c.selfEcho(cmd)
+		c.selfEcho(cmd, "")
 	}
 
 	if len(*logged) != 0 || len(*fanned) != 0 {
@@ -142,7 +142,7 @@ func TestSelfEcho_SkipsNonMessageCommands(t *testing.T) {
 		"QUIT :bye",
 		"MODE #chan +m",
 	} {
-		c.selfEcho(cmd)
+		c.selfEcho(cmd, "")
 	}
 
 	if len(*logged) != 0 {
@@ -154,7 +154,7 @@ func TestSelfEcho_AmpersandChannel(t *testing.T) {
 	c := makeTestConn("Alice", "alice", "uid-1")
 	logged, _ := captureConn(c)
 
-	c.selfEcho("PRIVMSG &local :hello")
+	c.selfEcho("PRIVMSG &local :hello", "")
 
 	if len(*logged) != 1 {
 		t.Fatalf("expected 1 logged line for &channel, got %d", len(*logged))
@@ -168,7 +168,7 @@ func TestSelfEcho_NoLogWhenUserIDEmpty(t *testing.T) {
 	c := makeTestConn("Alice", "alice", "") // empty userID
 	logged, fanned := captureConn(c)
 
-	c.selfEcho("PRIVMSG #test :message")
+	c.selfEcho("PRIVMSG #test :message", "")
 
 	// fanOut still happens, but logFn should not be called
 	if len(*fanned) != 1 {
@@ -250,5 +250,70 @@ func TestSend_NoSelfEchoWhenNotConnected(t *testing.T) {
 
 	if len(*logged) != 0 {
 		t.Errorf("expected no self-echo when not connected, got: %v", *logged)
+	}
+}
+
+// ─── TAGMSG (reactions and typing) ────────────────────────────────────────────
+
+func TestSelfEcho_ReactionIsLoggedAndShownButNotBuffered(t *testing.T) {
+	c := makeTestConn("Alice", "alice", "uid-1")
+	logged, fanned := captureConn(c)
+
+	c.selfEcho("TAGMSG #general", "+draft/react=🎉;+draft/reply=abc123")
+
+	if len(*logged) != 1 || len(*fanned) != 1 {
+		t.Fatalf("logged %d, fanned %d, want 1 each", len(*logged), len(*fanned))
+	}
+	line := (*logged)[0]
+	if !strings.HasPrefix(line, "@+draft/react=🎉;+draft/reply=abc123;time=") {
+		t.Errorf("tags lost: %q", line)
+	}
+	if !strings.HasSuffix(line, ":Alice!alice@korechat TAGMSG #general") {
+		t.Errorf("unexpected body: %q", line)
+	}
+	c.mu.Lock()
+	buf := c.buffers["#general"]
+	c.mu.Unlock()
+	if buf != nil && buf.n != 0 {
+		t.Error("a reaction must not enter the replay buffer")
+	}
+}
+
+func TestSelfEcho_ReplyTagIsKeptOnPrivmsg(t *testing.T) {
+	c := makeTestConn("Alice", "alice", "uid-1")
+	logged, _ := captureConn(c)
+	c.selfEcho("PRIVMSG #general :agreed", "+draft/reply=abc123")
+	if len(*logged) != 1 || !strings.HasPrefix((*logged)[0], "@+draft/reply=abc123;time=") {
+		t.Errorf("reply tag lost: %v", *logged)
+	}
+}
+
+func TestTagHelpers(t *testing.T) {
+	if got := clientTags("@msgid=1;+draft/react=x;+typing=active;time=t PRIVMSG a :b"); got != "+draft/react=x;+typing=active" {
+		t.Errorf("clientTags = %q", got)
+	}
+	if clientTags("PRIVMSG a :b") != "" || clientTags("@msgid=1 PRIVMSG a :b") != "" {
+		t.Error("lines without client tags must give nothing")
+	}
+	for line, want := range map[string]bool{
+		"@+draft/react=🎉;+draft/reply=1 TAGMSG #c":   true,
+		"@+draft/unreact=🎉;+draft/reply=1 TAGMSG #c": true,
+		"@+typing=active TAGMSG #c":                   false,
+		"PRIVMSG #c :hi":                              false,
+	} {
+		if isReactionLine(line) != want {
+			t.Errorf("isReactionLine(%q) = %v", line, !want)
+		}
+	}
+	for line, want := range map[string]bool{
+		"@time=t;+typing=active :bob!b@h TAGMSG #c": true,
+		":bob!b@h TAGMSG bob":                       true,
+		"TAGMSG #c":                                 true,
+		"@time=t :bob!b@h PRIVMSG #c :TAGMSG ":      false,
+		":bob!b@h PRIVMSG #c :hi":                   false,
+	} {
+		if isTagmsgLine(line) != want {
+			t.Errorf("isTagmsgLine(%q) = %v", line, !want)
+		}
 	}
 }

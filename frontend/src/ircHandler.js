@@ -1,5 +1,6 @@
 import { offlineNotice, noSuchNickNotice, resolveNickCheck } from "./nickCheck.js";
 import React from "react";
+import { applyReactionTags } from "./reactions.js";
 import { STATUS_CHAN, isChanName, realMsgId } from "./state.js";
 import { getNotifPermission } from "./config.js";
 import { nickOf, parseIRC } from "./irc.js";
@@ -365,6 +366,12 @@ export function handleIrcLine(c, netId, raw) {
             } catch(e) { /* the browser refused the notification */ }
           }
         }
+        break;
+      }
+
+      case "TAGMSG": {
+        // Tag-only messages: reactions now, typing indicators later.
+        applyReactionTags(netId, from, tags);
         break;
       }
 

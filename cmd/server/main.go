@@ -131,6 +131,7 @@ func main() {
 		r.Get("/api/v1/history", api.GetHistory)
 
 		// ── Read markers and unread counts ────────────────────────────────────
+		r.Get("/api/v1/reactions", api.GetReactions)
 		r.Get("/api/v1/preview", api.GetPreview)
 		r.Get("/api/v1/preview/image", api.GetPreviewImage)
 		r.Get("/api/v1/unread", api.GetUnread)

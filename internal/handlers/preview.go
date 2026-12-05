@@ -1,6 +1,10 @@
 package handlers
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/koree/korechat/internal/auth"
+)
 
 // previewSlots caps how many outside fetches run at once, so a busy channel
 // cannot turn the server into a request cannon.
@@ -52,4 +56,26 @@ func (a *API) GetPreviewImage(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("Cache-Control", "private, max-age=86400")
 	w.Write(data)
+}
+
+// GetReactions GET /api/v1/reactions?network_id=&target=
+// Returns the emoji reactions in one window so a page can show them under the
+// messages it has loaded.
+func (a *API) GetReactions(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	netID, target := r.URL.Query().Get("network_id"), r.URL.Query().Get("target")
+	if netID == "" || target == "" {
+		writeErr(w, http.StatusBadRequest, "network_id and target are required")
+		return
+	}
+	if _, err := a.store.GetNetwork(claims.UserID, netID); err != nil {
+		writeErr(w, http.StatusNotFound, "network not found")
+		return
+	}
+	list, err := a.logger.ListReactions(claims.UserID, netID, target)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not load reactions")
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
 }

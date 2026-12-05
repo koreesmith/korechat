@@ -116,6 +116,10 @@ func (l *Logger) cachedSettings(userID string) (*Settings, error) {
 // ownNick is the connection's current nick; it tells incoming direct messages
 // (partner is the sender) from our own echoed ones (partner is the recipient).
 func (l *Logger) Log(userID, networkID, networkName, ownNick, rawLine string) {
+	if strings.Contains(rawLine, " TAGMSG ") {
+		l.LogReaction(userID, networkID, ownNick, rawLine, looksLikeChannel)
+		return // a TAGMSG carries no text to log
+	}
 	e := parseIRCLine(rawLine, networkID, networkName)
 	if e == nil {
 		return
@@ -403,6 +407,9 @@ func (l *Logger) DeleteAll(userID string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if _, err := l.db.Exec(`DELETE FROM reactions WHERE user_id=$1`, userID); err != nil {
+		return 0, err
+	}
 	return res.RowsAffected()
 }
 
@@ -437,6 +444,9 @@ func (l *Logger) runRetention() {
 		if err != nil {
 			log.Printf("logging: retention delete %s: %v", uid, err)
 			continue
+		}
+		if _, err := l.db.Exec(`DELETE FROM reactions WHERE user_id=$1 AND created_at < $2`, uid, cutoff); err != nil {
+			log.Printf("logging: retention reactions %s: %v", uid, err)
 		}
 		n, _ := res.RowsAffected()
 		if n > 0 {

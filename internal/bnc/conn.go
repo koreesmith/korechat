@@ -624,6 +624,20 @@ func (c *Conn) Send(line string) {
 		line = clampChatHistoryLimit(line, c.isup.ChatHistoryLimit())
 	}
 
+	// TAGMSG carries only tags (typing, reactions). A server that does not
+	// relay message tags would answer 421, so it is not sent. Reactions are
+	// still kept and shown to the person's own devices.
+	if strings.HasPrefix(upperBare, "TAGMSG ") {
+		relays := c.hasAckedCap("message-tags")
+		if relays {
+			c.sendRaw(line)
+		}
+		if isReactionLine(line) && (!relays || !c.hasAckedCap("echo-message")) {
+			c.selfEcho(bare, clientTags(line))
+		}
+		return
+	}
+
 	c.sendRaw(line)
 
 	// When the server has not negotiated echo-message, outgoing PRIVMSGs and
@@ -632,15 +646,55 @@ func (c *Conn) Send(line string) {
 	// through the normal buffer/fanOut/log pipeline so the message survives a
 	// page refresh and appears in other open browser tabs.
 	if !c.hasAckedCap("echo-message") {
-		c.selfEcho(bare)
+		c.selfEcho(bare, clientTags(line))
 	}
+}
+
+// clientTags returns the client-only tags (those starting with +) of a line
+// as "k=v;k=v", or "" when it has none.
+func clientTags(line string) string {
+	if !strings.HasPrefix(line, "@") {
+		return ""
+	}
+	sp := strings.Index(line, " ")
+	if sp < 0 {
+		return ""
+	}
+	var keep []string
+	for _, t := range strings.Split(line[1:sp], ";") {
+		if strings.HasPrefix(t, "+") {
+			keep = append(keep, t)
+		}
+	}
+	return strings.Join(keep, ";")
+}
+
+// isTagmsgLine reports whether a raw line, tags and all, is a TAGMSG.
+func isTagmsgLine(line string) bool {
+	if strings.HasPrefix(line, "@") {
+		if sp := strings.Index(line, " "); sp >= 0 {
+			line = strings.TrimLeft(line[sp+1:], " ")
+		}
+	}
+	if strings.HasPrefix(line, ":") {
+		if sp := strings.Index(line, " "); sp >= 0 {
+			line = strings.TrimLeft(line[sp+1:], " ")
+		}
+	}
+	return strings.HasPrefix(strings.ToUpper(line), "TAGMSG ")
+}
+
+// isReactionLine reports whether a line adds or removes an emoji reaction.
+func isReactionLine(line string) bool {
+	t := clientTags(line)
+	return strings.Contains(t, "+draft/react=") || strings.Contains(t, "+draft/unreact=")
 }
 
 // selfEcho synthesises an incoming IRC line for an outgoing PRIVMSG or
 // NOTICE and feeds it through the buffer/fanOut/log pipeline. Only called when
 // the server has not negotiated echo-message, to ensure sent messages are
 // persisted and replayed on reconnect.
-func (c *Conn) selfEcho(bare string) {
+func (c *Conn) selfEcho(bare, tags string) {
 	upper := strings.ToUpper(bare)
 	var cmd string
 	switch {
@@ -648,24 +702,30 @@ func (c *Conn) selfEcho(bare string) {
 		cmd = "PRIVMSG"
 	case strings.HasPrefix(upper, "NOTICE "):
 		cmd = "NOTICE"
+	case strings.HasPrefix(upper, "TAGMSG "):
+		cmd = "TAGMSG"
 	default:
 		return
 	}
 
 	// bare is "PRIVMSG #chan :text" — skip past the command word.
 	rest := bare[len(cmd)+1:]
-	sp := strings.Index(rest, " ")
-	if sp < 0 {
-		return
+	var target, body string
+	if cmd == "TAGMSG" {
+		target = strings.TrimSpace(rest)
+	} else {
+		sp := strings.Index(rest, " ")
+		if sp < 0 {
+			return
+		}
+		target, body = rest[:sp], strings.TrimPrefix(rest[sp+1:], ":")
 	}
-	target := rest[:sp]
 
 	// Direct messages are persisted too, keyed to the conversation partner.
 	// Anything that could carry a credential is never echoed, buffered or
 	// logged: services targets and identify-style commands.
 	if !c.isChannel(target) {
-		text := strings.TrimPrefix(rest[sp+1:], ":")
-		if isSensitiveDM(target, text) {
+		if isSensitiveDM(target, body) {
 			return
 		}
 	}
@@ -679,9 +739,15 @@ func (c *Conn) selfEcho(bare string) {
 	}
 
 	ts := time.Now().UTC().Format(time.RFC3339Nano)
-	synthetic := fmt.Sprintf("@time=%s :%s!%s@korechat %s %s", ts, nick, username, cmd, rest)
+	tagPart := "time=" + ts
+	if tags != "" {
+		tagPart = tags + ";" + tagPart
+	}
+	synthetic := fmt.Sprintf("@%s :%s!%s@korechat %s %s", tagPart, nick, username, cmd, rest)
 
-	c.buffer(synthetic)
+	if cmd != "TAGMSG" {
+		c.buffer(synthetic)
+	}
 	c.fanOut(synthetic)
 	if c.logFn != nil && c.net.UserID != "" {
 		c.logFn(c.net.UserID, c.net.ID, c.net.Name, nick, synthetic)
@@ -1100,7 +1166,11 @@ func (c *Conn) readLoop(tc net.Conn) {
 		// all agree on the timestamp when the server sends no server-time.
 		if !inHistoryBatch {
 			line = stampReceiveTime(line)
-			c.buffer(line)
+			// TAGMSG (typing, reactions) is live-only. Reactions are kept in
+			// the database and typing is meaningless once it has passed.
+			if !isTagmsgLine(line) {
+				c.buffer(line)
+			}
 		}
 		c.fanOut(line)
 		// Persist loggable events for the network owner.

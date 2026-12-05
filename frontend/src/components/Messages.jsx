@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import { useTheme } from "../theme.jsx";
 import { fmtTime, nickColor, renderText } from "../helpers.jsx";
 import { mentionsNick } from "../mentions.js";
 import { useMsgSize } from "../prefs.js";
 import { Avatar } from "./Avatar.jsx";
 import { LinkPreview } from "./LinkPreview.jsx";
+import { ActionBar, ReactionChips } from "./MessageActions.jsx";
+import { MsgActionsContext } from "./msgActions.js";
 import { ImageModal, LinkSafetyModal } from "./Overlays.jsx";
 
 // ─── Message row ──────────────────────────────────────────────────────────────
@@ -158,6 +160,8 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
   const [hov, setHov] = useState(false);
   const [pendingLink, setPendingLink] = useState(null);
   const [imgModal, setImgModal] = useState(null);
+  const [tapped, setTapped] = useState(false); // touch screens have no hover
+  const actions = useContext(MsgActionsContext);
   if (msg.type==="system") return (
     <div data-mid={msg.id} style={{padding:"2px 16px 2px 58px",userSelect:"text",background:highlight?T.accentBg:"transparent"}}>
       <span style={{fontSize:size-2,color:T.textDim,fontStyle:"italic",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",whiteSpace:"pre-line"}}>{msg.text}</span>
@@ -169,11 +173,15 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
   const mentioned=msg.nick!==myNick&&mentionsNick(msg.text,myNick);
   return (
     <React.Fragment>
-      <div data-mid={msg.id} style={{display:"flex",gap:12,padding:cont?"2px 16px":"8px 16px 3px",
+      <div data-mid={msg.id} style={{position:"relative",display:"flex",gap:12,padding:cont?"2px 16px":"8px 16px 3px",
         background:highlight?T.accentBg:mentioned?(hov?T.mentionBg2:T.mentionBg):hov?T.msgHover:"transparent",
         transition:"background 0.6s",
         borderLeft:highlight?`3px solid ${T.accent}`:mentioned?`3px solid ${T.mentionBdr}`:"3px solid transparent"}}
-        onMouseEnter={()=>setHov(true)} onMouseLeave={()=>setHov(false)}>
+        onMouseEnter={()=>setHov(true)} onMouseLeave={()=>setHov(false)}
+        onClick={()=>{ if (actions && msg.msgid && window.matchMedia?.("(hover: none)").matches) setTapped(t=>!t); }}>
+        {actions&&msg.msgid&&(hov||tapped)&&(
+          <ActionBar onReact={emoji=>{ actions.react(msg, emoji); setTapped(false); }}/>
+        )}
         <div style={{width:32,flexShrink:0,paddingTop:cont?0:2,cursor:msg.nick?"pointer":"default",
             textAlign:"right"}}
           onClick={e=>{if(msg.nick&&onNickClick){e.stopPropagation();onNickClick(msg.nick,e);}}}>
@@ -199,6 +207,7 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
             {renderText(msg.text,myNick,T,setPendingLink,onImgLoad,setImgModal)}
           </div>
           {msg.type!=="system"&&<LinkPreview text={msg.text} onImgLoad={onImgLoad}/>}
+          {msg.msgid&&<ReactionChips netId={netId} msgid={msg.msgid} myNick={myNick} onToggle={actions?emoji=>actions.react(msg,emoji):undefined}/>}
         </div>
       </div>
       {pendingLink&&<LinkSafetyModal url={pendingLink} T={T}
