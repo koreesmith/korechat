@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, historyRequests, logRequests, markerPuts, markAllCalls, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, historyRequests, logRequests, markerPuts, markAllCalls, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -850,6 +850,46 @@ for (const on of [false, true]) {
     errors.push(`link previews (${step}): ` + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} link previews${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
+// Reactions: loaded ones show, adding sends a tag and counts once echoed, clicking again takes it back.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  tagLines.length = 0;
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const group = page.getByRole("group", { name: "Reactions" });
+    step = "loaded";
+    await group.getByRole("button", { name: /🎉/ }).waitFor({ timeout: 8000 });
+    if ((await group.getByRole("button").count()) !== 1) errors.push("expected one reaction chip");
+
+    step = "add";
+    const row = page.locator('[data-mid="story1"]');
+    await row.hover();
+    await page.getByRole("button", { name: "React with 👍" }).click();
+    await group.getByRole("button", { name: /👍/ }).waitFor({ timeout: 5000 });
+    const sent = tagLines.at(-1) || "";
+    if (!/^@\+draft\/react=👍;\+draft\/reply=story1 TAGMSG #ameth$/.test(sent)) errors.push("sent: " + sent);
+
+    step = "join an existing one";
+    await group.getByRole("button", { name: /🎉/ }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll('[aria-label="Reactions"] button')].find(b => b.textContent.includes("🎉"))?.textContent.includes("2"), null, { timeout: 5000 });
+
+    step = "take back";
+    await group.getByRole("button", { name: /👍/ }).click();
+    await page.waitForFunction(() => ![...document.querySelectorAll('[aria-label="Reactions"] button')].some(b => b.textContent.includes("👍")), null, { timeout: 5000 });
+    if (!/\+draft\/unreact=👍;\+draft\/reply=story1 TAGMSG #ameth$/.test(tagLines.at(-1) || "")) errors.push("unreact not sent: " + tagLines.at(-1));
+  } catch (e) {
+    errors.push(`reactions (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} reactions${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }

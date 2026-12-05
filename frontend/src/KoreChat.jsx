@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { MsgActionsContext } from "./components/msgActions.js";
+import { loadReactions, mine, reactionLine, reactionsFor } from "./reactions.js";
 import { CHAN_KEY, INIT, STATUS_CHAN, isChanName, realMsgId, reducer } from "./state.js";
 import { getNotifPermission } from "./config.js";
 import { nickOf, parseIRC } from "./irc.js";
@@ -738,6 +740,22 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
   const activeTopic   = activeChanObj.topic   || "";
   const currentNick   = activeNet ? (myNick[activeNet]||"") : "";
   const isConnected   = activeNetObj?.status==="connected";
+
+  // What the hover bar on a message can do.
+  const msgActions = useMemo(() => ({
+    react: (msg, emoji) => {
+      const conn = connections.current[activeNet];
+      if (!conn?.ready || !msg.msgid || !activeChanName) return;
+      const remove = mine(reactionsFor(activeNet, msg.msgid), emoji, myNickRef.current[activeNet]);
+      conn.send(reactionLine(activeChanName, msg.msgid, emoji, remove));
+    },
+  }), [activeNet, activeChanName]);
+
+  // Reactions are kept by the server, so load the ones for the window that is
+  // open, again after a reconnect.
+  useEffect(() => {
+    if (activeNet && activeChanName && activeChanName !== STATUS_CHAN) loadReactions(activeNet, activeChanName);
+  }, [activeNet, activeChanName, isConnected]);
   const isStatusChan  = activeChanName===STATUS_CHAN;
 
   const owners  = Object.entries(activeMembers).filter(([,p])=>p==="~");
@@ -981,7 +999,9 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
         {/* Messages + member list */}
         <div style={{flex:1,display:"flex",overflow:"hidden",position:"relative"}}>
+      <MsgActionsContext.Provider value={isStatusChan?null:msgActions}>
       <MessageList unreadCursor={unreadBanner&&unreadBanner.key===activeMsgKey?unreadBanner.cursor:""} highlightId={highlightId} msgsRef={msgsRef} activeMsgs={activeMsgs} activeChanName={activeChanName} isStatusChan={isStatusChan} loadingChans={loadingChans} loadingOlder={!!loadingOlder[activeMsgKey]} reachedStart={!!historyPagesRef.current[activeMsgKey] && !historyPagesRef.current[activeMsgKey].hasOlder} activeMsgKey={activeMsgKey} currentNick={currentNick} setMsgNickMenu={setMsgNickMenu} activeNet={activeNet} onMediaLoad={onMediaLoad} bottomRef={bottomRef}/>
+      </MsgActionsContext.Provider>
 
           {unreadBanner&&unreadBanner.key===activeMsgKey&&!state.detached[activeMsgKey]&&(
             <div style={{position:"absolute",top:8,left:"50%",transform:"translateX(-50%)",zIndex:21,

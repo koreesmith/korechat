@@ -60,6 +60,7 @@ const history = { "n1|#ameth": ["last thing I typed", "an older line"] };
 export const historyPosts = [];
 export const photoUploads = [];
 export const previewRequests = [];
+export const tagLines = [];
 export const markerPuts = [];
 export const markAllCalls = [];
 export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
@@ -72,6 +73,9 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
   await page.route("**/api/v1/**", route => {
     const url = new URL(route.request().url());
     const path = url.pathname.replace("/api/v1", "");
+    if (path === "/reactions") {
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([{ msgid: "story1", nick: "bob", emoji: "🎉" }]) });
+    }
     if (path === "/preview/image") {
       previewRequests.push({ kind: "image", url: url.searchParams.get("url") });
       return route.fulfill({ status: 200, contentType: "image/png", body: PNG });
@@ -168,6 +172,13 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
           send(`:irc.test 318 koree ${n} :End of /WHOIS list.`);
           continue;
         }
+        const tg = line.match(/^@(\S+) TAGMSG (\S+)/i);
+        if (tg) {
+          tagLines.push(line);
+          // A server that relays tags echoes them back with the sender's name.
+          if (/\+draft\/(un)?react=/.test(tg[1])) send(`@${tg[1]};time=${new Date().toISOString()} :koree!k@h TAGMSG ${tg[2]}`);
+          continue;
+        }
         const m = line.match(/^(ISON|PRIVMSG) (\S+)/i);
         if (!m) continue;
         const nick = m[2], isOn = online.has(nick.toLowerCase());
@@ -209,7 +220,7 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
         send(`@time=${day(1, 8, 57)} :koree!k@h PRIVMSG #ameth :\x01ACTION waves at the room\x01`);
         M(day(1, 8, 58), "sig11", "see https://example.org/a/very/long/link/that/should/not/break/the/layout/of/the/message/area/on/a/small/phone/screen?with=query&and=more");
         M(day(1, 9, 5), "bob", "formatting: \x02bold words\x02 and \x1Ditalic words\x1D and \x034red words\x03 done");
-        M(day(1, 9, 8), "kavey", "worth a read https://news.test/story/42");
+        send(`@time=${day(1, 9, 8)};msgid=story1 :kavey!u@h PRIVMSG #ameth :worth a read https://news.test/story/42`);
       }
       p.dms.forEach((d, i) => {
         send(`@time=${t(90 - i)} :${d}!d@h PRIVMSG koree :hello from ${d}`);
