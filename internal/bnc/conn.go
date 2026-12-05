@@ -357,12 +357,12 @@ func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
 		}
 
 		// Find the oldest tagged line in the buffer to use as the Postgres
-		// boundary. Using -1ns makes the boundary strictly exclusive so that
+		// boundary. Using -1µs (Postgres keeps microseconds, so -1ns would round back up and fetch the boundary row twice) makes the boundary strictly exclusive so that
 		// boundary message isn't fetched from both sources.
 		bufCutoff := time.Time{}
 		for _, line := range bufLines {
 			if t := parseTimeTag(line); !t.IsZero() {
-				bufCutoff = t.Add(-time.Nanosecond)
+				bufCutoff = t.Add(-time.Microsecond)
 				break
 			}
 		}
@@ -392,19 +392,33 @@ func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
 			// empty while Postgres still holds messages logged in prior sessions.
 			// When the ring buffer alone already fills the per-channel budget
 			// there is nothing left to fetch.
-			remaining := ReplayLinesPerChannel - len(chanReplay)
+			// Budget in messages: NAMES numerics and similar lines in the
+			// buffer are replayed too, but must not use up the history quota.
+			chatLines := 0
+			for _, l := range chanReplay {
+				if isChatHistoryText(l) {
+					chatLines++
+				}
+			}
+			remaining := ReplayLinesPerChannel - chatLines
 			if remaining <= 0 {
 				continue
 			}
 			before := bufCutoff
 			if before.IsZero() {
 				before = time.Now()
-			} else if len(chanReplay) > 0 {
-				// The boundary must be the oldest line we actually replay, which
-				// can be newer than the oldest buffered line if the ring buffer
-				// held membership events at its head.
-				if t := parseTimeTag(chanReplay[0]); !t.IsZero() {
-					before = t.Add(-time.Nanosecond)
+			}
+			// The boundary is the oldest *message* we replay. Lines at the head
+			// of the buffer that are not messages (NAMES numerics stamped when
+			// we rejoined) can be newer than the messages behind them, and
+			// using one as the boundary would fetch those messages from
+			// Postgres a second time.
+			for _, l := range chanReplay {
+				if isChatHistoryText(l) {
+					if t := parseTimeTag(l); !t.IsZero() {
+						before = t.Add(-time.Microsecond)
+					}
+					break
 				}
 			}
 			pgQueries = append(pgQueries, pgQuery{chanName, before, remaining})
