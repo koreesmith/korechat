@@ -126,15 +126,26 @@ func (l *Logger) Log(userID, networkID, networkName, ownNick, rawLine string) {
 		return
 	}
 
-	if _, err := l.db.Exec(`
-		INSERT INTO message_logs
-		  (user_id, network_id, network_name, channel, nick, type, text, timestamp)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-		ON CONFLICT (user_id, network_id, lower(channel), nick, timestamp, type, left(text, 200)) DO NOTHING`,
+	if _, err := l.db.Exec(insertSQL, e.insertArgs()...); err != nil {
+		log.Printf("logging: insert: %v", err)
+	}
+}
+
+// insertSQL stores one entry. A bare ON CONFLICT DO NOTHING covers both unique
+// indexes: the content key (message_logs_dedup) for rows without a msgid and
+// the partial (user, network, msgid) index for rows that have one.
+const insertSQL = `
+	INSERT INTO message_logs
+	  (user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+	ON CONFLICT DO NOTHING`
+
+// insertArgs returns the values for insertSQL, in order.
+func (e *Entry) insertArgs() []interface{} {
+	return []interface{}{
 		e.UserID, e.NetworkID, e.NetworkName,
 		e.Channel, e.Nick, e.Type, e.Text, e.Timestamp,
-	); err != nil {
-		log.Printf("logging: insert: %v", err)
+		e.MsgID, e.Target,
 	}
 }
 
