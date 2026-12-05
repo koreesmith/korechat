@@ -204,3 +204,23 @@ func TestRetentionDeletesOnlyOldRows(t *testing.T) {
 		t.Error("retention removed the wrong rows")
 	}
 }
+
+// KC-73: membership rows must not use up the replay window.
+func TestReplayLinesWindowIsNotConsumedByMembershipRows(t *testing.T) {
+	f := newFixture(t)
+	for i := 0; i < 6; i++ {
+		f.log("alice", fmt.Sprintf("@time=2026-04-18T10:0%d:00Z :bob!b@h PRIVMSG #c :line %d", i, i))
+		f.log("alice", fmt.Sprintf("@time=2026-04-18T10:0%d:30Z :bot!b@h JOIN #c", i))
+		f.log("alice", fmt.Sprintf("@time=2026-04-18T10:0%d:31Z :bot!b@h QUIT :gone", i))
+	}
+	lines, err := f.l.ReplayLines(f.userID, f.net, "#c", time.Date(2026, 4, 18, 11, 0, 0, 0, time.UTC), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 4 {
+		t.Fatalf("asked for 4 messages, got %d: %v", len(lines), lines)
+	}
+	if !strings.HasSuffix(lines[0], ":line 2") || !strings.HasSuffix(lines[3], ":line 5") {
+		t.Errorf("window is not the newest four messages: %v", lines)
+	}
+}
