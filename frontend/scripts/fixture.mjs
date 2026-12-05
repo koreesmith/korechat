@@ -58,10 +58,13 @@ const ALL_LOGS = [...ARCHIVE.map(e => ({ ...e, channel: "#ameth", target: "" }))
 // Input history as the server keeps it, seeded with an earlier session.
 const history = { "n1|#ameth": ["last thing I typed", "an older line"] };
 export const historyPosts = [];
+export const markerPuts = [];
+export const markAllCalls = [];
+export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
-export async function installFixture(page, { authed = true, theme = "dark" } = {}) {
+export async function installFixture(page, { authed = true, theme = "dark", unread = null } = {}) {
   // Pictures other users publish live on their own hosts.
   await page.route(/^https:\/\/avatars\.test\//, route => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
   await page.route("**/api/v1/**", route => {
@@ -115,6 +118,9 @@ export async function installFixture(page, { authed = true, theme = "dark" } = {
     }
     const json = (body, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (path === "/unread") return json({ enabled: !!unread, windows: unread || [] });
+    if (path === "/read-markers" && route.request().method() === "PUT") { markerPuts.push(route.request().postDataJSON()); return route.fulfill({ status: 204 }); }
+    if (path === "/read-markers/all") { markAllCalls.push(Date.now()); return route.fulfill({ status: 204 }); }
     if (path === "/setup") return json({ needed: false });
     if (path === "/auth/me") return authed ? json({ ...user, theme }) : json({ error: "unauthorized" }, 401);
     if (path === "/networks") return json(networks);

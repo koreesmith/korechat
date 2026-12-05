@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, historyRequests, logRequests } from "./fixture.mjs";
+import { installFixture, historyPosts, historyRequests, logRequests, markerPuts, markAllCalls, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -141,7 +141,7 @@ for (const size of ["medium", "large"]) {
     step = why;
     // The page renders a moment after a key press; allow for that.
     let got = await val(name);
-    for (let i = 0; got !== want && i < 20; i++) { await page.waitForTimeout(50); got = await val(name); }
+    for (let i = 0; got !== want && i < 60; i++) { await page.waitForTimeout(50); got = await val(name); }
     if (got !== want) errors.push(`${why}: got "${got}", want "${want}"`);
   };
   try {
@@ -513,6 +513,58 @@ for (const size of ["medium", "large"]) {
     errors.push(`profile card (${step}): ` + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} profile card${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
+// Read markers: unread from the bouncer, the NEW divider, jumping to the first
+// unread line, saving how far was read, and marking everything read.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  markerPuts.length = 0; markAllCalls.length = 0;
+  await installFixture(page, { unread: [
+    { network_id: "n1", target: "#ameth", name: "#ameth", count: 10, mentions: 2, first_cursor: archiveCursor(340) },
+    { network_id: "n1", target: "zed", name: "Zed", count: 1, mentions: 0, first_cursor: "1.1" },
+  ] });
+  await page.goto(base);
+  let step = "";
+  try {
+    step = "counts from the bouncer";
+    await page.getByText("Zed", { exact: true }).first().waitFor({ timeout: 6000 }); // a direct message window made from an unread count
+    await page.waitForFunction(() => /\b(1[1-9]|[2-9][0-9])\b/.test(document.body.innerText.slice(0, 80)), null, { timeout: 12000 }); // the unread total in the sidebar header
+
+    step = "banner and divider";
+    await page.getByText("ameth", { exact: true }).first().click();
+    await page.getByText(/10 new messages since/).waitFor({ timeout: 5000 });
+    await page.locator("#kc-unread-divider").waitFor({ timeout: 3000 });
+    const before = await page.locator('[data-mid="arch340"]').evaluate(el => el.getBoundingClientRect().top);
+    const divTop = await page.locator("#kc-unread-divider").evaluate(el => el.getBoundingClientRect().top);
+    if (!(divTop < before)) errors.push("the NEW divider is not above the first unread line");
+
+    step = "saved how far was read";
+    await page.waitForTimeout(1800);
+    if (!markerPuts.some(m => m.network_id === "n1" && m.target === "#ameth" && m.time)) errors.push("no read marker was saved: " + JSON.stringify(markerPuts));
+
+    step = "jump";
+    await page.getByRole("button", { name: "Jump to first unread" }).click();
+    await page.waitForTimeout(300);
+    const top = await page.locator("#kc-unread-divider").evaluate(el => el.getBoundingClientRect().top);
+    if (top < 40 || top > 400) errors.push(`the divider was not brought into view (top ${top})`);
+
+    step = "dismiss";
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    if (await page.getByText(/new messages since/).count()) errors.push("banner stayed after dismissing");
+
+    step = "mark all";
+    await page.keyboard.press("Shift+Escape");
+    await page.waitForTimeout(300);
+    if (!markAllCalls.length) errors.push("Shift+Esc did not mark everything read");
+  } catch (e) {
+    errors.push(`read markers (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} read markers${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }

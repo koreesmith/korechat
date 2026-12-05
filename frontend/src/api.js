@@ -6,6 +6,11 @@ export const API = {
   createNetwork:     (b)    => fetch(`${API_BASE}/networks`, {
     method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(b), credentials:"include"
   }).then(r => r.json()),
+  getUnread:         () => fetch(`${API_BASE.replace("/networks","")}/unread`, { credentials:"include" }).then(r => r.ok ? r.json() : null).catch(() => null),
+  setReadMarker:     (networkId, target, time) => fetch(`${API_BASE.replace("/networks","")}/read-markers`, {
+    method:"PUT", credentials:"include", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({ network_id: networkId, target, time }) }).catch(() => null),
+  markAllRead:       () => fetch(`${API_BASE.replace("/networks","")}/read-markers/all`, { method:"POST", credentials:"include" }).catch(() => null),
   getNetworkAvatars: (id) => fetch(`${API_BASE}/networks/${id}/avatars`, { credentials:"include" }).then(r => r.ok ? r.json() : {}).catch(() => ({})),
   getInputHistory:   (id,target) => fetch(`${API_BASE}/networks/${id}/input-history?target=${encodeURIComponent(target||"")}`,
     {credentials:"include"}).then(r => r.ok ? r.json() : []),

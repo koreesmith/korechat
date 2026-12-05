@@ -281,6 +281,18 @@ export function reducer(s, a) {
       });
       return { ...s, messages: updated };
     }
+    case "SET_UNREAD": {
+      // Counts from the bouncer's read markers. They replace the page's own
+      // counts for every window except the status window and the one on screen.
+      const keep=k=>k.endsWith("::"+STATUS_CHAN) || (s.activeNet && k===CHAN_KEY(s.activeNet,s.activeChan[s.activeNet]));
+      const unread={}, mentions={};
+      for (const k of Object.keys(s.unread))   if (keep(k)) unread[k]=s.unread[k];
+      for (const k of Object.keys(s.mentions)) if (keep(k)) mentions[k]=s.mentions[k];
+      for (const [k,n] of Object.entries(a.counts))   if (!keep(k)) unread[k]=n;
+      for (const [k,n] of Object.entries(a.mentions)) if (!keep(k)) mentions[k]=n;
+      return { ...s, unread, mentions };
+    }
+    case "CLEAR_ALL_UNREAD": return { ...s, unread:{}, mentions:{} };
     case "CLEAR_UNREAD": {
       const k=CHAN_KEY(a.netId,a.chan);
       return { ...s, unread:{...s.unread,[k]:0}, mentions:{...s.mentions,[k]:0} };

@@ -164,6 +164,9 @@ The smoke test checks that the login, setup and chat screens mount without runti
 | `POST` | `/api/v1/networks/:id/disconnect` | Disconnect bouncer from network |
 | `GET` | `/api/v1/history` | One page of a conversation by keyset cursor (`before`, `after`, `around`, `around_msgid`), oldest first |
 | `GET` | `/api/v1/networks/{id}/avatars` | Avatar URLs other users publish through IRCv3 metadata |
+| `GET` | `/api/v1/unread` | Windows with unread lines, from synced read markers |
+| `PUT` | `/api/v1/read-markers` | Mark a window read up to a time |
+| `POST` | `/api/v1/read-markers/all` | Mark every window read |
 | `GET` | `/api/v1/logs` | Search message logs (`search`, `nick`, `channel`, `conversation`, dates, `chat_only`, `mentions`) |
 | `DELETE` | `/api/v1/logs` | Clear logs |
 | `GET` | `/api/v1/logs/export` | Export logs |
