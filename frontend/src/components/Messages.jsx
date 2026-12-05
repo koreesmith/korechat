@@ -1,0 +1,191 @@
+import React, { useEffect, useState } from "react";
+import { useTheme } from "../theme.jsx";
+import { fmtTime, nickColor, renderText } from "../helpers.jsx";
+import { Avatar } from "./Avatar.jsx";
+import { ImageModal, LinkSafetyModal } from "./Overlays.jsx";
+
+// ─── Message row ──────────────────────────────────────────────────────────────
+// DaySeparator: horizontal rule with date label between messages from different days
+export function DaySeparator({ label }) {
+  const T=useTheme();
+  return (
+    <div style={{display:"flex",alignItems:"center",gap:10,padding:"10px 16px 6px",userSelect:"none"}}>
+      <div style={{flex:1,height:1,background:T.border}}/>
+      <span style={{fontSize:12,color:T.textFaint,fontFamily:"'Inter var','Inter',sans-serif",
+        fontWeight:500,letterSpacing:"0.05em",whiteSpace:"nowrap"}}>{label}</span>
+      <div style={{flex:1,height:1,background:T.border}}/>
+    </div>
+  );
+}
+
+// MembershipGroup: collapsible block for consecutive join/part/quit/kick/mode events.
+// Always collapsed by default — click anywhere on the summary row to expand.
+export function MembershipGroup({ msgs }) {
+  const T=useTheme();
+  const [open, setOpen] = useState(false);
+  if (msgs.length === 0) return null;
+
+  // Single event: show inline, no toggle needed.
+  if (msgs.length === 1) {
+    return (
+      <div style={{padding:"1px 16px 1px 58px",userSelect:"text"}}>
+        <span style={{fontSize:13,color:T.textFaint,fontStyle:"italic",
+          fontFamily:"'Inter var','Inter',sans-serif"}}>{msgs[0].text}</span>
+        {msgs[0].time&&<span style={{fontSize:11,color:T.textFaint,marginLeft:6,
+          fontFamily:"'Inter var','Inter',sans-serif"}}>{fmtTime(msgs[0].time)}</span>}
+      </div>
+    );
+  }
+
+  // Build human-readable summary counts.
+  let joined=0, left=0, kicked=0, modes=0;
+  for (const m of msgs) {
+    const t = m.text||"";
+    if (t.includes("kicked"))                                      kicked++;
+    else if (t.startsWith("→") || t.includes("joined"))           joined++;
+    else if (t.startsWith("←") || t.startsWith("✕") ||
+             t.includes("left") || t.includes("quit"))            left++;
+    else if (t.includes("mode"))                                   modes++;
+  }
+  const parts=[];
+  if (joined) parts.push(`${joined} joined`);
+  if (left)   parts.push(`${left} left`);
+  if (kicked) parts.push(`${kicked} kicked`);
+  if (modes)  parts.push(`${modes} mode${modes>1?"s":""} set`);
+  if (!parts.length) parts.push(`${msgs.length} events`);
+  const label = parts.join(", ");
+
+  return (
+    <div style={{padding:"0 16px 0 58px",userSelect:"none"}}>
+      {/* Summary row — arrow stays at right whether open or closed */}
+      <div onClick={()=>setOpen(o=>!o)}
+        style={{display:"flex",alignItems:"center",gap:6,cursor:"pointer",padding:"1px 0"}}
+        onMouseEnter={e=>e.currentTarget.style.opacity="1"}
+        onMouseLeave={e=>e.currentTarget.style.opacity="0.85"}>
+        <span style={{fontSize:12,color:T.textFaint,fontStyle:"italic",
+          fontFamily:"'Inter var','Inter',sans-serif"}}>{label}</span>
+        {msgs[msgs.length-1].time&&<span style={{fontSize:11,color:T.textFaint,
+          fontFamily:"'Inter var','Inter',sans-serif",opacity:0.7}}>{fmtTime(msgs[msgs.length-1].time)}</span>}
+        <span style={{fontSize:11,color:T.textFaint,fontFamily:"'Inter var','Inter',sans-serif",
+          opacity:0.7}}>{open?"▼":"▶"}</span>
+      </div>
+      {/* Expanded detail */}
+      {open&&(
+        <div style={{borderLeft:`2px solid ${T.borderFaint}`,paddingLeft:8,margin:"2px 0"}}>
+          {msgs.map((m,i)=>(
+            <div key={i} style={{display:"flex",alignItems:"baseline",gap:8,padding:"1px 0"}}>
+              <span style={{fontSize:13,color:T.textFaint,fontStyle:"italic",
+                fontFamily:"'Inter var','Inter',sans-serif",userSelect:"text"}}>{m.text}</span>
+              {m.time&&<span style={{fontSize:11,color:T.textFaint,
+                fontFamily:"'Inter var','Inter',sans-serif"}}>{fmtTime(m.time)}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function copyFallback(text) {
+  const el = document.createElement("textarea");
+  el.value = text;
+  el.style.position = "fixed";
+  el.style.opacity = "0";
+  document.body.appendChild(el);
+  el.select();
+  document.execCommand("copy");
+  document.body.removeChild(el);
+}
+
+// ─── SnippetBlock ─────────────────────────────────────────────────────────────
+// Renders a code snippet fetched from /snippets/{id} with a copy button.
+export function SnippetBlock({ url, lang }) {
+  const T = useTheme();
+  const [code, setCode] = useState(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    fetch(url, { credentials:"include" })
+      .then(r => r.ok ? r.text() : null)
+      .then(text => setCode(text ?? ""))
+      .catch(() => setCode(""));
+  }, [url]);
+
+  const copy = () => {
+    if (code == null) return;
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(code).catch(() => copyFallback(code));
+    } else {
+      copyFallback(code);
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const label = lang || "code";
+  return (
+    <div style={{marginTop:6,borderRadius:6,overflow:"hidden",border:`1px solid ${T.border}`,maxWidth:560}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",
+        padding:"3px 10px",background:T.bgPanel,borderBottom:`1px solid ${T.border}`}}>
+        <span style={{fontSize:12,color:T.textFaint,fontFamily:"'Inter var','Inter',sans-serif"}}>{label}</span>
+        <button onClick={copy} style={{background:"none",border:"none",cursor:"pointer",
+          fontSize:12,color:copied?T.green:T.textDim,fontFamily:"'Inter var','Inter',sans-serif",padding:"1px 4px"}}>
+          {copied ? "copied!" : "copy"}
+        </button>
+      </div>
+      {code === null
+        ? <div style={{padding:"10px 14px",fontSize:13,color:T.textFaint,fontFamily:"'Inter var','Inter',sans-serif"}}>Loading…</div>
+        : <pre style={{margin:0,padding:"10px 14px",overflowX:"auto",background:T.bg,
+            fontSize:14,fontFamily:"'Inter var','Inter',sans-serif",color:T.text,lineHeight:1.5,
+            maxHeight:320,overflowY:"auto"}}><code>{code}</code></pre>
+      }
+    </div>
+  );
+}
+
+export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad }) {
+  const T=useTheme();
+  const [pendingLink, setPendingLink] = useState(null);
+  const [imgModal, setImgModal] = useState(null);
+  if (msg.type==="system") return (
+    <div style={{padding:"2px 16px 2px 58px",userSelect:"text"}}>
+      <span style={{fontSize:14,color:T.textDim,fontStyle:"italic",fontFamily:"'Inter var','Inter',sans-serif",whiteSpace:"pre-line"}}>{msg.text}</span>
+      {msg.time&&<span style={{fontSize:12,color:T.textDim,marginLeft:6,fontFamily:"'Inter var','Inter',sans-serif",verticalAlign:"top"}}>{fmtTime(msg.time)}</span>}
+    </div>
+  );
+  const cont=prev?.type==="message"&&prev.nick===msg.nick&&(new Date(msg.time)-new Date(prev.time))<300000;
+  const mentioned=msg.nick!==myNick&&msg.text?.includes("@"+myNick);
+  return (
+    <React.Fragment>
+      <div style={{display:"flex",gap:12,padding:cont?"2px 16px":"8px 16px 3px",
+        background:mentioned?T.mentionBg:"transparent",
+        borderLeft:mentioned?`2px solid ${T.mentionBdr}`:"2px solid transparent"}}
+        onMouseEnter={e=>e.currentTarget.style.background=mentioned?T.mentionBg2:T.msgHover}
+        onMouseLeave={e=>e.currentTarget.style.background=mentioned?T.mentionBg:"transparent"}>
+        <div style={{width:32,flexShrink:0,paddingTop:cont?0:2,cursor:msg.nick?"pointer":"default"}}
+          onClick={e=>{if(msg.nick&&onNickClick){e.stopPropagation();onNickClick(msg.nick,e);}}}>
+          {!cont&&<Avatar nick={msg.nick} size={32}/>}
+        </div>
+        <div style={{flex:1,minWidth:0,userSelect:"text"}}>
+          {!cont&&(
+            <div style={{display:"flex",alignItems:"baseline",gap:8,marginBottom:2}}>
+              <span style={{fontWeight:700,fontSize:15,color:nickColor(msg.nick),fontFamily:"'Inter var','Inter',sans-serif",
+                cursor:"pointer"}}
+                onClick={e=>{if(onNickClick){e.stopPropagation();onNickClick(msg.nick,e);}}}
+                onContextMenu={e=>{if(onNickClick){e.preventDefault();onNickClick(msg.nick,e);}}}
+              >{msg.nick}</span>
+              <span style={{fontSize:12,color:T.textDim,fontFamily:"'Inter var','Inter',sans-serif"}}>{fmtTime(msg.time)}</span>
+            </div>
+          )}
+          <div style={{fontSize:16,color:T.text,lineHeight:1.6,wordBreak:"break-word"}}>
+            {renderText(msg.text,myNick,T,setPendingLink,onImgLoad,setImgModal)}
+          </div>
+        </div>
+      </div>
+      {pendingLink&&<LinkSafetyModal url={pendingLink} T={T}
+        onConfirm={()=>{window.open(pendingLink,"_blank","noopener,noreferrer");setPendingLink(null);}}
+        onCancel={()=>setPendingLink(null)}/>}
+      {imgModal&&<ImageModal url={imgModal} onClose={()=>setImgModal(null)}/>}
+    </React.Fragment>
+  );
+}

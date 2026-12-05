@@ -1,0 +1,177 @@
+import { useEffect, useRef, useState } from "react";
+import { CMDS } from "../commands.js";
+import { useTheme } from "../theme.jsx";
+
+// ─── Input bar ────────────────────────────────────────────────────────────────
+export const SNIPPET_LANGS = [
+  ["","Plain text"],["javascript","JavaScript"],["typescript","TypeScript"],
+  ["python","Python"],["go","Go"],["rust","Rust"],["java","Java"],
+  ["c","C"],["cpp","C++"],["html","HTML"],["css","CSS"],
+  ["json","JSON"],["bash","Bash/Shell"],["sql","SQL"],["yaml","YAML"],
+];
+
+export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, disabled }) {
+  const [val,        setVal]      = useState("");
+  const [hist,       setHist]     = useState([]);
+  const [histIdx,    setHistIdx]  = useState(-1);
+  const [suggest,    setSuggest]  = useState([]);
+  const [sugIdx,     setSugIdx]   = useState(0);
+  const [uploading,  setUploading]= useState(false);
+  const [codeModal,  setCodeModal]= useState(false);
+  const [codeText,   setCodeText] = useState("");
+  const [codeLang,   setCodeLang] = useState("");
+  const inputRef  = useRef(null);
+  const photoRef  = useRef(null);
+
+  useEffect(() => { inputRef.current?.focus(); }, [label]);
+
+  const updateSuggest = v => {
+    if (v.startsWith("/")) {
+      const q = v.toLowerCase();
+      setSuggest(Object.keys(CMDS).filter(c => c.startsWith(q) && c !== q));
+    } else {
+      setSuggest([]);
+    }
+    setSugIdx(0);
+  };
+
+  const submit = () => {
+    const v = val.trim();
+    if (!v || disabled) return;
+    onSend(v);
+    setHist(h => [v,...h.slice(0,99)]);
+    setHistIdx(-1); setVal(""); setSuggest([]);
+  };
+
+  const handlePhoto = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !onPhotoUpload) return;
+    setUploading(true);
+    try { await onPhotoUpload(file); }
+    finally { setUploading(false); }
+  };
+
+  const submitCode = async () => {
+    const code = codeText.trim();
+    if (!code || !onCodeUpload) return;
+    setCodeModal(false); setCodeText(""); setCodeLang("");
+    setUploading(true);
+    try { await onCodeUpload(code, codeLang); }
+    finally { setUploading(false); }
+  };
+
+  const T=useTheme();
+  return (
+    <div style={{padding:"10px 14px 12px",borderTop:`1px solid ${T.borderMid}`,background:T.bgInputWrap,flexShrink:0}}>
+      {codeModal&&(
+        <div style={{position:"fixed",inset:0,background:"#00000088",zIndex:300,display:"flex",
+          alignItems:"center",justifyContent:"center"}}
+          onClick={e=>e.target===e.currentTarget&&setCodeModal(false)}>
+          <div style={{background:T.bgPanel,border:`1px solid ${T.border}`,borderRadius:10,
+            width:560,maxWidth:"calc(100vw - 32px)",padding:20,boxShadow:"0 8px 40px #0008"}}>
+            <div style={{fontWeight:700,fontSize:15,color:T.textBright,marginBottom:12}}>Paste code block</div>
+            <select value={codeLang} onChange={e=>setCodeLang(e.target.value)}
+              style={{marginBottom:8,background:T.bgInput,border:`1px solid ${T.border}`,
+                color:T.text,borderRadius:5,padding:"5px 8px",fontSize:14,width:"100%",
+                fontFamily:"'Inter var','Inter',sans-serif"}}>
+              {SNIPPET_LANGS.map(([v,l])=><option key={v} value={v}>{l}</option>)}
+            </select>
+            <textarea value={codeText} onChange={e=>setCodeText(e.target.value)}
+              onKeyDown={e=>{ if(e.key==="Escape") setCodeModal(false); }}
+              placeholder="Paste your code here…"
+              autoFocus
+              style={{width:"100%",height:220,background:T.bg,border:`1px solid ${T.border}`,
+                color:T.text,borderRadius:5,padding:"10px 12px",fontSize:14,resize:"vertical",
+                fontFamily:"'Inter var','Inter',sans-serif",lineHeight:1.5,boxSizing:"border-box"}}/>
+            <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:10}}>
+              <button onClick={()=>setCodeModal(false)}
+                style={{background:"none",border:`1px solid ${T.border}`,color:T.textDim,
+                  borderRadius:5,padding:"6px 16px",cursor:"pointer",fontSize:14}}>Cancel</button>
+              <button onClick={submitCode} disabled={!codeText.trim()}
+                style={{background:T.accent,border:"none",color:"#0a1628",fontWeight:700,
+                  borderRadius:5,padding:"6px 16px",cursor:codeText.trim()?"pointer":"default",
+                  fontSize:14,opacity:codeText.trim()?1:0.5}}>Send</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {suggest.length>0&&(
+        <div style={{background:T.bgPanel,border:`1px solid ${T.accentDim}`,borderRadius:6,
+          padding:"4px 0",marginBottom:8,maxHeight:200,overflowY:"auto"}}>
+          {suggest.map((cmd,i)=>(
+            <div key={cmd} onClick={()=>{setVal(cmd+" ");setSuggest([]);inputRef.current?.focus();}}
+              style={{padding:"5px 14px",fontSize:14,cursor:"pointer",display:"flex",gap:12,
+                background:i===sugIdx?T.accentBg:"transparent",
+                color:i===sugIdx?T.accent:T.textDim}}
+              onMouseEnter={()=>setSugIdx(i)}>
+              <span style={{fontFamily:"'Inter var','Inter',sans-serif",minWidth:130,flexShrink:0}}>{cmd}</span>
+              <span style={{fontSize:13,color:T.textFaint,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{CMDS[cmd]}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div style={{display:"flex",alignItems:"center",gap:10,background:T.bgInput,
+        borderRadius:9,border:`1px solid ${T.borderFaint}`,padding:"9px 14px",opacity:disabled?0.45:1}}>
+        <span style={{fontSize:14,color:T.textMono,fontFamily:"'Inter var','Inter',sans-serif",
+          flexShrink:0,userSelect:"none"}}>{label}</span>
+        <span style={{color:T.textFaint,flexShrink:0,fontSize:16}}>›</span>
+        <input ref={inputRef} value={val} disabled={disabled}
+          onChange={e=>{setVal(e.target.value);updateSuggest(e.target.value);}}
+          onKeyDown={e=>{
+            if (e.key==="Enter") {
+              if (suggest.length>0&&val.trim()!==suggest[sugIdx]) { setVal(suggest[sugIdx]+" "); setSuggest([]); return; }
+              submit();
+            } else if (e.key==="ArrowUp") {
+              e.preventDefault();
+              if (suggest.length>0) { setSugIdx(i=>Math.max(0,i-1)); return; }
+              const ni=Math.min(histIdx+1,hist.length-1); setHistIdx(ni); setVal(hist[ni]||"");
+            } else if (e.key==="ArrowDown") {
+              e.preventDefault();
+              if (suggest.length>0) { setSugIdx(i=>Math.min(suggest.length-1,i+1)); return; }
+              const ni=Math.max(histIdx-1,-1); setHistIdx(ni); setVal(ni===-1?"":hist[ni]||"");
+            } else if (e.key==="Tab") {
+              e.preventDefault();
+              if (suggest.length>0) { setVal(suggest[sugIdx]+" "); setSuggest([]); }
+            } else if (e.key==="Escape") { setSuggest([]); }
+          }}
+          placeholder={disabled?"Not connected — type /connect to reconnect":`Message ${label} as ${nick}…`}
+          style={{flex:1,background:"transparent",border:"none",outline:"none",
+            color:T.text,fontSize:17,caretColor:T.accent,fontFamily:"inherit"}}
+        />
+        {onPhotoUpload&&(
+          <>
+            <input ref={photoRef} type="file" accept="image/*" style={{display:"none"}} onChange={handlePhoto}/>
+            <button title="Upload photo" disabled={disabled||uploading}
+              onClick={()=>photoRef.current?.click()}
+              style={{background:"none",border:"none",cursor:(disabled||uploading)?"default":"pointer",
+                padding:"2px 4px",display:"flex",alignItems:"center",opacity:(disabled||uploading)?0.4:0.7,
+                flexShrink:0,color:T.textDim,transition:"opacity 0.15s"}}
+              onMouseEnter={e=>{if(!disabled&&!uploading)e.currentTarget.style.opacity="1";}}
+              onMouseLeave={e=>{if(!disabled&&!uploading)e.currentTarget.style.opacity="0.7";}}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                <circle cx="8.5" cy="8.5" r="1.5"/>
+                <polyline points="21 15 16 10 5 21"/>
+              </svg>
+            </button>
+          </>
+        )}
+        {onCodeUpload&&(
+          <button title="Paste code block" disabled={disabled||uploading}
+            onClick={()=>setCodeModal(true)}
+            style={{background:"none",border:"none",cursor:(disabled||uploading)?"default":"pointer",
+              padding:"2px 4px",display:"flex",alignItems:"center",opacity:(disabled||uploading)?0.4:0.7,
+              flexShrink:0,color:T.textDim,transition:"opacity 0.15s"}}
+            onMouseEnter={e=>{if(!disabled&&!uploading)e.currentTarget.style.opacity="1";}}
+            onMouseLeave={e=>{if(!disabled&&!uploading)e.currentTarget.style.opacity="0.7";}}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="16 18 22 12 16 6"/>
+              <polyline points="8 6 2 12 8 18"/>
+            </svg>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

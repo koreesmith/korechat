@@ -1,0 +1,52 @@
+import { API_BASE } from "./config.js";
+
+// ─── Networks REST API ────────────────────────────────────────────────────────
+export const API = {
+  listNetworks:      ()     => fetch(`${API_BASE}/networks`,{credentials:"include"}).then(r => r.json()),
+  createNetwork:     (b)    => fetch(`${API_BASE}/networks`, {
+    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(b), credentials:"include"
+  }).then(r => r.json()),
+  deleteNetwork:     (id)   => fetch(`${API_BASE}/networks/${id}`, { method:"DELETE", credentials:"include" }),
+  updateNetwork:     (id,b) => fetch(`${API_BASE}/networks/${id}`, {
+    method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify(b), credentials:"include"
+  }).then(r => r.json()),
+  disconnectNetwork: (id)   => fetch(`${API_BASE}/networks/${id}/disconnect`, { method:"POST", credentials:"include" }),
+  connectNetwork:    (id)   => fetch(`${API_BASE}/networks/${id}/connect`,    { method:"POST", credentials:"include" }),
+  updateProfile:     (b)    => fetch(`${API_BASE.replace("/networks","")}/profile`, {
+    method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify(b), credentials:"include"
+  }).then(r => r.json()),
+  uploadAvatar:      (file) => {
+    const fd = new FormData(); fd.append("avatar", file);
+    return fetch(`${API_BASE.replace("/networks","")}/profile/avatar`, {
+      method:"POST", body:fd, credentials:"include"
+    }).then(r => r.json());
+  },
+  getAvatarByUsername: (username) => fetch(`${API_BASE.replace("/networks","")}/users/avatar/${encodeURIComponent(username)}`, {
+    credentials:"include"
+  }).then(r => r.ok ? r.json() : null),
+  uploadPhoto: (file) => {
+    const fd = new FormData(); fd.append("photo", file);
+    return fetch(`${API_BASE.replace("/networks","")}/upload/photo`, {
+      method:"POST", body:fd, credentials:"include"
+    }).then(r => r.json());
+  },
+  uploadSnippet: (code, lang) => {
+    const fd = new FormData(); fd.append("code", code); if (lang) fd.append("lang", lang);
+    return fetch(`${API_BASE.replace("/networks","")}/upload/snippet`, {
+      method:"POST", body:fd, credentials:"include"
+    }).then(r => r.json());
+  },
+};
+
+// ─── Auth API helpers ─────────────────────────────────────────────────────────
+export const AuthAPI = {
+  setup:        ()    => fetch(`${API_BASE}/setup`).then(r=>r.json()),
+  setupCreate:  (b)   => fetch(`${API_BASE}/setup`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),credentials:"include"}).then(r=>r.json()),
+  login:        (b)   => fetch(`${API_BASE}/auth/login`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),credentials:"include"}).then(r=>r.json()),
+  logout:       ()    => fetch(`${API_BASE}/auth/logout`,{method:"POST",credentials:"include"}).then(r=>r.json()),
+  me:           ()    => fetch(`${API_BASE}/auth/me`,{credentials:"include"}).then(r=>{if(!r.ok)throw new Error("unauth");return r.json();}),
+  listUsers:    ()    => fetch(`${API_BASE}/admin/users`,{credentials:"include"}).then(r=>r.json()),
+  createUser:   (b)   => fetch(`${API_BASE}/admin/users`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),credentials:"include"}).then(r=>r.json()),
+  updateUser:   (id,b)=> fetch(`${API_BASE}/admin/users/${id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),credentials:"include"}).then(r=>r.json()),
+  deleteUser:   (id)  => fetch(`${API_BASE}/admin/users/${id}`,{method:"DELETE",credentials:"include"}),
+};

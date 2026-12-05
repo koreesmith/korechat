@@ -1,18 +1,18 @@
+# Build the single page app, then serve the static bundle with nginx.
+FROM node:20-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+
 FROM nginx:1.25-alpine
 
 # Remove default nginx config
 RUN rm /etc/nginx/conf.d/default.conf
-
-# Copy our nginx config
 COPY nginx.conf /etc/nginx/conf.d/korechat.conf
 
-# Copy frontend static files
-COPY index.html     /usr/share/nginx/html/index.html
-COPY app.jsx        /usr/share/nginx/html/app.jsx
-COPY manifest.json    /usr/share/nginx/html/manifest.json
-COPY mobiletest.html  /usr/share/nginx/html/mobiletest.html
-COPY sw.js          /usr/share/nginx/html/sw.js
-COPY icons/         /usr/share/nginx/html/icons/
+COPY --from=build /app/dist/ /usr/share/nginx/html/
 
 EXPOSE 80
 
