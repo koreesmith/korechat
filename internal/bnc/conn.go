@@ -639,7 +639,11 @@ func (c *Conn) Send(line string) {
 		if relays {
 			c.sendRaw(line)
 		}
-		if isReactionLine(line) && (!relays || !c.hasAckedCap("echo-message")) {
+		// Servers that echo ordinary messages often do not echo a TAGMSG, so
+		// the person's own reaction would never come back. It is shown from
+		// here every time; if the server echoes it too, the second copy
+		// changes nothing (a reaction is counted once per person).
+		if isReactionLine(line) {
 			c.selfEcho(bare, clientTags(line))
 		}
 		return

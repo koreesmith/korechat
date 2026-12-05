@@ -894,6 +894,58 @@ for (const on of [false, true]) {
   await page.close();
 }
 
+// The "more reactions" panel on the newest message, in a short window.
+{
+  const page = await browser.newPage({ viewport: { width: 1100, height: 640 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  tagLines.length = 0;
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const rows = page.locator("[data-mid]");
+    await rows.last().waitFor({ timeout: 8000 });
+    // The lowest message on screen that can be reacted to.
+    let row = null, mid = "";
+    for (let i = (await rows.count()) - 1; i >= 0 && !row; i--) {
+      const r = rows.nth(i);
+      await r.scrollIntoViewIfNeeded();
+      await r.hover();
+      await page.waitForTimeout(150);
+      if (await page.getByRole("button", { name: "More reactions" }).count()) { row = r; mid = await r.getAttribute("data-mid"); }
+    }
+    if (!row) throw new Error("no message offers reactions");
+
+    step = "open";
+    await page.getByRole("button", { name: "More reactions" }).click();
+    const dlg = page.getByRole("dialog", { name: "Emoji" });
+    await dlg.waitFor({ timeout: 4000 });
+    const fits = await dlg.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.x + r.width / 2, r.y + 30);
+      const bottom = document.elementFromPoint(r.x + r.width / 2, r.bottom - 30);
+      return { onScreen: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth, topHit: el.contains(top), bottomHit: el.contains(bottom) };
+    });
+    if (!fits.onScreen || !fits.topHit || !fits.bottomHit) errors.push("the panel is cut off or covered: " + JSON.stringify(fits));
+
+    step = "pick";
+    const pick = dlg.getByRole("button").nth(20);
+    const emoji = (await pick.innerText()).trim();
+    await pick.click({ timeout: 3000 });
+    await dlg.waitFor({ state: "detached", timeout: 3000 });
+    const sent = tagLines.at(-1) || "";
+    if (!new RegExp(`^@\\+draft/react=\\S+;\\+draft/reply=${mid} TAGMSG #ameth$`).test(sent)) errors.push("sent: " + sent);
+    await page.getByRole("group", { name: "Reactions" }).getByRole("button", { name: new RegExp(emoji) }).first().waitFor({ timeout: 3000 });
+  } catch (e) {
+    errors.push(`more reactions (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} more reactions${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Replies: a reply shows its quoted parent, sending one carries the tag, the thread opens.
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
