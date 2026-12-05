@@ -20,6 +20,7 @@ import { InputBar } from "./components/InputBar.jsx";
 import { SearchPanel } from "./components/SearchPanel.jsx";
 import { ProfileCard } from "./components/ProfileCard.jsx";
 import { startProfile } from "./profiles.js";
+import { planUnread, unreadSummary } from "./unread.js";
 import { loadServerHistory as loadServerHistoryImpl, loadChannelHistory as loadChannelHistoryImpl } from "./chatHistory.js";
 import { queueNickCheck } from "./nickCheck.js";
 import { loadOlderHistory as loadOlderHistoryImpl, loadNewerHistory as loadNewerHistoryImpl, jumpToMessage as jumpToMessageImpl, jumpToLatest as jumpToLatestImpl } from "./chatHistory.js";
@@ -624,10 +625,92 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
   }, [activeNet, activeChanName, requestOlder, loadNewerHistory]); // re-attach when channel changes
-  useEffect(() => {
-    if (activeNet&&activeChanName)
-      dispatch({ type:"CLEAR_UNREAD", netId:activeNet, chan:activeChanName });
+  // ── read markers ───────────────────────────────────────────────────────────
+  // The bouncer keeps how far each window has been read, so unread counts
+  // survive a refresh and agree between devices.
+  const firstUnreadRef = useRef({});   // window key -> cursor of the first unread line
+  const [unreadBanner, setUnreadBanner] = useState(null); // {key, cursor, count, since}
+  const markTimers = useRef({});
+  const channelsKeysRef = useRef([]);
+  channelsKeysRef.current = Object.keys(channels);
+  // Counts of windows that are not on screen. Clicking a window clears its count
+  // in the same step that opens it, so the count is read from here instead.
+  const unreadRef = useRef({});
+  for (const k of Object.keys(unread)) if (k !== activeMsgKey) unreadRef.current[k] = unread[k];
+
+  const refreshUnreadNow = useCallback(async () => {
+    const res = await API.getUnread();
+    if (!res || !res.enabled) return; // logging is off: keep the page's own counts
+    const plan = planUnread(res.windows, channelsKeysRef.current, isChanName);
+    plan.create.forEach(w => ensureChan(w.netId, w.name));
+    firstUnreadRef.current = plan.first;
+    dispatch({ type:"SET_UNREAD", counts:plan.counts, mentions:plan.mentions });
+  }, [ensureChan]);
+  const refreshTimer = useRef(null);
+  const refreshUnread = useCallback(() => {
+    clearTimeout(refreshTimer.current);
+    refreshTimer.current = setTimeout(refreshUnreadNow, 400);
+  }, [refreshUnreadNow]);
+
+  // Save how far a window has been read, a moment after the last change.
+  const saveMarker = useCallback((netId, chan, soon) => {
+    if (!netId || !chan || chan === STATUS_CHAN) return;
+    const key = CHAN_KEY(netId, chan);
+    clearTimeout(markTimers.current[key]);
+    markTimers.current[key] = setTimeout(() => {
+      const list = activeMsgsRef.current;
+      const when = (netId === activeNet && chan === activeChanName && list.length ? list[list.length-1].time : "") || new Date().toISOString();
+      API.setReadMarker(netId, chan, when);
+    }, soon ? 0 : 1200);
   }, [activeNet, activeChanName]);
+
+  // Opening a window: remember where the unread part starts for the banner,
+  // then mark it read.
+  useEffect(() => {
+    if (!activeNet || !activeChanName) { setUnreadBanner(null); return; }
+    const key = CHAN_KEY(activeNet, activeChanName);
+    const n = unreadRef.current[key] || 0;
+    const cursor = firstUnreadRef.current[key];
+    delete unreadRef.current[key];
+    delete firstUnreadRef.current[key];
+    setUnreadBanner(n > 0 && cursor ? { key, cursor, count:n, since:"" } : null);
+    dispatch({ type:"CLEAR_UNREAD", netId:activeNet, chan:activeChanName });
+    saveMarker(activeNet, activeChanName, false);
+  }, [activeNet, activeChanName]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // New lines in the window on screen count as read once they are on screen.
+  useEffect(() => {
+    if (document.visibilityState === "visible" && isAtBottomRef.current) saveMarker(activeNet, activeChanName, false);
+  }, [activeMsgs.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Coming back to the tab: catch up with what other devices have read.
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState !== "visible") return;
+      saveMarker(activeNet, activeChanName, true);
+      refreshUnread();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    const t = setInterval(() => { if (document.visibilityState === "visible") refreshUnread(); }, 60000);
+    return () => { document.removeEventListener("visibilitychange", onVis); clearInterval(t); };
+  }, [activeNet, activeChanName, saveMarker, refreshUnread]);
+
+  // Counts are fetched once the bouncer has replayed what it buffered.
+  useEffect(() => {
+    if (state.replaying.size === 0 && networkOrder.length > 0) refreshUnread();
+  }, [state.replaying, networkOrder.length, Object.keys(channels).length, refreshUnread]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const markAllRead = useCallback(() => {
+    API.markAllRead();
+    dispatch({ type:"CLEAR_ALL_UNREAD" });
+    firstUnreadRef.current = {};
+    setUnreadBanner(null);
+  }, []);
+  useEffect(() => {
+    const onKey = e => { if (e.key === "Escape" && e.shiftKey) { e.preventDefault(); markAllRead(); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [markAllRead]);
 
   // ── command handler ────────────────────────────────────────────────────────
   const handleSend = useCallback((...a) => handleSendTextImpl({ checkNick, activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory }, ...a), [activeNet, activeChanName, addSys, ensureChan, connectNetwork, reconnectNetwork, disconnectNetwork]);
@@ -868,7 +951,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         setSettingsInitTab={setSettingsInitTab}
         setShowLogs={setShowLogs}
         currentNick={currentNick}
-        onLogout={onLogout}
+        onLogout={onLogout} onMarkAllRead={markAllRead}
         onAdmin={onAdmin}
       />}
 
@@ -887,8 +970,26 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
         {/* Messages + member list */}
         <div style={{flex:1,display:"flex",overflow:"hidden",position:"relative"}}>
-      <MessageList highlightId={highlightId} msgsRef={msgsRef} activeMsgs={activeMsgs} activeChanName={activeChanName} isStatusChan={isStatusChan} loadingChans={loadingChans} loadingOlder={!!loadingOlder[activeMsgKey]} reachedStart={!!historyPagesRef.current[activeMsgKey] && !historyPagesRef.current[activeMsgKey].hasOlder} activeMsgKey={activeMsgKey} currentNick={currentNick} setMsgNickMenu={setMsgNickMenu} activeNet={activeNet} onMediaLoad={onMediaLoad} bottomRef={bottomRef}/>
+      <MessageList unreadCursor={unreadBanner&&unreadBanner.key===activeMsgKey?unreadBanner.cursor:""} highlightId={highlightId} msgsRef={msgsRef} activeMsgs={activeMsgs} activeChanName={activeChanName} isStatusChan={isStatusChan} loadingChans={loadingChans} loadingOlder={!!loadingOlder[activeMsgKey]} reachedStart={!!historyPagesRef.current[activeMsgKey] && !historyPagesRef.current[activeMsgKey].hasOlder} activeMsgKey={activeMsgKey} currentNick={currentNick} setMsgNickMenu={setMsgNickMenu} activeNet={activeNet} onMediaLoad={onMediaLoad} bottomRef={bottomRef}/>
 
+          {unreadBanner&&unreadBanner.key===activeMsgKey&&!state.detached[activeMsgKey]&&(
+            <div style={{position:"absolute",top:8,left:"50%",transform:"translateX(-50%)",zIndex:21,
+              background:T.bgPanel,border:`1px solid ${T.red||"#f66"}`,borderRadius:20,padding:"6px 8px 6px 16px",
+              fontSize:14,fontFamily:"'Inter var','Inter',sans-serif",display:"flex",alignItems:"center",gap:10,
+              boxShadow:"0 2px 10px rgba(0,0,0,0.4)",color:T.text,whiteSpace:"nowrap",maxWidth:"94%"}}>
+              <span>{unreadSummary(unreadBanner.count,new Date(Number(String(unreadBanner.cursor).split(".")[0])/1000).toISOString())}</span>
+              <button onClick={()=>{
+                  const el=document.getElementById("kc-unread-divider");
+                  if (el) el.scrollIntoView({block:"start"});
+                  else jumpToMessage(activeNet,activeChanName,{cursor:unreadBanner.cursor});
+                }}
+                style={{background:T.accent,border:"none",color:"#0a1628",fontWeight:700,borderRadius:14,padding:"4px 12px",cursor:"pointer",fontSize:13}}>
+                Jump to first unread
+              </button>
+              <button onClick={()=>setUnreadBanner(null)} aria-label="Dismiss"
+                style={{background:"transparent",border:"none",color:T.textFaint,cursor:"pointer",fontSize:18,lineHeight:1,padding:"0 6px"}}>×</button>
+            </div>
+          )}
           {state.detached[activeMsgKey]&&(
             <div style={{position:"absolute",bottom:12,left:"50%",transform:"translateX(-50%)",zIndex:21,
               background:T.bgPanel,border:`1px solid ${T.accentDim}`,borderRadius:20,padding:"6px 8px 6px 16px",

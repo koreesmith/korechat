@@ -251,6 +251,71 @@ func (a *API) GetNetwork(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, redactNetwork(n))
 }
 
+// GetUnread GET /api/v1/unread
+// Windows with unread lines, counted from each window's read marker. Needs
+// message logging; with it off, nothing is saved to count.
+func (a *API) GetUnread(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	ws, err := a.logger.Unread(claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not read unread counts")
+		return
+	}
+	// enabled is false when logging is off: there is nothing saved to count, so
+	// the page keeps its own counts instead of treating the empty list as "all read".
+	enabled := true
+	if s, err := a.logger.GetSettings(claims.UserID); err == nil {
+		enabled = s.Enabled
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"enabled": enabled, "windows": ws})
+}
+
+// SetReadMarker PUT /api/v1/read-markers
+// Body: {"network_id","target","time"}. Marks the window read up to time
+// (default now). A marker never moves back.
+func (a *API) SetReadMarker(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	var body struct {
+		NetworkID string `json:"network_id"`
+		Target    string `json:"target"`
+		Time      string `json:"time"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.NetworkID == "" || body.Target == "" {
+		writeErr(w, http.StatusBadRequest, "network_id and target are required")
+		return
+	}
+	if _, err := a.store.GetNetwork(claims.UserID, body.NetworkID); err != nil {
+		writeErr(w, http.StatusNotFound, "network not found")
+		return
+	}
+	at := time.Now()
+	if body.Time != "" {
+		t, err := time.Parse(time.RFC3339Nano, body.Time)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "bad time")
+			return
+		}
+		if t.Before(at) {
+			at = t
+		}
+	}
+	if err := a.store.AdvanceReadMarker(claims.UserID, body.NetworkID, body.Target, at); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not save the read marker")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// MarkAllRead POST /api/v1/read-markers/all
+func (a *API) MarkAllRead(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	if err := a.store.MarkAllRead(claims.UserID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not mark everything read")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // GetNetworkAvatars GET /api/v1/networks/{id}/avatars
 // Returns the avatar URLs other people on the network have published with
 // IRCv3 metadata, keyed by lowercase nick. Empty when the server does not

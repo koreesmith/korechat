@@ -343,6 +343,38 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v19 (input_history): %w", err)
 	}
 
+	// v20: read markers, synced across devices. Existing windows start fully
+	// read, so turning this on does not flood every channel with old unread.
+	if _, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS read_markers (
+			user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			network_id TEXT NOT NULL,
+			target     TEXT NOT NULL,
+			cursor_ts  TIMESTAMPTZ NOT NULL,
+			cursor_id  BIGINT NOT NULL DEFAULT 0,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (user_id, network_id, target)
+		);
+	`); err != nil {
+		return fmt.Errorf("migrate v20 (read_markers): %w", err)
+	}
+	if done, err := s.migrationApplied(20); err != nil {
+		return fmt.Errorf("migrate v20 check: %w", err)
+	} else if !done {
+		if _, err := s.db.Exec(`
+			INSERT INTO read_markers (user_id, network_id, target, cursor_ts, cursor_id)
+			SELECT DISTINCT user_id, network_id,
+			       lower(CASE WHEN channel <> '' THEN channel ELSE target END), NOW(), ` + maxCursorID + `
+			  FROM message_logs
+			 WHERE type IN ('PRIVMSG','NOTICE') AND (channel <> '' OR target <> '')
+			ON CONFLICT DO NOTHING`); err != nil {
+			return fmt.Errorf("migrate v20 (seed read markers): %w", err)
+		}
+		if err := s.markMigrationApplied(20); err != nil {
+			return fmt.Errorf("migrate v20 mark: %w", err)
+		}
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
@@ -729,6 +761,9 @@ func (s *DB) DeleteNetwork(userID, networkID string) error {
 	// The history has no foreign key to networks, so remove it here.
 	if _, err := s.db.Exec(`DELETE FROM input_history WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {
 		log.Printf("store: delete input history for network %s: %v", networkID, err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM read_markers WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {
+		log.Printf("store: delete read markers for network %s: %v", networkID, err)
 	}
 	return nil
 }

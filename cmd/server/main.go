@@ -130,6 +130,11 @@ func main() {
 		// ── Conversation history (keyset pagination) ──────────────────────────
 		r.Get("/api/v1/history", api.GetHistory)
 
+		// ── Read markers and unread counts ────────────────────────────────────
+		r.Get("/api/v1/unread", api.GetUnread)
+		r.Put("/api/v1/read-markers", api.SetReadMarker)
+		r.Post("/api/v1/read-markers/all", api.MarkAllRead)
+
 		// ── Logging routes ────────────────────────────────────────────────────
 		r.Route("/api/v1/logs", func(r chi.Router) {
 			r.Get("/", api.QueryLogs)

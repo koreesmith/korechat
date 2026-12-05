@@ -130,6 +130,35 @@ func (l *Logger) Log(userID, networkID, networkName, ownNick, rawLine string) {
 
 	if _, err := l.db.Exec(insertSQL, e.insertArgs()...); err != nil {
 		log.Printf("logging: insert: %v", err)
+		return
+	}
+	l.seedReadMarker(e)
+}
+
+// seedReadMarker makes sure a window that has just received its first chat
+// line has a read marker just before that line, so the line counts as unread.
+// Lines older than a few minutes (history fetched on joining a channel) start
+// the window as already read instead.
+func (l *Logger) seedReadMarker(e *Entry) {
+	if e.Type != "PRIVMSG" && e.Type != "NOTICE" {
+		return
+	}
+	window := e.Channel
+	if window == "" {
+		window = e.Target
+	}
+	if window == "" {
+		return
+	}
+	at := e.Timestamp.Add(-time.Microsecond)
+	if time.Since(e.Timestamp) > 5*time.Minute {
+		at = time.Now()
+	}
+	if _, err := l.db.Exec(`
+		INSERT INTO read_markers (user_id, network_id, target, cursor_ts, cursor_id)
+		VALUES ($1, $2, lower($3), $4, 0) ON CONFLICT DO NOTHING`,
+		e.UserID, e.NetworkID, window, at); err != nil {
+		log.Printf("logging: seed read marker: %v", err)
 	}
 }
 

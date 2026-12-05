@@ -1,10 +1,11 @@
 import { DaySeparator, MembershipGroup, MsgRow } from "./Messages.jsx";
 import { useTheme } from "../theme.jsx";
 import { MONO } from "../helpers.jsx";
+import { firstUnreadIndex } from "../unread.js";
 
 export function MessageList(props) {
   const T = useTheme();
-  const { highlightId, loadingOlder, reachedStart, msgsRef, activeMsgs, activeChanName, isStatusChan, loadingChans, activeMsgKey, currentNick, setMsgNickMenu, activeNet, onMediaLoad, bottomRef } = props;
+  const { unreadCursor, highlightId, loadingOlder, reachedStart, msgsRef, activeMsgs, activeChanName, isStatusChan, loadingChans, activeMsgKey, currentNick, setMsgNickMenu, activeNet, onMediaLoad, bottomRef } = props;
 return (
     <>
           <div ref={msgsRef} style={{flex:1,overflowY:"auto",padding:"8px 0"}}>
@@ -29,6 +30,7 @@ return (
               // Inject day separator markers between messages that span midnight.
               const msgsWithDays=[];
               let lastDay="";
+              const firstUnread=unreadCursor?activeMsgs[firstUnreadIndex(activeMsgs,unreadCursor,currentNick)]:null;
               for (const m of activeMsgs) {
                 if (m.time) {
                   const d=new Date(m.time);
@@ -38,6 +40,7 @@ return (
                     lastDay=day;
                   }
                 }
+                if (firstUnread&&m===firstUnread) msgsWithDays.push({type:"__newsep__"});
                 msgsWithDays.push(m);
               }
 
@@ -48,7 +51,15 @@ return (
               const msgs=msgsWithDays;
               while(i<msgs.length){
                 const msg=msgs[i];
-                if(msg.type==="__daysep__"){
+                if(msg.type==="__newsep__"){
+                  rows.push(
+                    <div key="newsep" id="kc-unread-divider" style={{display:"flex",alignItems:"center",gap:10,margin:"10px 0 4px",color:T.red||"#f66"}}>
+                      <div style={{flex:1,height:1,background:T.red||"#f66",opacity:0.6}}/>
+                      <span style={{...MONO,fontSize:11,fontWeight:700,letterSpacing:"0.08em"}}>NEW</span>
+                    </div>
+                  );
+                  i++;
+                } else if(msg.type==="__daysep__"){
                   rows.push(
                     <DaySeparator key={`day-${msg.time}`} label={msg.text}/>
                   );
