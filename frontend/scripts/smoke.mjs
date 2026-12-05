@@ -199,6 +199,69 @@ for (const size of ["medium", "large"]) {
   await page.close();
 }
 
+// Input box: grows with the text, Shift+Enter adds a line, arrows stay in
+// the text on later lines, and several lines are confirmed before sending.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const box = page.getByPlaceholder(/Message #ameth/);
+    await box.waitFor({ timeout: 5000 });
+    await page.waitForTimeout(400);
+    const h = () => box.evaluate(el => el.getBoundingClientRect().height);
+    await box.click();
+    const h1 = await h();
+    step = "grow"; 
+    for (const t of ["one", "two", "three", "four"]) { await page.keyboard.type(t); await page.keyboard.press("Shift+Enter"); }
+    const h4 = await h();
+    if (!(h4 > h1 + 40)) errors.push(`box did not grow: ${h1} -> ${h4}`);
+    for (let i = 0; i < 20; i++) { await page.keyboard.type("more"); await page.keyboard.press("Shift+Enter"); }
+    const hMax = await h();
+    if (hMax > 200) errors.push(`box grew past eight lines: ${hMax}`);
+    if (await box.evaluate(el => el.scrollHeight <= el.clientHeight)) errors.push("tall text does not scroll");
+
+    step = "arrows stay in text";
+    await box.fill("first\nsecond");
+    await page.keyboard.press("ArrowUp"); // from the last line: moves the caret, not history
+    const v1 = await box.inputValue();
+    if (v1 !== "first\nsecond") errors.push(`arrow up replaced multi-line text: "${v1}"`);
+
+    step = "confirm";
+    const before = historyPosts.length;
+    await box.fill("alpha\nbeta\n/quit now");
+    await page.keyboard.press("Enter");
+    await page.getByText(/will run as a command/).waitFor({ timeout: 3000 });
+    if (historyPosts.length !== before) errors.push("lines were sent before confirming");
+    await page.getByRole("button", { name: /Keep editing/ }).click();
+    if ((await box.inputValue()) !== "alpha\nbeta\n/quit now") errors.push("keep editing lost the text");
+    await box.fill("alpha\nbeta");
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: /Send 2 messages/ }).click();
+    await page.waitForTimeout(300);
+    const sent = historyPosts.slice(before).map(p => p.text);
+    if (sent.join("|") !== "alpha|beta") errors.push(`sent ${JSON.stringify(sent)}`);
+    if ((await box.inputValue()) !== "") errors.push("box not cleared after sending");
+    if ((await h()) > h1 + 4) errors.push("box did not shrink after sending");
+
+    step = "single line";
+    const n = historyPosts.length;
+    await box.fill("just one");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    if (historyPosts.length !== n + 1 || historyPosts.at(-1).text !== "just one") errors.push("single line needed a confirmation");
+  } catch (e) {
+    errors.push(`input box (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} input box${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {

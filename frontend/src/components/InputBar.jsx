@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CMDS } from "../commands.js";
 import { useTheme } from "../theme.jsx";
 import { API } from "../api.js";
+import { MAX_DIRECT_LINES, splitLines, commandLines, caretOnFirstLine, caretOnLastLine } from "../composer.js";
 import { navigate, pushEntry, mergeEntries, isSensitiveInput } from "../history.js";
 
 // ─── Input bar ────────────────────────────────────────────────────────────────
@@ -23,6 +24,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
   const [suggest,    setSuggest]  = useState([]);
   const [sugIdx,     setSugIdx]   = useState(0);
   const [uploading,  setUploading]= useState(false);
+  const [pending,    setPending]  = useState(null); // lines awaiting confirmation
   const [codeModal,  setCodeModal]= useState(false);
   const [codeText,   setCodeText] = useState("");
   const [codeLang,   setCodeLang] = useState("");
@@ -51,16 +53,47 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
     setSugIdx(0);
   };
 
-  const submit = () => {
-    const v = val.trim();
-    if (!v || disabled) return;
+  // Grow with the text, up to about eight lines, then scroll.
+  const LINE_H = 24, MAX_H = LINE_H * 8;
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, MAX_H) + "px";
+    el.style.overflowY = el.scrollHeight > MAX_H ? "auto" : "hidden";
+  }, [val]);
+
+  const sendLine = v => {
     onSend(v);
     if (winKey && !isSensitiveInput(target, v)) {
       histRef.current[winKey] = pushEntry(histRef.current[winKey] || [], v);
       API.addInputHistory(netId, target, v).catch(() => {});
     }
+  };
+  const clearBox = () => {
     navRef.current = { idx:-1, draft:"" };
-    setVal(""); setSuggest([]);
+    setVal(""); setSuggest([]); setPending(null);
+  };
+  const submit = () => {
+    if (disabled) return;
+    const lines = splitLines(val);
+    if (lines.length === 0) return;
+    // One line is sent straight away. Several lines become separate
+    // messages (IRC has no multi-line message), so ask first.
+    if (lines.length > 1) { setPending(lines); return; }
+    sendLine(lines[0].trim());
+    clearBox();
+  };
+  const confirmPending = () => {
+    if (!pending || pending.length > MAX_DIRECT_LINES) return;
+    pending.forEach(l => sendLine(l));
+    clearBox();
+  };
+  const sendPendingAsCode = async () => {
+    const code = pending.join("\n");
+    clearBox();
+    setUploading(true);
+    try { await onCodeUpload(code, ""); } finally { setUploading(false); }
   };
 
   const handlePhoto = async (e) => {
@@ -131,35 +164,70 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
           ))}
         </div>
       )}
-      <div style={{display:"flex",alignItems:"center",gap:10,background:T.bgInput,
+      {pending&&(
+        <div style={{background:T.bgPanel,border:`1px solid ${T.accentDim}`,borderRadius:6,
+          padding:"8px 12px",marginBottom:8,fontSize:14,color:T.text,display:"flex",
+          alignItems:"center",gap:10,flexWrap:"wrap"}}>
+          <span style={{flex:1,minWidth:200}}>
+            {pending.length>MAX_DIRECT_LINES
+              ? `That is ${pending.length} lines. IRC has no multi-line messages, so it would send ${pending.length} separate messages.`
+              : `IRC has no multi-line messages. This will send ${pending.length} separate messages.`}
+            {commandLines(pending).length>0&&(
+              <span style={{color:T.amber||T.accent}}> {commandLines(pending).length===1?"One line starts":`${commandLines(pending).length} lines start`} with / and will run as a command.</span>
+            )}
+          </span>
+          {pending.length<=MAX_DIRECT_LINES&&(
+            <button onClick={confirmPending}
+              style={{background:T.accent,border:"none",color:"#0a1628",fontWeight:700,borderRadius:5,
+                padding:"5px 12px",cursor:"pointer",fontSize:14}}>Send {pending.length} messages</button>
+          )}
+          {onCodeUpload&&(
+            <button onClick={sendPendingAsCode}
+              style={{background:"none",border:`1px solid ${T.accentDim}`,color:T.accent,borderRadius:5,
+                padding:"5px 12px",cursor:"pointer",fontSize:14}}>Send as code block</button>
+          )}
+          <button onClick={()=>{setPending(null);inputRef.current?.focus();}}
+            style={{background:"none",border:`1px solid ${T.border}`,color:T.textDim,borderRadius:5,
+              padding:"5px 12px",cursor:"pointer",fontSize:14}}>Keep editing</button>
+        </div>
+      )}
+      <div style={{display:"flex",alignItems:"flex-end",gap:10,background:T.bgInput,
         borderRadius:9,border:`1px solid ${T.borderFaint}`,padding:"9px 14px",opacity:disabled?0.45:1}}>
         <span style={{fontSize:14,color:T.textMono,fontFamily:"'Inter var','Inter',sans-serif",
-          flexShrink:0,userSelect:"none"}}>{label}</span>
-        <span style={{color:T.textFaint,flexShrink:0,fontSize:16}}>›</span>
-        <input ref={inputRef} value={val} disabled={disabled}
-          onChange={e=>{setVal(e.target.value);updateSuggest(e.target.value);}}
+          flexShrink:0,userSelect:"none",lineHeight:LINE_H+"px"}}>{label}</span>
+        <span style={{color:T.textFaint,flexShrink:0,fontSize:16,lineHeight:LINE_H+"px"}}>›</span>
+        <textarea ref={inputRef} value={val} disabled={disabled} rows={1}
+          onChange={e=>{setVal(e.target.value);updateSuggest(e.target.value);if(pending)setPending(null);}}
           onKeyDown={e=>{
+            if (e.nativeEvent.isComposing) return;
+            const el=e.currentTarget;
             if (e.key==="Enter") {
+              if (e.shiftKey) return; // new line
+              e.preventDefault();
               if (suggest.length>0&&val.trim()!==suggest[sugIdx]) { setVal(suggest[sugIdx]+" "); setSuggest([]); return; }
+              if (pending) { confirmPending(); return; }
               submit();
             } else if (e.key==="ArrowUp") {
+              if (suggest.length>0) { e.preventDefault(); setSugIdx(i=>Math.max(0,i-1)); return; }
+              if (!caretOnFirstLine(val, el.selectionStart)) return; // move within the text
               e.preventDefault();
-              if (suggest.length>0) { setSugIdx(i=>Math.max(0,i-1)); return; }
               const r=navigate(histRef.current[winKey]||[], navRef.current, "up", val);
               navRef.current=r.state; if (r.value!==null) setVal(r.value);
             } else if (e.key==="ArrowDown") {
+              if (suggest.length>0) { e.preventDefault(); setSugIdx(i=>Math.min(suggest.length-1,i+1)); return; }
+              if (!caretOnLastLine(val, el.selectionEnd)) return; // move within the text
               e.preventDefault();
-              if (suggest.length>0) { setSugIdx(i=>Math.min(suggest.length-1,i+1)); return; }
               const r=navigate(histRef.current[winKey]||[], navRef.current, "down", val);
               navRef.current=r.state; if (r.value!==null) setVal(r.value);
             } else if (e.key==="Tab") {
               e.preventDefault();
               if (suggest.length>0) { setVal(suggest[sugIdx]+" "); setSuggest([]); }
-            } else if (e.key==="Escape") { setSuggest([]); }
+            } else if (e.key==="Escape") { setSuggest([]); setPending(null); }
           }}
           placeholder={disabled?"Not connected — type /connect to reconnect":`Message ${label} as ${nick}…`}
           style={{flex:1,background:"transparent",border:"none",outline:"none",
-            color:T.text,fontSize:17,caretColor:T.accent,fontFamily:"inherit"}}
+            color:T.text,fontSize:17,caretColor:T.accent,fontFamily:"inherit",
+            lineHeight:LINE_H+"px",resize:"none",padding:0,margin:0,overflowY:"hidden"}}
         />
         {onPhotoUpload&&(
           <>
