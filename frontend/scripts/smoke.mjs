@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts } from "./fixture.mjs";
+import { installFixture, historyPosts, historyRequests } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -305,6 +305,58 @@ for (const size of ["medium", "large"]) {
     errors.push(`not online notice (${step}): ` + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} not-online notice${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
+// Scrolling up loads older history a page at a time, keeps the reading
+// position, and stops at the start.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    step = "first page";
+    await page.getByText("archive line 349", { exact: true }).waitFor({ timeout: 5000 });
+    await page.getByText("archive line 200", { exact: true }).waitFor({ timeout: 3000 });
+    if (await page.getByText("archive line 150", { exact: true }).count()) errors.push("loaded more than the first page");
+
+    const pane = await page.getByText("archive line 200", { exact: true }).evaluateHandle(el => {
+      for (let n = el.parentElement; n; n = n.parentElement) if (getComputedStyle(n).overflowY === "auto") return n;
+    });
+    const topOf = async () => page.getByText("archive line 200", { exact: true }).evaluate(el => el.getBoundingClientRect().top);
+
+    step = "scroll up";
+    // Park the anchor message near the top of the pane, then scroll up.
+    await pane.evaluate((p) => { const a = [...p.querySelectorAll("*")].find(e => e.textContent === "archive line 200"); p.scrollTop = a.offsetTop - 200; });
+    await page.waitForTimeout(150);
+    const before = await topOf();
+    await pane.evaluate(p => { p.scrollTop = 100; });
+    await page.getByText("archive line 150", { exact: true }).waitFor({ timeout: 3000 });
+    await page.waitForTimeout(300);
+    const moved = await pane.evaluate(p => p.scrollTop);
+    if (moved < 500) errors.push(`scroll position not held after loading older messages (scrollTop ${moved})`);
+    if (!(await page.getByText("archive line 199", { exact: true }).count())) errors.push("second page missing");
+
+    step = "walk to the start";
+    for (let i = 0; i < 6; i++) {
+      await pane.evaluate(p => { p.scrollTop = 0; });
+      await page.waitForTimeout(350);
+      if (await page.getByText("This is the start of the saved history").count()) break;
+    }
+    if (!(await page.getByText("This is the start of the saved history").count())) errors.push("never reached the start");
+    if (!(await page.getByText("archive line 0", { exact: true }).count())) errors.push("oldest line missing");
+    const withBefore = historyRequests.filter(r => r.before).map(r => r.before);
+    if (new Set(withBefore).size !== withBefore.length) errors.push(`same page requested twice: ${withBefore}`);
+    if (historyRequests.some(r => r.offset !== undefined)) errors.push("an OFFSET was requested");
+  } catch (e) {
+    errors.push(`scroll-up (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} scroll-up history${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }

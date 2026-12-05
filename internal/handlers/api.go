@@ -839,6 +839,73 @@ func (a *API) UpdateLogSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s)
 }
 
+// GetHistory GET /api/v1/history
+//
+// One page of a conversation, oldest first, using keyset cursors:
+//
+//	network_id                      required
+//	channel | conversation | server_only=true   which window
+//	kind=chat|membership|all        default chat
+//	before=<cursor> | after=<cursor> | around=<cursor> | around_msgid=<msgid>
+//	before_time=<RFC3339> | after_time=<RFC3339>
+//	limit                           default 100, at most 300
+func (a *API) GetHistory(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	q := r.URL.Query()
+	if q.Get("network_id") == "" {
+		writeErr(w, http.StatusBadRequest, "network_id is required")
+		return
+	}
+	p := logging.HistoryParams{
+		NetworkID:    q.Get("network_id"),
+		Channel:      q.Get("channel"),
+		Conversation: q.Get("conversation"),
+		ServerOnly:   q.Get("server_only") == "true",
+		Kind:         q.Get("kind"),
+		Before:       q.Get("before"),
+		After:        q.Get("after"),
+		Around:       q.Get("around"),
+	}
+	if v := q.Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			p.Limit = n
+		}
+	}
+	for name, dst := range map[string]*time.Time{"before_time": &p.BeforeTime, "after_time": &p.AfterTime} {
+		if v := q.Get(name); v != "" {
+			t, err := time.Parse(time.RFC3339Nano, v)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, "bad "+name)
+				return
+			}
+			*dst = t
+		}
+	}
+	if id := q.Get("around_msgid"); id != "" && p.Around == "" {
+		c, err := a.logger.CursorForMsgID(claims.UserID, p.NetworkID, id)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "message not found")
+			return
+		}
+		p.Around = c
+	}
+	for _, c := range []string{p.Before, p.After, p.Around} {
+		if c == "" {
+			continue
+		}
+		if _, _, err := logging.ParseCursor(c); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad cursor")
+			return
+		}
+	}
+	page, err := a.logger.History(claims.UserID, p)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not read history")
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
 // QueryLogs GET /api/v1/logs
 func (a *API) QueryLogs(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromCtx(r.Context())

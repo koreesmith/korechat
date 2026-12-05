@@ -1,7 +1,56 @@
-import { STATUS_CHAN, isChanName } from "./state.js";
+import { MAX_MSGS, STATUS_CHAN, isChanName } from "./state.js";
+// What is known about how far back a window has been loaded:
+// { cursor, hasOlder, loading }. The cursor comes from the server and marks
+// the oldest row loaded, so the next page starts exactly where this ended.
+function setPage(ref, key, data) {
+  if (!data || !Array.isArray(data.entries)) return;
+  const cur = ref.current[key];
+  // Keep the oldest cursor if a newer-than-that page arrives later.
+  if (cur && cur.cursor && !data.older_cursor) return;
+  ref.current[key] = { cursor: data.older_cursor || (cur && cur.cursor) || "", hasOlder: !!data.has_older, loading: false };
+}
+
+const toChat = e => (e.type === "PRIVMSG" || e.type === "NOTICE") ? {
+  type: "message", nick: e.nick, text: e.text, time: e.timestamp,
+  id: e.msgid || `log-${e.id}`, msgid: e.msgid || "",
+} : null;
+const MEMBERSHIP = new Set(["JOIN","PART","QUIT","KICK","MODE"]);
+const toMembership = e => MEMBERSHIP.has(e.type) ? {
+  type: "system", subtype: "membership", nick: e.nick, text: e.text, time: e.timestamp,
+  id: e.msgid || `log-${e.id}`, msgid: e.msgid || "",
+} : null;
+
+// Load one page of older history for a window, as the user scrolls up.
+// Resolves with how many messages were added.
+export function loadOlderHistory(c, netId, chan, { limit=100 }={}) {
+  const { historyPagesRef, setLoadingOlder, ensureChan, dispatch, messagesRef } = c;
+  const key = `${netId}::${chan}`;
+  const st = historyPagesRef.current[key];
+  if (!st || !st.hasOlder || st.loading || !st.cursor) return Promise.resolve(0);
+  if ((messagesRef.current[key] || []).length >= MAX_MSGS - limit) return Promise.resolve(0);
+  st.loading = true;
+  setLoadingOlder(prev => ({ ...prev, [key]: true }));
+
+  const params = new URLSearchParams({ network_id: netId, limit: String(limit), before: st.cursor });
+  if (chan === STATUS_CHAN) params.set("server_only", "true");
+  else if (isChanName(chan)) { params.set("channel", chan); params.set("kind", "all"); }
+  else params.set("conversation", chan);
+
+  return fetch(`/api/v1/history?${params}`, { credentials:"include" })
+    .then(r => { if (!r.ok) throw new Error(`history ${r.status}`); return r.json(); })
+    .then(data => {
+      const msgs = (data.entries || []).map(e => toChat(e) || toMembership(e)).filter(Boolean);
+      historyPagesRef.current[key] = { cursor: data.older_cursor || st.cursor, hasOlder: !!data.has_older, loading: false };
+      if (msgs.length) { ensureChan(netId, chan); dispatch({ type:"PREPEND_MSGS", netId, chan, msgs }); }
+      return msgs.length;
+    })
+    .catch(() => { st.loading = false; return 0; })
+    .finally(() => setLoadingOlder(prev => { const n = { ...prev }; delete n[key]; return n; }));
+}
+
 
 export function loadServerHistory(c, netId, { limit=150, force=false }={}) {
-  const { loadedHistoryRef, messagesRef, ensureChan, dispatch } = c;
+  const { loadedHistoryRef, historyPagesRef, messagesRef, ensureChan, dispatch } = c;
     const key = `${netId}::${STATUS_CHAN}::server`;
     if (!force && loadedHistoryRef.current.has(key)) return;
     if (force) loadedHistoryRef.current.delete(key);
@@ -13,19 +62,13 @@ export function loadServerHistory(c, netId, { limit=150, force=false }={}) {
       .filter(t => t > 0);
     const oldestExisting = validTimes.length ? Math.min(...validTimes) : null;
 
-    const params = new URLSearchParams({
-      network_id: netId,
-      server_only: "true",
-      limit: String(limit),
-      order: "desc",
-    });
-    if (oldestExisting !== null) {
-      params.set("date_to_iso", new Date(oldestExisting).toISOString());
-    }
+    const params = new URLSearchParams({ network_id: netId, server_only: "true", limit: String(limit) });
+    if (oldestExisting !== null) params.set("before_time", new Date(oldestExisting).toISOString());
 
-    fetch(`/api/v1/logs?${params}`, { credentials:"include" })
-      .then(r => { if (!r.ok) throw new Error(`logs ${r.status}`); return r.json(); })
+    fetch(`/api/v1/history?${params}`, { credentials:"include" })
+      .then(r => { if (!r.ok) throw new Error(`history ${r.status}`); return r.json(); })
       .then(data => {
+        setPage(historyPagesRef, key, data);
         if (!data?.entries?.length) return;
         const msgs = data.entries.map(e => ({
           type: "message",
@@ -42,7 +85,7 @@ export function loadServerHistory(c, netId, { limit=150, force=false }={}) {
 }
 
 export function loadChannelHistory(c, netId, chan, { limit=150, force=false }={}) {
-  const { loadedHistoryRef, setLoadingChans, messagesRef, ensureChan, dispatch, connections } = c;
+  const { loadedHistoryRef, historyPagesRef, setLoadingChans, messagesRef, ensureChan, dispatch, connections } = c;
     const key = `${netId}::${chan}`;
     if (!force && loadedHistoryRef.current.has(key)) return;
     if (force) loadedHistoryRef.current.delete(key);
@@ -69,19 +112,13 @@ export function loadChannelHistory(c, netId, chan, { limit=150, force=false }={}
       .filter(t => t > 0);
     const oldestExisting = validTimes.length ? Math.min(...validTimes) : null;
 
-    const params = new URLSearchParams({
-      network_id: netId,
-      limit: String(limit),
-      order: "desc",
-    });
+    const params = new URLSearchParams({ network_id: netId, limit: String(limit) });
     if (isChannel) params.set("channel", chan);
     // Direct messages: exact conversation match, so your own messages are
     // included and "bob" no longer matches "bobby".
     else if (isDM)  params.set("conversation", chan);
     // Fetch only entries that are strictly older than what we already have.
-    if (oldestExisting !== null) {
-      params.set("date_to_iso", new Date(oldestExisting).toISOString());
-    }
+    if (oldestExisting !== null) params.set("before_time", new Date(oldestExisting).toISOString());
 
     const clearLoading = () => setLoadingChans(prev => { const n={...prev}; delete n[key]; return n; });
 
@@ -116,10 +153,11 @@ export function loadChannelHistory(c, netId, chan, { limit=150, force=false }={}
       };
     };
 
-    fetch(`/api/v1/logs?${params}`, { credentials:"include" })
-      .then(r => { if (!r.ok) throw new Error(`logs ${r.status}`); return r.json(); })
+    fetch(`/api/v1/history?${params}`, { credentials:"include" })
+      .then(r => { if (!r.ok) throw new Error(`history ${r.status}`); return r.json(); })
       .then(data => {
         clearLoading();
+        setPage(historyPagesRef, key, data);
         if (!data?.entries?.length) return;
         const msgs = data.entries.map(toMsgLog).filter(Boolean);
         ensureChan(netId, chan);
@@ -128,9 +166,9 @@ export function loadChannelHistory(c, netId, chan, { limit=150, force=false }={}
         // IRCv3 CHATHISTORY gap-fill: ask the server for any messages newer
         // than our most-recent log entry.  This covers the window between the
         // last persisted message and the start of the live ring buffer.
-        // With desc ordering the newest entry is first in the array.
+        // Pages are oldest first, so the newest entry is last.
         if (!isChannel) return;
-        const newestLogTs = data.entries[0]?.timestamp;
+        const newestLogTs = data.entries[data.entries.length-1]?.timestamp;
         if (!newestLogTs) return;
         const conn = connections.current?.[netId];
         if (!conn?.ready) return;
@@ -160,13 +198,12 @@ export function loadChannelHistory(c, netId, chan, { limit=150, force=false }={}
         : fallbackSince;
       const mParams = new URLSearchParams({
         network_id: netId,
-        membership_only: "true",
-        since: sinceTs,
-        order: "asc",
-        limit: "500",
+        kind: "membership",
+        after_time: sinceTs,
+        limit: "300",
         channel: chan,
       });
-      fetch(`/api/v1/logs?${mParams}`, { credentials:"include" })
+      fetch(`/api/v1/history?${mParams}`, { credentials:"include" })
         .then(r => (r.ok ? r.json() : null))
         .then(data => {
           if (!data?.entries?.length) return;

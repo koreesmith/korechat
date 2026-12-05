@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { CHAN_KEY, INIT, STATUS_CHAN, isChanName, realMsgId, reducer } from "./state.js";
 import { getNotifPermission } from "./config.js";
 import { nickOf, parseIRC } from "./irc.js";
@@ -19,6 +19,7 @@ import { DaySeparator, MembershipGroup, MsgRow } from "./components/Messages.jsx
 import { InputBar } from "./components/InputBar.jsx";
 import { loadServerHistory as loadServerHistoryImpl, loadChannelHistory as loadChannelHistoryImpl } from "./chatHistory.js";
 import { queueNickCheck } from "./nickCheck.js";
+import { loadOlderHistory as loadOlderHistoryImpl } from "./chatHistory.js";
 import { handleIrcLine as handleIrcLineImpl } from "./ircHandler.js";
 import { handleSendText as handleSendTextImpl } from "./sendHandler.js";
 import { handleCodeUpload as handleCodeUploadImpl, handlePhotoUpload as handlePhotoUploadImpl } from "./uploads.js";
@@ -340,13 +341,19 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
   //   • after replay-done, for every open channel
   //   • when the user navigates to a channel (goTo / /msg)
   const loadedHistoryRef = useRef(new Set()); // keys loaded this session
+  // How far back each window has been loaded (cursor into the server's log).
+  const historyPagesRef = useRef({});
+  const [loadingOlder, setLoadingOlder] = useState({});
+  const loadOlderHistory = useCallback((netId, chan) =>
+    loadOlderHistoryImpl({ historyPagesRef, setLoadingOlder, ensureChan, dispatch, messagesRef }, netId, chan),
+    [ensureChan]);
 
-  const loadChannelHistory = useCallback((...a) => loadChannelHistoryImpl({ loadedHistoryRef, setLoadingChans, messagesRef, ensureChan, dispatch, connections }, ...a), [ensureChan, setLoadingChans]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadChannelHistory = useCallback((...a) => loadChannelHistoryImpl({ loadedHistoryRef, historyPagesRef, setLoadingChans, messagesRef, ensureChan, dispatch, connections }, ...a), [ensureChan, setLoadingChans]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // loadServerHistory loads server-level log entries (channel="") for the
   // STATUS_CHAN — things like NickServ notices, server NOTICEs addressed
   // to the user nick, etc. Uses the server_only=true API filter.
-  const loadServerHistory = useCallback((...a) => loadServerHistoryImpl({ loadedHistoryRef, messagesRef, ensureChan, dispatch }, ...a), [ensureChan]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadServerHistory = useCallback((...a) => loadServerHistoryImpl({ loadedHistoryRef, historyPagesRef, messagesRef, ensureChan, dispatch }, ...a), [ensureChan]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── IRC line handler ────────────────────────────────────────────────────────
   // Uses refs so it never needs to be recreated when state changes
@@ -526,11 +533,40 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     }
   }, [activeMsgs.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Scrolling up loads older history. The scroll position is held so the
+  // message being read stays where it is when the page is added above it.
+  const restoreScrollRef = useRef(null);
+  const activeMsgsRef = useRef([]);
+  activeMsgsRef.current = activeMsgs; // what is on screen, ignored nicks removed
+  const requestOlder = useCallback(() => {
+    const el = msgsRef.current;
+    if (!el || !activeNet || !activeChanName) return;
+    const st = historyPagesRef.current[CHAN_KEY(activeNet, activeChanName)];
+    if (!st || !st.hasOlder || st.loading) return;
+    const key = CHAN_KEY(activeNet, activeChanName);
+    restoreScrollRef.current = { key, h: el.scrollHeight, t: el.scrollTop, len: activeMsgsRef.current.length, last: activeMsgsRef.current.at(-1)?.id };
+    loadOlderHistory(activeNet, activeChanName).then(n => { if (!n) restoreScrollRef.current = null; });
+  }, [activeNet, activeChanName, loadOlderHistory]);
+  useLayoutEffect(() => {
+    const r = restoreScrollRef.current, el = msgsRef.current;
+    // Only a prepend: more messages, same newest message. A live message
+    // arriving meanwhile changes the newest one, and is left alone.
+    if (!r || !el || r.key !== activeMsgKey || activeMsgs.length <= r.len || activeMsgs.at(-1)?.id !== r.last) return;
+    el.scrollTop = r.t + (el.scrollHeight - r.h);
+    restoreScrollRef.current = null;
+  }, [activeMsgs.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A window too short to scroll never fires a scroll event, so fill it.
+  useEffect(() => {
+    const el = msgsRef.current;
+    if (el && el.scrollHeight <= el.clientHeight + 50) requestOlder();
+  }, [activeMsgs.length, activeMsgKey, loadingOlder]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Track whether user is scrolled to the bottom
   useEffect(() => {
     const el = msgsRef.current;
     if (!el) return;
     const onScroll = () => {
+      if (el.scrollTop < 300) requestOlder();
       const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
       isAtBottomRef.current = atBottom;
       if (atBottom) setNewMsgCount(0);
@@ -539,7 +575,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
-  }, [activeNet, activeChanName]); // re-attach when channel changes
+  }, [activeNet, activeChanName, requestOlder]); // re-attach when channel changes
   useEffect(() => {
     if (activeNet&&activeChanName)
       dispatch({ type:"CLEAR_UNREAD", netId:activeNet, chan:activeChanName });
@@ -779,7 +815,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
         {/* Messages + member list */}
         <div style={{flex:1,display:"flex",overflow:"hidden",position:"relative"}}>
-      <MessageList msgsRef={msgsRef} activeMsgs={activeMsgs} activeChanName={activeChanName} isStatusChan={isStatusChan} loadingChans={loadingChans} activeMsgKey={activeMsgKey} currentNick={currentNick} setMsgNickMenu={setMsgNickMenu} activeNet={activeNet} onMediaLoad={onMediaLoad} bottomRef={bottomRef}/>
+      <MessageList msgsRef={msgsRef} activeMsgs={activeMsgs} activeChanName={activeChanName} isStatusChan={isStatusChan} loadingChans={loadingChans} loadingOlder={!!loadingOlder[activeMsgKey]} reachedStart={!!historyPagesRef.current[activeMsgKey] && !historyPagesRef.current[activeMsgKey].hasOlder} activeMsgKey={activeMsgKey} currentNick={currentNick} setMsgNickMenu={setMsgNickMenu} activeNet={activeNet} onMediaLoad={onMediaLoad} bottomRef={bottomRef}/>
 
           {/* New messages badge — floats over message panel when scrolled up */}
           {newMsgCount > 0 && (

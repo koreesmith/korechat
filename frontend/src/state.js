@@ -1,3 +1,7 @@
+// Most messages kept in memory per window. Scrolling up loads older pages
+// until this is reached.
+export const MAX_MSGS = 5000;
+
 export const CHAN_KEY    = (netId, chan) => `${netId}::${chan}`;
 export const STATUS_CHAN = "__status__";
 
@@ -166,7 +170,7 @@ export function reducer(s, a) {
         const recent=isReplayingNow?existing:existing.length>30?existing.slice(-30):existing;
         if (recent.some(m=>isFpDuplicate(m,a.msg))) return s;
       }
-      const msgs=[...existing,a.msg].slice(-1000);
+      const msgs=[...existing,a.msg].slice(-MAX_MSGS);
       const isActive=s.activeNet===a.netId&&s.activeChan[a.netId]===a.chan;
       const isReplaying=s.replaying.has(a.netId);
       // During replay, leave unread counts unchanged — replayed messages are
@@ -222,7 +226,7 @@ export function reducer(s, a) {
           const td=new Date(a.time)-new Date(b.time);
           return td !== 0 ? td : 0;
         })
-        .slice(-1000);
+        .slice(-MAX_MSGS);
       const messagesNext={...s.messages,[k]:combined};
       const pruned=pruneSeenMsgIds(messagesNext, newSeen, s.seenCount+fresh.length);
       return { ...s,
