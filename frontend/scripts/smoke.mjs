@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, historyRequests } from "./fixture.mjs";
+import { installFixture, historyPosts, historyRequests, logRequests } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -139,7 +139,9 @@ for (const size of ["medium", "large"]) {
   const val = async name => { return box(name).inputValue({ timeout: 3000 }); };
   const expectVal = async (name, want, why) => {
     step = why;
-    const got = await val(name);
+    // The page renders a moment after a key press; allow for that.
+    let got = await val(name);
+    for (let i = 0; got !== want && i < 20; i++) { await page.waitForTimeout(50); got = await val(name); }
     if (got !== want) errors.push(`${why}: got "${got}", want "${want}"`);
   };
   try {
@@ -357,6 +359,82 @@ for (const size of ["medium", "large"]) {
     errors.push(`scroll-up (${step}): ` + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} scroll-up history${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
+// Search: friendly results, shortcuts, mentions, advanced mode, and jumping
+// to a result and back to the latest.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await page.getByText("archive line 349", { exact: true }).waitFor({ timeout: 5000 });
+
+    step = "open";
+    await page.keyboard.press("Control+Shift+F");
+    const box = page.getByPlaceholder(/Search your conversations/);
+    await box.waitFor({ timeout: 3000 });
+    if (!(await page.getByText(/Type to search everything saved/).count())) errors.push("no help text before searching");
+
+    step = "plain words, grouped, friendly";
+    await box.fill("mastodon");
+    await page.getByText("2 results").waitFor({ timeout: 3000 });
+    if (!(await page.getByText("Direct messages with bob").count())) errors.push("DM group not labelled in plain words");
+    if (!(await page.getByText(/Yesterday|Today|Friday|Saturday|Sunday|Monday|Tuesday|Wednesday|Thursday/).count())) errors.push("no friendly time");
+    if (await page.getByText(/PRIVMSG/).count()) errors.push("raw type shown in normal mode");
+
+    step = "shortcuts";
+    await box.fill("mastodon from:kavey");
+    await page.getByText("1 result", { exact: true }).waitFor({ timeout: 3000 });
+    if (!(await page.getByText("from kavey").count())) errors.push("shortcut chip missing");
+    await box.fill("mastodon on:nowhere");
+    await page.getByText(/No network matches/).waitFor({ timeout: 3000 });
+
+    step = "mentions and activity";
+    await box.fill("");
+    await page.getByLabel("Mentions of me").waitFor().catch(() => {});
+    await page.getByText("Mentions of me").click();
+    await page.getByText("1 result", { exact: true }).waitFor({ timeout: 3000 });
+    await page.getByText("Mentions of me").click();
+    await box.fill("alice");
+    await page.getByText(/No messages found/).waitFor({ timeout: 3000 });
+    await page.getByText("Include joins and leaves").click();
+    await page.getByText("1 result", { exact: true }).waitFor({ timeout: 3000 });
+    if (!(await page.getByText("joined", { exact: true }).count())) errors.push("activity row not described");
+    await page.getByText("Include joins and leaves").click();
+
+    step = "advanced";
+    await box.fill("mastodon");
+    await page.getByText("Advanced").click();
+    await page.getByText(/msgid men1/).waitFor({ timeout: 3000 });
+    if (!(await page.getByText(/PRIVMSG ·/).count())) errors.push("raw type missing in advanced mode");
+    await page.getByText("Advanced").click();
+
+    step = "jump to a result";
+    await box.fill("archive line 20");
+    await page.getByText(/11 results/).waitFor({ timeout: 3000 });
+    await page.locator('[data-result="21"]').click();
+    await page.getByText("Viewing older messages").waitFor({ timeout: 4000 });
+    const target = page.locator('[data-mid="arch20"]');
+    await target.waitFor({ timeout: 3000 });
+    const top = await target.evaluate(el => el.getBoundingClientRect().top);
+    if (top < 60 || top > 800) errors.push(`result not scrolled into view (top ${top})`);
+    if (await page.getByText("archive line 349", { exact: true }).count()) errors.push("live end shown while viewing older messages");
+
+    step = "back to the latest";
+    await page.getByRole("button", { name: "Jump to latest" }).click();
+    await page.getByText("archive line 349", { exact: true }).waitFor({ timeout: 4000 });
+    if (await page.getByText("Viewing older messages").count()) errors.push("banner stayed after jumping to latest");
+  } catch (e) {
+    errors.push(`search (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} search${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }

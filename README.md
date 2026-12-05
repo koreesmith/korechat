@@ -163,7 +163,7 @@ The smoke test checks that the login, setup and chat screens mount without runti
 | `POST` | `/api/v1/networks/:id/input-history` | Remember a sent line (`{target, text}`); credentials such as `/msg NickServ identify` are never stored |
 | `POST` | `/api/v1/networks/:id/disconnect` | Disconnect bouncer from network |
 | `GET` | `/api/v1/history` | One page of a conversation by keyset cursor (`before`, `after`, `around`, `around_msgid`), oldest first |
-| `GET` | `/api/v1/logs` | Search message logs |
+| `GET` | `/api/v1/logs` | Search message logs (`search`, `nick`, `channel`, `conversation`, dates, `chat_only`, `mentions`) |
 | `DELETE` | `/api/v1/logs` | Clear logs |
 | `GET` | `/api/v1/logs/export` | Export logs |
 | `GET/PATCH` | `/api/v1/logs/settings` | Log settings |

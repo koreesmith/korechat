@@ -30,6 +30,8 @@ type Entry struct {
 	// other party, whether we sent or received), "" for channel and server
 	// traffic. It lets DM history be queried by exact conversation.
 	Target string `json:"target"`
+	// Cursor is the row's position for /api/v1/history, set when read back.
+	Cursor string `json:"cursor,omitempty"`
 
 	// Set by parseIRCLine for non-channel PRIVMSG/NOTICE, resolved to Target
 	// by Log once the connection's own nick is known.
@@ -178,6 +180,7 @@ type QueryParams struct {
 	ServerOnly     bool // if true, return only entries with channel="" (server/DM NOTICEs)
 	MembershipOnly bool // if true, filter for JOIN/PART/QUIT/KICK/MODE only
 	ChatOnly       bool // if true, only PRIVMSG and NOTICE (the lines replay can rebuild)
+	Mentions       bool // if true, only lines by others that contain the user's nick on that network
 }
 
 type QueryResult struct {
@@ -224,6 +227,7 @@ func (l *Logger) Query(userID string, p QueryParams) (*QueryResult, error) {
 			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target); err != nil {
 			return nil, err
 		}
+		e.Cursor = MakeCursor(e.Timestamp, e.ID)
 		entries = append(entries, e)
 	}
 	if entries == nil {
@@ -634,6 +638,15 @@ func (l *Logger) buildWhere(userID string, p QueryParams) (string, []interface{}
 	}
 	if p.ChatOnly {
 		conds = append(conds, "type IN ('PRIVMSG','NOTICE')")
+	}
+	if p.Mentions {
+		// Lines that contain the user's nick on that network, written by
+		// someone else. The client narrows this to whole words.
+		conds = append(conds, `type IN ('PRIVMSG','NOTICE') AND EXISTS (
+			SELECT 1 FROM networks n
+			 WHERE n.id = message_logs.network_id AND n.user_id = message_logs.user_id
+			   AND n.nick <> '' AND lower(message_logs.nick) <> lower(n.nick)
+			   AND strpos(lower(message_logs.text), lower(n.nick)) > 0)`)
 	}
 	if !p.DateFrom.IsZero() {
 		add("timestamp >= $%d", p.DateFrom)

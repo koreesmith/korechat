@@ -151,14 +151,14 @@ const shortTime = iso => {
   catch { return ""; }
 };
 
-export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad }) {
+export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight }) {
   const T=useTheme();
   const size=useMsgSize();
   const [hov, setHov] = useState(false);
   const [pendingLink, setPendingLink] = useState(null);
   const [imgModal, setImgModal] = useState(null);
   if (msg.type==="system") return (
-    <div style={{padding:"2px 16px 2px 58px",userSelect:"text"}}>
+    <div data-mid={msg.id} style={{padding:"2px 16px 2px 58px",userSelect:"text",background:highlight?T.accentBg:"transparent"}}>
       <span style={{fontSize:size-2,color:T.textDim,fontStyle:"italic",fontFamily:"'Inter var','Inter',sans-serif",whiteSpace:"pre-line"}}>{msg.text}</span>
       {msg.time&&<span style={{fontSize:size-4,color:T.textDim,marginLeft:6,fontFamily:"'Inter var','Inter',sans-serif",verticalAlign:"top"}}>{fmtTime(msg.time)}</span>}
     </div>
@@ -168,9 +168,10 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad }) {
   const mentioned=msg.nick!==myNick&&mentionsNick(msg.text,myNick);
   return (
     <React.Fragment>
-      <div style={{display:"flex",gap:12,padding:cont?"2px 16px":"8px 16px 3px",
-        background:mentioned?(hov?T.mentionBg2:T.mentionBg):hov?T.msgHover:"transparent",
-        borderLeft:mentioned?`3px solid ${T.mentionBdr}`:"3px solid transparent"}}
+      <div data-mid={msg.id} style={{display:"flex",gap:12,padding:cont?"2px 16px":"8px 16px 3px",
+        background:highlight?T.accentBg:mentioned?(hov?T.mentionBg2:T.mentionBg):hov?T.msgHover:"transparent",
+        transition:"background 0.6s",
+        borderLeft:highlight?`3px solid ${T.accent}`:mentioned?`3px solid ${T.mentionBdr}`:"3px solid transparent"}}
         onMouseEnter={()=>setHov(true)} onMouseLeave={()=>setHov(false)}>
         <div style={{width:32,flexShrink:0,paddingTop:cont?0:2,cursor:msg.nick?"pointer":"default",
             textAlign:"right"}}

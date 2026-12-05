@@ -46,6 +46,10 @@ export const INIT = {
   isupport:{},   // { [netId]: { CHANTYPES, CASEMAPPING, PREFIX, NETWORK, ... } } from the BNC
   replaying:new Set(), // netIds currently in BNC ring buffer replay — suppress unread
   presence:{}, // { [netId]: { [nick]: "online"|"offline" } }
+  // Windows showing an older part of the history (after jumping to a search
+  // result). Live messages are not appended there; they are counted in
+  // `behind` and appear when the window returns to the latest.
+  detached:{}, behind:{},
 };
 
 export function reducer(s, a) {
@@ -170,6 +174,9 @@ export function reducer(s, a) {
         const recent=isReplayingNow?existing:existing.length>30?existing.slice(-30):existing;
         if (recent.some(m=>isFpDuplicate(m,a.msg))) return s;
       }
+      // A window showing older history has a gap before the live end, so a live
+      // line is only counted. It is in the log and loads on returning to latest.
+      if (s.detached[k]) return { ...s, behind:{...s.behind,[k]:(s.behind[k]||0)+1} };
       const msgs=[...existing,a.msg].slice(-MAX_MSGS);
       const isActive=s.activeNet===a.netId&&s.activeChan[a.netId]===a.chan;
       const isReplaying=s.replaying.has(a.netId);
@@ -195,6 +202,23 @@ export function reducer(s, a) {
                   : a.mention   ? {...s.mentions, [k]:(s.mentions[k]||0)+1}
                   : s.mentions,
       };
+    }
+    case "REPLACE_MSGS": {
+      // Show exactly these messages in a window (a page around a search
+      // result, or the latest page again). a.detached marks a window that
+      // is not at the live end.
+      const k=CHAN_KEY(a.netId,a.chan);
+      const msgs=[...a.msgs].sort((x,y)=>new Date(x.time)-new Date(y.time));
+      const seen={...s.seenMsgIds};
+      msgs.forEach(m=>{ if (m.id) seen[m.id]=true; });
+      const messagesNext={...s.messages,[k]:msgs};
+      const pruned=pruneSeenMsgIds(messagesNext, seen, s.seenCount+msgs.length);
+      return { ...s, messages:messagesNext, seenMsgIds:pruned.seen, seenCount:pruned.count,
+        detached:{...s.detached,[k]:!!a.detached}, behind:{...s.behind,[k]:0} };
+    }
+    case "SET_DETACHED": {
+      const k=CHAN_KEY(a.netId,a.chan);
+      return { ...s, detached:{...s.detached,[k]:!!a.value}, behind:{...s.behind,[k]:0} };
     }
     case "PREPEND_MSGS": {
       // Insert historical messages before existing ones, deduplicating by id
