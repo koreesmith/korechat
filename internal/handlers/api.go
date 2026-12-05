@@ -272,6 +272,7 @@ func (a *API) UpdateNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Restart the persistent BNC connection so new settings (TLS, SASL, host, etc.) take effect.
+	updated.UserID = claims.UserID // the logger and replay need the owner
 	a.bncMgr.RestartNetwork(updated)
 	writeJSON(w, http.StatusOK, redactNetwork(updated))
 }
@@ -312,6 +313,7 @@ func (a *API) ReconnectNetwork(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "network not found")
 		return
 	}
+	n.UserID = claims.UserID // the logger and replay need the owner
 	a.bncMgr.ReconnectNetwork(n)
 	w.WriteHeader(http.StatusNoContent)
 }

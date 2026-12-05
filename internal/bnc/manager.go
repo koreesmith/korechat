@@ -219,6 +219,18 @@ func (m *Manager) startConn(n *networks.Network) {
 	m.conns[n.ID] = c
 	m.mu.Unlock()
 
+	// A network with no owner is never logged and has no Postgres replay.
+	// Callers should pass records that carry UserID; if one slips through,
+	// keep the owner of the connection being replaced rather than silently
+	// losing history, and say so when there is nothing to inherit.
+	if n.UserID == "" && hadOld && old.net.UserID != "" {
+		log.Printf("bnc: network %s restarted without an owner, keeping %s", n.Name, old.net.UserID)
+		n.UserID = old.net.UserID
+	}
+	if n.UserID == "" {
+		log.Printf("bnc: WARNING network %s (%s) has no owner: its messages will NOT be logged", n.Name, n.ID)
+	}
+
 	if hadOld {
 		old.Stop()
 		// Wait for the old goroutines to unwind so two connections never
