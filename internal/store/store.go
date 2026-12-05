@@ -327,6 +327,22 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v18 (network tls/sasl options): %w", err)
 	}
 
+	// v19: per-window input history (idempotent)
+	if _, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS input_history (
+			id         BIGSERIAL PRIMARY KEY,
+			user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			network_id TEXT NOT NULL,
+			target     TEXT NOT NULL,
+			text       TEXT NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);
+		CREATE INDEX IF NOT EXISTS input_history_window
+		  ON input_history(user_id, network_id, target, id DESC);
+	`); err != nil {
+		return fmt.Errorf("migrate v19 (input_history): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
@@ -709,6 +725,10 @@ func (s *DB) DeleteNetwork(userID, networkID string) error {
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		return errors.New("network not found")
+	}
+	// The history has no foreign key to networks, so remove it here.
+	if _, err := s.db.Exec(`DELETE FROM input_history WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {
+		log.Printf("store: delete input history for network %s: %v", networkID, err)
 	}
 	return nil
 }

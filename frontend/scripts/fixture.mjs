@@ -37,9 +37,27 @@ const plan = {
   n3: { channels: [], dms: [], live: [] },
 };
 
+// Input history as the server keeps it, seeded with an earlier session.
+const history = { "n1|#ameth": ["last thing I typed", "an older line"] };
+export const historyPosts = [];
+
 export async function installFixture(page, { authed = true, theme = "dark" } = {}) {
   await page.route("**/api/v1/**", route => {
-    const path = new URL(route.request().url()).pathname.replace("/api/v1", "");
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace("/api/v1", "");
+    const hm = path.match(/^\/networks\/([^/]+)\/input-history$/);
+    if (hm) {
+      if (route.request().method() === "POST") {
+        const { target, text } = route.request().postDataJSON();
+        historyPosts.push({ net: hm[1], target, text });
+        const k = `${hm[1]}|${target.toLowerCase()}`;
+        const list = history[k] || (history[k] = []);
+        if (list[0] !== text) list.unshift(text);
+        return route.fulfill({ status: 204 });
+      }
+      const k = `${hm[1]}|${(url.searchParams.get("target") || "").toLowerCase()}`;
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(history[k] || []) });
+    }
     const json = (body, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     if (path === "/setup") return json({ needed: false });

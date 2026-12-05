@@ -251,6 +251,47 @@ func (a *API) GetNetwork(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, redactNetwork(n))
 }
 
+// GetInputHistory GET /api/v1/networks/{id}/input-history?target=
+// Returns the lines the user sent in one window, newest first.
+func (a *API) GetInputHistory(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	id := chi.URLParam(r, "id")
+	if _, err := a.store.GetNetwork(claims.UserID, id); err != nil {
+		writeErr(w, http.StatusNotFound, "network not found")
+		return
+	}
+	lines, err := a.store.ListInputHistory(claims.UserID, id, r.URL.Query().Get("target"), 0)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not read input history")
+		return
+	}
+	writeJSON(w, http.StatusOK, lines)
+}
+
+// AddInputHistory POST /api/v1/networks/{id}/input-history {target, text}
+// Remembers one sent line. Credentials are dropped by the store.
+func (a *API) AddInputHistory(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	id := chi.URLParam(r, "id")
+	if _, err := a.store.GetNetwork(claims.UserID, id); err != nil {
+		writeErr(w, http.StatusNotFound, "network not found")
+		return
+	}
+	var body struct {
+		Target string `json:"target"`
+		Text   string `json:"text"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := a.store.AddInputHistory(claims.UserID, id, body.Target, body.Text); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not save input history")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // UpdateNetwork PATCH /api/v1/networks/{id}
 func (a *API) UpdateNetwork(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromCtx(r.Context())
