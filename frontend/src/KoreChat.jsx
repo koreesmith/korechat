@@ -185,7 +185,7 @@ export function KoreChat({ currentUser: _currentUser, onLogout, onAdmin, appThem
     return () => clearTimeout(t);
   }, [ignoredNicks]);
   const [showLogs,     setShowLogs]     = useState(false);
-  const [settingsInitTab, setSettingsInitTab] = useState("browse");
+  const [settingsInitTab, setSettingsInitTab] = useState("profile");
 
   const [ctxMenu, setCtxMenu] = useState(null);     // {x,y,net} network right-click
 const [chanCtxMenu, setChanCtxMenu] = useState(null); // {x,y,netId,chan,left} channel right-click
@@ -886,6 +886,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           theme={theme}
           onSelectTheme={appSetTheme}
           initialTab={settingsInitTab}
+          onOpenSearch={()=>{ setShowLogs(false); setSearchPreset(""); setShowSearch(true); }}
         />
       )}
 

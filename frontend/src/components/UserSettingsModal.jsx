@@ -10,7 +10,7 @@ import { externalAvatarsEnabled, setExternalAvatarsEnabled } from "../avatars.js
 import { requestNotifPermission } from "../config.js";
 
 // ─── Logs Modal ───────────────────────────────────────────────────────────────
-export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPrefs, saveNotifPrefs, compactMode, setCompactMode, msgSize, setMsgSize, currentUser, onUpdated, onLogout, theme, onSelectTheme, initialTab }) {
+export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPrefs, saveNotifPrefs, compactMode, setCompactMode, msgSize, setMsgSize, currentUser, onUpdated, onLogout, theme, onSelectTheme, initialTab, onOpenSearch }) {
   const T = useTheme();
   const MONO = { fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" };
   const IS = {
@@ -22,25 +22,19 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
     ...MONO, textTransform:"uppercase", letterSpacing:"0.05em" };
 
   // ── tab state ────────────────────────────────────────────────────────────
-  const [tab, setTab] = React.useState(initialTab || "browse");
+  const [tab, setTab] = React.useState(initialTab || "profile");
 
   // ── settings state ───────────────────────────────────────────────────────
   const [settings, setSettings]     = React.useState(null);
   const [settingsSaving, setSS]     = React.useState(false);
   const [settingsMsg, setSettingsMsg]= React.useState("");
 
-  // ── browse state ─────────────────────────────────────────────────────────
+  // ── log tools state ──────────────────────────────────────────────────────
   const [logNets,   setLogNets]   = React.useState([]);
-  const [logChans,  setLogChans]  = React.useState([]);
-  const [filters, setFilters] = React.useState({
-    network_id:"", channel:"", nick:"", search:"", type:"", date_from:"", date_to:"",
-  });
-  const [results,  setResults]  = React.useState(null); // QueryResult
-  const [loading,  setLoading]  = React.useState(false);
-  const [page,     setPage]     = React.useState(0);
+  const [scope, setScope] = React.useState({ network_id:"", date_from:"", date_to:"" });
+  const [saved, setSaved] = React.useState(null); // messages kept for the chosen scope
   const [exporting, setExporting] = React.useState(false);
   const [deleteConfirm, setDeleteConfirm] = React.useState(false);
-  const LIMIT = 50;
 
   // ── profile tab state ────────────────────────────────────────────────────
   const [profileTab,   setProfileTab]   = React.useState("avatar");
@@ -133,44 +127,21 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
       .then(r=>r.json()).then(n=>setLogNets(Array.isArray(n)?n:[])).catch(()=>{});
   }, []);
 
-  // ── load channels when network filter changes ────────────────────────────
-  React.useEffect(() => {
-    if (!filters.network_id) { setLogChans([]); return; }
-    fetch(`/api/v1/logs/channels?network_id=${encodeURIComponent(filters.network_id)}`,
-      { credentials:"include" })
-      .then(r=>r.json()).then(c=>setLogChans(Array.isArray(c)?c:[]))
-      .catch(()=>setLogChans([]));
-  }, [filters.network_id]);
-
-  // ── search ───────────────────────────────────────────────────────────────
-  const search = React.useCallback((pg=0) => {
-    setLoading(true);
-    const p = new URLSearchParams();
-    p.set("limit", LIMIT);
-    p.set("offset", pg * LIMIT);
-    Object.entries(filters).forEach(([k,v])=>{ if(v) p.set(k,v); });
+  // ── how many messages are kept for the chosen scope ──────────────────────
+  const countKept = React.useCallback(() => {
+    const p = new URLSearchParams({ limit:"1", offset:"0" });
+    Object.entries(scope).forEach(([k,v])=>{ if(v) p.set(k,v); });
     fetch(`/api/v1/logs?${p}`, { credentials:"include" })
-      .then(r=>r.json())
-      .then(res=>{ setResults(res); setPage(pg); })
-      .catch(()=>setResults(null))
-      .finally(()=>setLoading(false));
-  }, [filters]);
-
-  // initial load
-  React.useEffect(()=>{ search(0); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const handleFilter = (key, val) => {
-    setFilters(f=>({...f, [key]:val}));
-    if (key==="network_id") setFilters(f=>({...f, network_id:val, channel:""}));
-  };
-
-  const runSearch = (e) => { e.preventDefault(); search(0); };
+      .then(r=>r.json()).then(res=>setSaved(typeof res.total==="number"?res.total:null))
+      .catch(()=>setSaved(null));
+  }, [scope]);
+  React.useEffect(()=>{ countKept(); }, [countKept]);
 
   // ── export ───────────────────────────────────────────────────────────────
   const doExport = () => {
     setExporting(true);
     const p = new URLSearchParams();
-    Object.entries(filters).forEach(([k,v])=>{ if(v) p.set(k,v); });
+    Object.entries(scope).forEach(([k,v])=>{ if(v) p.set(k,v); });
     fetch(`/api/v1/logs/export?${p}`, { credentials:"include" })
       .then(async r=>{
         const blob = await r.blob();
@@ -186,7 +157,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
   // ── delete all ───────────────────────────────────────────────────────────
   const doDelete = () => {
     fetch("/api/v1/logs", { method:"DELETE", credentials:"include" })
-      .then(()=>{ setDeleteConfirm(false); search(0); }).catch(()=>{});
+      .then(()=>{ setDeleteConfirm(false); countKept(); }).catch(()=>{});
   };
 
   // ── save settings ────────────────────────────────────────────────────────
@@ -201,7 +172,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
       .finally(()=>setSS(false));
   };
 
-  // ── helpers ───────────────────────────────────────────────────────────────
+  // Colour for each kind of event in the "What Gets Logged" legend.
   const typeColor = (type) => {
     switch(type) {
       case "PRIVMSG": return T.text;
@@ -215,14 +186,6 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
       default:        return T.text;
     }
   };
-
-  const fmtTime = (ts) => {
-    const d = new Date(ts);
-    return d.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})
-      + " " + d.toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit",second:"2-digit"});
-  };
-
-  const totalPages = results ? Math.ceil(results.total / LIMIT) : 0;
 
   // ── overlay ───────────────────────────────────────────────────────────────
   return (
@@ -519,211 +482,76 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
 
           {/* ── Browse tab ── */}
           {tab==="browse"&&(
-            <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
+            <div style={{flex:1,overflowY:"auto",padding:"24px 28px"}}>
+              <div style={{maxWidth:520,display:"flex",flexDirection:"column",gap:18}}>
 
-              {/* Filter bar */}
-              <div style={{padding:"12px 16px",borderBottom:`1px solid ${T.borderFaint}`,
-                flexShrink:0,display:"flex",flexWrap:"wrap",gap:8,alignItems:"flex-end"}}>
-
-                {/* Network */}
-                <div style={{display:"flex",flexDirection:"column",gap:3}}>
-                  <label style={{...MONO,fontSize:11,color:T.textFaint}}>NETWORK</label>
-                  <select value={filters.network_id}
-                    onChange={e=>{ handleFilter("network_id",e.target.value); }}
-                    style={{...IS,width:130,padding:"5px 8px"}}>
-                    <option value="">All networks</option>
-                    {logNets.map(n=>(
-                      <option key={n.id} value={n.id}>{n.name}</option>
-                    ))}
-                  </select>
+                <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
+                  <div style={{...MONO,fontSize:14,fontWeight:700,color:T.textBright,marginBottom:4}}>Find something in your logs</div>
+                  <div style={{fontSize:13,color:T.textFaint,lineHeight:1.5,marginBottom:12}}>
+                    Search reads like the channel did, with names, times and the surrounding conversation.
+                    Turn on Advanced there for the raw details.
+                  </div>
+                  <button onClick={onOpenSearch}
+                    style={{...MONO,padding:"7px 16px",borderRadius:5,border:"none",background:T.accent||"#238636",
+                      color:"#fff",fontSize:13,cursor:"pointer"}}>🔍 Open search</button>
                 </div>
 
-                {/* Channel */}
-                <div style={{display:"flex",flexDirection:"column",gap:3}}>
-                  <label style={{...MONO,fontSize:11,color:T.textFaint}}>CHANNEL</label>
-                  {logChans.length > 0 ? (
-                    <select value={filters.channel}
-                      onChange={e=>handleFilter("channel",e.target.value)}
-                      style={{...IS,width:140,padding:"5px 8px"}}>
-                      <option value="">All channels</option>
-                      {logChans.map(c=>(
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input placeholder="e.g. #general" value={filters.channel}
-                      onChange={e=>handleFilter("channel",e.target.value)}
-                      style={{...IS,width:130}} />
-                  )}
-                </div>
-
-                {/* Nick */}
-                <div style={{display:"flex",flexDirection:"column",gap:3}}>
-                  <label style={{...MONO,fontSize:11,color:T.textFaint}}>NICK</label>
-                  <input placeholder="nick…" value={filters.nick}
-                    onChange={e=>handleFilter("nick",e.target.value)}
-                    style={{...IS,width:110}} />
-                </div>
-
-                {/* Type */}
-                <div style={{display:"flex",flexDirection:"column",gap:3}}>
-                  <label style={{...MONO,fontSize:11,color:T.textFaint}}>TYPE</label>
-                  <select value={filters.type} onChange={e=>handleFilter("type",e.target.value)}
-                    style={{...IS,width:115,padding:"5px 8px"}}>
-                    <option value="">All types</option>
-                    {["PRIVMSG","NOTICE","JOIN","PART","QUIT","KICK","TOPIC","MODE"].map(t=>(
-                      <option key={t} value={t}>{t}</option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Date from */}
-                <div style={{display:"flex",flexDirection:"column",gap:3}}>
-                  <label style={{...MONO,fontSize:11,color:T.textFaint}}>FROM</label>
-                  <input type="date" value={filters.date_from}
-                    onChange={e=>handleFilter("date_from",e.target.value)}
-                    style={{...IS,width:130}} />
-                </div>
-
-                {/* Date to */}
-                <div style={{display:"flex",flexDirection:"column",gap:3}}>
-                  <label style={{...MONO,fontSize:11,color:T.textFaint}}>TO</label>
-                  <input type="date" value={filters.date_to}
-                    onChange={e=>handleFilter("date_to",e.target.value)}
-                    style={{...IS,width:130}} />
-                </div>
-
-                {/* Search text */}
-                <div style={{display:"flex",flexDirection:"column",gap:3,flex:1,minWidth:160}}>
-                  <label style={{...MONO,fontSize:11,color:T.textFaint}}>SEARCH TEXT</label>
-                  <input placeholder="search messages…" value={filters.search}
-                    onChange={e=>handleFilter("search",e.target.value)}
-                    onKeyDown={e=>{ if(e.key==="Enter") search(0); }}
-                    style={{...IS}} />
-                </div>
-
-                <button onClick={runSearch}
-                  style={{...MONO,padding:"6px 14px",borderRadius:5,border:"none",
-                    background:T.accent||T.blue||"#238636",color:"#fff",fontSize:13,
-                    cursor:"pointer",alignSelf:"flex-end",whiteSpace:"nowrap"}}>
-                  🔍 Search
-                </button>
-              </div>
-
-              {/* Results table */}
-              <div style={{flex:1,overflowY:"auto",padding:"0"}}>
-                {loading&&(
-                  <div style={{textAlign:"center",padding:32,color:T.textFaint,
-                    ...MONO,fontSize:14}}>Loading…</div>
-                )}
-                {!loading&&results&&results.entries.length===0&&(
-                  <div style={{textAlign:"center",padding:32,color:T.textFaint,
-                    ...MONO,fontSize:14}}>No log entries found.</div>
-                )}
-                {!loading&&results&&results.entries.length>0&&(
-                  <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
-                    <thead>
-                      <tr style={{borderBottom:`1px solid ${T.border}`,background:T.bgSide,
-                        position:"sticky",top:0,zIndex:1}}>
-                        {["Timestamp","Network","Channel","Nick","Type","Message"].map(h=>(
-                          <th key={h} style={{...MONO,padding:"7px 12px",textAlign:"left",
-                            fontSize:11,fontWeight:700,color:T.textFaint,
-                            textTransform:"uppercase",letterSpacing:"0.06em",
-                            whiteSpace:"nowrap",borderBottom:`1px solid ${T.border}`}}>
-                            {h}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {results.entries.map(e=>(
-                        <tr key={e.id} style={{borderBottom:`1px solid ${T.borderFaint}`}}
-                          onMouseEnter={ev=>ev.currentTarget.style.background=T.bgHover||T.border+"44"}
-                          onMouseLeave={ev=>ev.currentTarget.style.background="transparent"}>
-                          <td style={{...MONO,padding:"6px 12px",color:T.textFaint,
-                            fontSize:12,whiteSpace:"nowrap"}}>{fmtTime(e.timestamp)}</td>
-                          <td style={{...MONO,padding:"6px 12px",color:T.textDim,
-                            fontSize:12,maxWidth:100,overflow:"hidden",textOverflow:"ellipsis",
-                            whiteSpace:"nowrap"}}>{e.network_name}</td>
-                          <td style={{...MONO,padding:"6px 12px",color:T.accent||T.blue||"#58a6ff",
-                            fontSize:12,maxWidth:120,overflow:"hidden",textOverflow:"ellipsis",
-                            whiteSpace:"nowrap"}}>{e.channel||<span style={{color:T.textFaint}}>—</span>}</td>
-                          <td style={{...MONO,padding:"6px 12px",color:T.textBright,
-                            fontSize:12,fontWeight:600,whiteSpace:"nowrap"}}>{e.nick}</td>
-                          <td style={{padding:"6px 12px",whiteSpace:"nowrap"}}>
-                            <span style={{...MONO,fontSize:11,fontWeight:700,
-                              color:typeColor(e.type),background:typeColor(e.type)+"18",
-                              borderRadius:3,padding:"1px 6px"}}>{e.type}</span>
-                          </td>
-                          <td style={{padding:"6px 12px",color:T.text,
-                            maxWidth:320,overflow:"hidden",textOverflow:"ellipsis",
-                            whiteSpace:"nowrap"}}
-                            title={e.text}>{e.text}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-
-              {/* Footer: pagination + export */}
-              <div style={{borderTop:`1px solid ${T.border}`,padding:"10px 16px",
-                flexShrink:0,display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
-                {results&&(
-                  <span style={{...MONO,fontSize:12,color:T.textFaint}}>
-                    {results.total.toLocaleString()} result{results.total!==1?"s":""} · page {page+1}/{Math.max(1,totalPages)}
-                  </span>
-                )}
-                <div style={{display:"flex",gap:6}}>
-                  <button disabled={page===0} onClick={()=>search(page-1)}
-                    style={{...MONO,fontSize:12,padding:"4px 10px",borderRadius:4,
-                      border:`1px solid ${T.border}`,background:"transparent",
-                      color:page===0?T.textFaint:T.text,cursor:page===0?"default":"pointer"}}>
-                    ← Prev
-                  </button>
-                  <button disabled={page+1>=totalPages} onClick={()=>search(page+1)}
-                    style={{...MONO,fontSize:12,padding:"4px 10px",borderRadius:4,
-                      border:`1px solid ${T.border}`,background:"transparent",
-                      color:page+1>=totalPages?T.textFaint:T.text,cursor:page+1>=totalPages?"default":"pointer"}}>
-                    Next →
-                  </button>
-                </div>
-                <div style={{marginLeft:"auto",display:"flex",gap:8}}>
-                  <button onClick={doExport} disabled={exporting}
-                    style={{...MONO,fontSize:12,padding:"5px 12px",borderRadius:5,
-                      border:`1px solid ${T.greenBorder||T.border}`,
-                      background:T.greenBg||"transparent",
-                      color:T.green||"#3fb950",cursor:"pointer"}}>
-                    {exporting ? "Exporting…" : "⬇ Export CSV"}
-                  </button>
-                  {!deleteConfirm ? (
-                    <button onClick={()=>setDeleteConfirm(true)}
-                      style={{...MONO,fontSize:12,padding:"5px 12px",borderRadius:5,
-                        border:`1px solid ${T.border}`,background:"transparent",
-                        color:T.red||"#f85149",cursor:"pointer"}}>
-                      🗑 Clear All Logs
+                <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
+                  <div style={{...MONO,fontSize:14,fontWeight:700,color:T.textBright,marginBottom:4}}>Export</div>
+                  <div style={{fontSize:13,color:T.textFaint,lineHeight:1.5,marginBottom:12}}>
+                    Download your saved messages as a spreadsheet (CSV). Leave everything blank to export all of it.
+                  </div>
+                  <div style={{display:"flex",flexWrap:"wrap",gap:10,alignItems:"flex-end"}}>
+                    <div style={{display:"flex",flexDirection:"column",gap:3}}>
+                      <label htmlFor="log-net" style={{...MONO,fontSize:11,color:T.textFaint}}>NETWORK</label>
+                      <select id="log-net" value={scope.network_id} onChange={e=>setScope(f=>({...f,network_id:e.target.value}))}
+                        style={{...IS,width:160,padding:"5px 8px"}}>
+                        <option value="">All networks</option>
+                        {logNets.map(n=>(<option key={n.id} value={n.id}>{n.name}</option>))}
+                      </select>
+                    </div>
+                    <div style={{display:"flex",flexDirection:"column",gap:3}}>
+                      <label htmlFor="log-from" style={{...MONO,fontSize:11,color:T.textFaint}}>FROM</label>
+                      <input id="log-from" type="date" value={scope.date_from} onChange={e=>setScope(f=>({...f,date_from:e.target.value}))} style={{...IS,width:140}}/>
+                    </div>
+                    <div style={{display:"flex",flexDirection:"column",gap:3}}>
+                      <label htmlFor="log-to" style={{...MONO,fontSize:11,color:T.textFaint}}>TO</label>
+                      <input id="log-to" type="date" value={scope.date_to} onChange={e=>setScope(f=>({...f,date_to:e.target.value}))} style={{...IS,width:140}}/>
+                    </div>
+                    <button onClick={doExport} disabled={exporting}
+                      style={{...MONO,fontSize:13,padding:"7px 14px",borderRadius:5,border:`1px solid ${T.greenBorder||T.border}`,
+                        background:T.greenBg||"transparent",color:T.green||"#3fb950",cursor:"pointer"}}>
+                      {exporting?"Exporting…":"⬇ Export CSV"}
                     </button>
-                  ) : (
-                    <div style={{display:"flex",gap:6,alignItems:"center"}}>
-                      <span style={{...MONO,fontSize:12,color:T.red||"#f85149"}}>
-                        Delete all logs?
-                      </span>
+                  </div>
+                  <div data-testid="kept-count" style={{marginTop:10,fontSize:13,color:T.textFaint}}>
+                    {saved===null?"":`${saved.toLocaleString()} message${saved===1?"":"s"} will be exported.`}
+                  </div>
+                </div>
+
+                <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
+                  <div style={{...MONO,fontSize:14,fontWeight:700,color:T.textBright,marginBottom:4}}>Clear logs</div>
+                  <div style={{fontSize:13,color:T.textFaint,lineHeight:1.5,marginBottom:12}}>
+                    Permanently deletes every saved message on every network. Export first if you want a copy.
+                    To delete automatically after a time, use the Logs tab.
+                  </div>
+                  {!deleteConfirm?(
+                    <button onClick={()=>setDeleteConfirm(true)}
+                      style={{...MONO,fontSize:13,padding:"7px 14px",borderRadius:5,border:`1px solid ${T.border}`,
+                        background:"transparent",color:T.red||"#f85149",cursor:"pointer"}}>🗑 Clear all logs</button>
+                  ):(
+                    <div style={{display:"flex",gap:8,alignItems:"center"}}>
+                      <span style={{...MONO,fontSize:13,color:T.red||"#f85149"}}>Delete all logs?</span>
                       <button onClick={doDelete}
-                        style={{...MONO,fontSize:12,padding:"4px 10px",borderRadius:4,
-                          border:`1px solid ${T.red||"#f85149"}`,
-                          background:T.red+"22"||"transparent",
-                          color:T.red||"#f85149",cursor:"pointer"}}>
-                        Yes, delete
-                      </button>
+                        style={{...MONO,fontSize:13,padding:"6px 12px",borderRadius:4,border:`1px solid ${T.red||"#f85149"}`,
+                          background:"transparent",color:T.red||"#f85149",cursor:"pointer"}}>Yes, delete</button>
                       <button onClick={()=>setDeleteConfirm(false)}
-                        style={{...MONO,fontSize:12,padding:"4px 10px",borderRadius:4,
-                          border:`1px solid ${T.border}`,background:"transparent",
-                          color:T.textFaint,cursor:"pointer"}}>
-                        Cancel
-                      </button>
+                        style={{...MONO,fontSize:13,padding:"6px 12px",borderRadius:4,border:`1px solid ${T.border}`,
+                          background:"transparent",color:T.textFaint,cursor:"pointer"}}>Cancel</button>
                     </div>
                   )}
                 </div>
+
               </div>
             </div>
           )}
