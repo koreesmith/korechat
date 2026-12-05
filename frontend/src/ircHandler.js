@@ -1,3 +1,4 @@
+import { offlineNotice, noSuchNickNotice, resolveNickCheck } from "./nickCheck.js";
 import React from "react";
 import { STATUS_CHAN, isChanName, realMsgId } from "./state.js";
 import { getNotifPermission } from "./config.js";
@@ -5,7 +6,7 @@ import { nickOf, parseIRC } from "./irc.js";
 import { mentionsNick } from "./mentions.js";
 
 export function handleIrcLine(c, netId, raw) {
-  const { addSys, myNickRef, networksRef, channelsRef, dispatch, ensureChan, monitorUnsupportedRef, connections, motdBufRef, batchBufRef, defaultChansRef, replayDoneRef, loadChannelHistory, namesBufRef, loadServerHistory, notifPrefsRef, whoisBufRef } = c;
+  const { isonRef, addSys, myNickRef, networksRef, channelsRef, dispatch, ensureChan, monitorUnsupportedRef, connections, motdBufRef, batchBufRef, defaultChansRef, replayDoneRef, loadChannelHistory, namesBufRef, loadServerHistory, notifPrefsRef, whoisBufRef } = c;
     const { tags, prefix, command, params } = parseIRC(raw);
     const time = tags.time || new Date().toISOString();
     // Thin wrapper so every system message in this handler carries the
@@ -484,6 +485,23 @@ export function handleIrcLine(c, netId, raw) {
       case "305": case "306": ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN,params[params.length-1]); break;
       case "381": ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN,`★ ${params[params.length-1]}`); break;
       case "491": case "464": ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN,`⚠ OPER failed: ${params[params.length-1]}`); break;
+      case "303": { // RPL_ISON: answer to a check made when a conversation was opened
+        const r=resolveNickCheck(isonRef.current,netId,params[params.length-1]);
+        if (r) {
+          dispatch({type:"SET_PRESENCE",netId,nick:r.nick,status:r.online?"online":"offline"});
+          if (!r.online) { ensureChan(netId,r.nick); sys(r.nick,offlineNotice(r.nick)); }
+        }
+        break;
+      }
+      case "401": { // ERR_NOSUCHNICK: say so in the conversation it refers to
+        const target=params[1]||"";
+        if (!target) break;
+        if (isChanName(target)) { ensureChan(netId,target); sys(target,`No such channel: ${target}`); break; }
+        ensureChan(netId,target);
+        dispatch({type:"SET_PRESENCE",netId,nick:target,status:"offline"});
+        sys(target,noSuchNickNotice(target));
+        break;
+      }
       case "730": { // RPL_MONONLINE — nicks are now online
         const nicks=(params[1]||"").split(",").map(n=>n.split("!")[0]).filter(Boolean);
         nicks.forEach(nick=>dispatch({type:"SET_PRESENCE",netId,nick,status:"online"}));

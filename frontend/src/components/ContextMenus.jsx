@@ -5,7 +5,7 @@ import { MONO } from "../helpers.jsx";
 
 export function ContextMenus(props) {
   const T = useTheme();
-  const { chanCtxMenu, setChanCtxMenu, isStarred, toggleStar, isMuted, toggleMute, isDefault, toggleDefault, connections, dispatch, dmCtxMenu, setDmCtxMenu, ensureChan, setIgnoredNicks, monitorUnsupportedRef, msgNickMenu, setMsgNickMenu, channels } = props;
+  const { openQuery, chanCtxMenu, setChanCtxMenu, isStarred, toggleStar, isMuted, toggleMute, isDefault, toggleDefault, connections, dispatch, dmCtxMenu, setDmCtxMenu, ensureChan, setIgnoredNicks, monitorUnsupportedRef, msgNickMenu, setMsgNickMenu, channels } = props;
 return (
     <>
       {/* ── Channel context menu ── */}
@@ -70,8 +70,7 @@ return (
               label={isMuted(dmCtxMenu.netId,dmCtxMenu.nick)?"Unmute":"Mute"}
               onClick={()=>{toggleMute(dmCtxMenu.netId,dmCtxMenu.nick);setDmCtxMenu(null);}}/>
             <CtxItem icon="✉" label="Send Message" onClick={()=>{
-              dispatch({type:"SET_ACTIVE_NET",id:dmCtxMenu.netId});
-              dispatch({type:"SET_ACTIVE_CHAN",netId:dmCtxMenu.netId,chan:dmCtxMenu.nick});
+              openQuery(dmCtxMenu.netId,dmCtxMenu.nick);
               setDmCtxMenu(null);
             }}/>
             <CtxItem icon="ℹ" label="WHOIS" onClick={()=>{
@@ -106,12 +105,7 @@ return (
               <span style={{fontSize:15,fontWeight:700,color:T.textBright}}>{msgNickMenu.nick}</span>
             </div>
             <CtxItem icon="✉" label="Message" onClick={()=>{
-              // Open or navigate to DM
-              const netId=msgNickMenu.netId, nick=msgNickMenu.nick;
-              const k=`${netId}::${nick}`;
-              if (!channels[k]) dispatch({type:"CHAN_JOIN",netId,chan:nick});
-              dispatch({type:"SET_ACTIVE_NET",id:netId});
-              dispatch({type:"SET_ACTIVE_CHAN",netId,chan:nick});
+              openQuery(msgNickMenu.netId,msgNickMenu.nick);
               setMsgNickMenu(null);
             }}/>
             <CtxItem icon="ℹ" label="WHOIS" onClick={()=>{

@@ -2,7 +2,7 @@ import { STATUS_CHAN, isChanName } from "./state.js";
 import { CMDS } from "./commands.js";
 
 export function handleSendText(c, text) {
-  const { activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory } = c;
+  const { checkNick, activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory } = c;
     const netId = activeNet;
     // Read live values from refs, not stale closure state
     const nets  = networksRef.current;
@@ -76,6 +76,7 @@ export function handleSendText(c, text) {
         ensureChan(netId,tgt);
         dispatch({ type:"SET_ACTIVE_CHAN", netId, chan:tgt });
         loadChannelHistory(netId, tgt); // load DM history
+        if (!isChanName(tgt) && mp.length===0) checkNick(netId, tgt); // say so if they are not online
         if (mp.length>0) {
           const msgText=mp.join(" ");
           conn.send(`PRIVMSG ${tgt} :${msgText}`);
