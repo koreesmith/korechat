@@ -108,6 +108,8 @@ export function KoreChat({ currentUser: _currentUser, onLogout, onAdmin, appThem
     return {...prev, [netId]: next};
   });
   const isMuted = (netId, name) => (muted[netId] || []).includes(name);
+  const isMutedRef = React.useRef(isMuted);
+  isMutedRef.current = isMuted;
   const [defaultChans, setDefaultChans] = useState(() => {
     try { return JSON.parse(_currentUser?.default_channels || "{}"); } catch { return {}; }
   }); // { [netId]: chanName }
@@ -381,7 +383,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
   // ── IRC line handler ────────────────────────────────────────────────────────
   // Uses refs so it never needs to be recreated when state changes
-  const handleLine = useCallback((...a) => handleIrcLineImpl({ isonRef, addSys, myNickRef, networksRef, channelsRef, dispatch, ensureChan, monitorUnsupportedRef, connections, motdBufRef, batchBufRef, defaultChansRef, replayDoneRef, loadChannelHistory, namesBufRef, loadServerHistory, notifPrefsRef, whoisBufRef }, ...a), [addSys, ensureChan]); // stable — reads live data via refs
+  const handleLine = useCallback((...a) => handleIrcLineImpl({ isonRef, addSys, myNickRef, networksRef, channelsRef, dispatch, ensureChan, monitorUnsupportedRef, connections, motdBufRef, batchBufRef, defaultChansRef, replayDoneRef, loadChannelHistory, namesBufRef, loadServerHistory, notifPrefsRef, whoisBufRef, isMutedRef }, ...a), [addSys, ensureChan]); // stable — reads live data via refs
 
   // ── connect / disconnect ───────────────────────────────────────────────────
   const connectNetwork = useCallback((net) => {
@@ -907,7 +909,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         </div>
       )}
 
-      <ContextMenus openProfile={openProfile} activeMembers={activeMembers} activeNet={activeNet} openQuery={openQuery} chanCtxMenu={chanCtxMenu} setChanCtxMenu={setChanCtxMenu} isStarred={isStarred} toggleStar={toggleStar} isMuted={isMuted} toggleMute={toggleMute} isDefault={isDefault} toggleDefault={toggleDefault} connections={connections} dispatch={dispatch} dmCtxMenu={dmCtxMenu} setDmCtxMenu={setDmCtxMenu} ensureChan={ensureChan} setIgnoredNicks={setIgnoredNicks} monitorUnsupportedRef={monitorUnsupportedRef} msgNickMenu={msgNickMenu} setMsgNickMenu={setMsgNickMenu} channels={channels}/>
+      <ContextMenus notifPrefs={notifPrefs} saveNotifPrefs={saveNotifPrefs} openProfile={openProfile} activeMembers={activeMembers} activeNet={activeNet} openQuery={openQuery} chanCtxMenu={chanCtxMenu} setChanCtxMenu={setChanCtxMenu} isStarred={isStarred} toggleStar={toggleStar} isMuted={isMuted} toggleMute={toggleMute} isDefault={isDefault} toggleDefault={toggleDefault} connections={connections} dispatch={dispatch} dmCtxMenu={dmCtxMenu} setDmCtxMenu={setDmCtxMenu} ensureChan={ensureChan} setIgnoredNicks={setIgnoredNicks} monitorUnsupportedRef={monitorUnsupportedRef} msgNickMenu={msgNickMenu} setMsgNickMenu={setMsgNickMenu} channels={channels}/>
 
       {/* ── Mobile overlay ── */}
       {sidebarOpen&&isMobile&&(

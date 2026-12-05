@@ -2,6 +2,7 @@ import React from "react";
 import { THEMES, useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { Avatar, _avatarCache } from "./Avatar.jsx";
+import { pauseNote, pauseUntil } from "../notifyRules.js";
 import { externalAvatarsEnabled, setExternalAvatarsEnabled } from "../avatars.js";
 import { requestNotifPermission } from "../config.js";
 
@@ -902,6 +903,50 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
           {tab==="notifications"&&(
             <div style={{flex:1,overflowY:"auto",padding:"24px 28px"}}>
               <div style={{maxWidth:440,display:"flex",flexDirection:"column",gap:20}}>
+                {/* ── Do not disturb ── */}
+                <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
+                  <div style={{...MONO,fontSize:14,fontWeight:700,color:T.textBright,marginBottom:4}}>Pause notifications</div>
+                  <div style={{fontSize:13,color:T.textFaint,lineHeight:1.5,marginBottom:12}}>
+                    {pauseNote(notifPrefs)||"Notifications are on. Pause them for a while, or set quiet hours that repeat every day."}
+                  </div>
+                  <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:14}}>
+                    {[["30 minutes",0.5],["1 hour",1],["4 hours",4],["Until tomorrow 8 AM","tomorrow"]].map(([label,h])=>(
+                      <button key={label} onClick={()=>saveNotifPrefs({...notifPrefs,dndUntil:pauseUntil(h)})}
+                        style={{...MONO,padding:"4px 12px",borderRadius:16,border:"none",cursor:"pointer",fontSize:12,fontWeight:700,background:T.border,color:T.textDim}}>{label}</button>
+                    ))}
+                    {(notifPrefs.dndUntil||0)>Date.now()&&(
+                      <button onClick={()=>saveNotifPrefs({...notifPrefs,dndUntil:0})}
+                        style={{...MONO,padding:"4px 12px",borderRadius:16,border:"none",cursor:"pointer",fontSize:12,fontWeight:700,background:T.accent,color:T.bg}}>Resume now</button>
+                    )}
+                  </div>
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,padding:"8px 0",borderTop:`1px solid ${T.borderFaint}`}}>
+                    <div>
+                      <div style={{fontSize:14,color:T.text,fontWeight:500}}>Quiet hours</div>
+                      <div style={{fontSize:12,color:T.textFaint,marginTop:2}}>No notifications during these hours, every day</div>
+                    </div>
+                    <button onClick={()=>saveNotifPrefs({...notifPrefs,quiet:{start:"22:00",end:"07:00",...(notifPrefs.quiet||{}),enabled:!notifPrefs.quiet?.enabled}})}
+                      style={{...MONO,flexShrink:0,padding:"4px 14px",borderRadius:20,border:"none",cursor:"pointer",fontSize:12,fontWeight:700,
+                        background:notifPrefs.quiet?.enabled?T.green:T.border,color:notifPrefs.quiet?.enabled?"#fff":T.textFaint}}>
+                      {notifPrefs.quiet?.enabled?"ON":"OFF"}
+                    </button>
+                  </div>
+                  {notifPrefs.quiet?.enabled&&(
+                    <div style={{display:"flex",alignItems:"center",gap:8,fontSize:13,color:T.textDim}}>
+                      From
+                      <input type="time" aria-label="Quiet hours start" value={notifPrefs.quiet.start||"22:00"}
+                        onChange={e=>saveNotifPrefs({...notifPrefs,quiet:{...notifPrefs.quiet,start:e.target.value}})}
+                        style={{background:T.bgInput,border:`1px solid ${T.border}`,color:T.text,borderRadius:5,padding:"4px 6px"}}/>
+                      to
+                      <input type="time" aria-label="Quiet hours end" value={notifPrefs.quiet.end||"07:00"}
+                        onChange={e=>saveNotifPrefs({...notifPrefs,quiet:{...notifPrefs.quiet,end:e.target.value}})}
+                        style={{background:T.bgInput,border:`1px solid ${T.border}`,color:T.text,borderRadius:5,padding:"4px 6px"}}/>
+                    </div>
+                  )}
+                  <div style={{fontSize:12,color:T.textFaint,marginTop:12,lineHeight:1.5}}>
+                    For one channel or person, right-click it in the sidebar and choose Notifications.
+                  </div>
+                </div>
+
                 {/* ── Notifications ── */}
                 <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
                   <div style={{...MONO,fontSize:14,fontWeight:700,color:T.textBright,marginBottom:4}}>

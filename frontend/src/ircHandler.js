@@ -4,12 +4,13 @@ import { STATUS_CHAN, isChanName, realMsgId } from "./state.js";
 import { getNotifPermission } from "./config.js";
 import { nickOf, parseIRC } from "./irc.js";
 import { mentionsNick } from "./mentions.js";
+import { shouldNotify } from "./notifyRules.js";
 import { parseMetadataLine, setExternalAvatar, setNetworkAvatars } from "./avatars.js";
 import { API } from "./api.js";
 import { failProfile, parseWhoisChannels, resolveProfile, wantsProfile } from "./profiles.js";
 
 export function handleIrcLine(c, netId, raw) {
-  const { isonRef, addSys, myNickRef, networksRef, channelsRef, dispatch, ensureChan, monitorUnsupportedRef, connections, motdBufRef, batchBufRef, defaultChansRef, replayDoneRef, loadChannelHistory, namesBufRef, loadServerHistory, notifPrefsRef, whoisBufRef } = c;
+  const { isonRef, addSys, myNickRef, networksRef, channelsRef, dispatch, ensureChan, monitorUnsupportedRef, connections, motdBufRef, batchBufRef, defaultChansRef, replayDoneRef, loadChannelHistory, namesBufRef, loadServerHistory, notifPrefsRef, whoisBufRef, isMutedRef } = c;
     const { tags, prefix, command, params } = parseIRC(raw);
     const time = tags.time || new Date().toISOString();
     // Thin wrapper so every system message in this handler carries the
@@ -347,34 +348,21 @@ export function handleIrcLine(c, netId, raw) {
 
         // ── Browser notifications ──────────────────────────────────────────────
         if (getNotifPermission() === "granted") {
-          const prefs = notifPrefsRef.current;
-          const onlyHidden = prefs.onlyWhenHidden !== false; // default true
-          const tabVisible = !document.hidden;
-          if (!onlyHidden || !tabVisible) {
-            const myNick = myNickRef.current[netId] || "";
-            const isDM = !isChanName(chan);
-            const isMention = !isDM && myNick && msgObj.text &&
-              msgObj.text.toLowerCase().includes(myNick.toLowerCase()) &&
-              msgObj.nick !== myNick;
-            const shouldNotify =
-              (isDM   && prefs.dms      !== false) ||
-              (isMention && prefs.mentions !== false);
-            if (shouldNotify && msgObj.nick) {
-              const title = isDM
-                ? `DM from ${msgObj.nick}`
-                : `${msgObj.nick} mentioned you in ${chan}`;
-              const body = msgObj.text?.slice(0, 120) || "";
-              try {
-                if (typeof Notification !== "undefined") {
-                  const n = new Notification(title, {
-                    body,
-                    icon: "/icons/icon-192.png",
-                    tag: `kc-${netId}-${chan}`,
-                  });
-                  n.onclick = () => { window.focus(); n.close(); };
-                }
-              } catch(e) {}
-            }
+          const myNick = myNickRef.current[netId] || "";
+          const isDMwin = !isChanName(chan);
+          const isMention = !!myNick && !!msgObj.nick && msgObj.nick !== myNick && mentionsNick(msgObj.text || "", myNick);
+          if (msgObj.nick && shouldNotify({
+            prefs: notifPrefsRef.current, key: `${netId}::${chan}`, isDM: isDMwin, isMention,
+            muted: isMutedRef.current(netId, chan), tabVisible: !document.hidden,
+          })) {
+            const title = isDMwin ? `${msgObj.nick}` : `${msgObj.nick} in ${chan}`;
+            const body = msgObj.text?.slice(0, 120) || "";
+            try {
+              if (typeof Notification !== "undefined") {
+                const n = new Notification(title, { body, icon: "/icons/icon-192.png", tag: `kc-${netId}-${chan}` });
+                n.onclick = () => { window.focus(); n.close(); };
+              }
+            } catch(e) { /* the browser refused the notification */ }
           }
         }
         break;

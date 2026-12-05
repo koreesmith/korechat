@@ -603,6 +603,47 @@ for (const size of ["medium", "large"]) {
   await page.close();
 }
 
+// Notification controls: pausing, quiet hours and a level for one window.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+
+    step = "level for one channel";
+    await page.getByText("ameth", { exact: true }).first().click({ button: "right" });
+    await page.getByText("Notifications: Mentions only").click();
+    await page.getByText("Notifications: Every message").click();
+    await page.getByText("Notifications: Nothing").waitFor({ timeout: 2000 });
+    await page.mouse.click(700, 450); // clicking away closes the menu
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("kc_notif_prefs") || "{}"));
+    if (saved.levels?.["n1::#ameth"] !== "none") errors.push("level not saved: " + JSON.stringify(saved));
+
+    step = "pause";
+    await page.getByTitle("Settings, admin, sign out").click();
+    await page.getByText("Settings", { exact: true }).click();
+    await page.getByText("Notifications", { exact: true }).click();
+    await page.getByText("Pause notifications").waitFor({ timeout: 3000 });
+    await page.getByRole("button", { name: "1 hour" }).click();
+    await page.getByText(/^Paused until/).waitFor({ timeout: 2000 });
+    await page.getByRole("button", { name: "Resume now" }).click();
+    await page.getByText(/Notifications are on/).waitFor({ timeout: 2000 });
+
+    step = "quiet hours";
+    await page.getByText("Quiet hours", { exact: true }).locator("xpath=../following-sibling::button").click();
+    await page.getByLabel("Quiet hours start").waitFor({ timeout: 2000 });
+  } catch (e) {
+    errors.push(`notifications (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} notification controls${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {
