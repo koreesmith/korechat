@@ -520,6 +520,7 @@ func (s *DB) AdminCount() (int, error) {
 // CreateNetwork inserts a new network record for a user.
 func (s *DB) CreateNetwork(userID string, n *networks.Network) (*networks.Network, error) {
 	n.ID = newID("net")
+	n.UserID = userID
 	now := time.Now()
 	n.CreatedAt = now
 	n.UpdatedAt = now
@@ -558,11 +559,20 @@ func (s *DB) CreateNetwork(userID string, n *networks.Network) (*networks.Networ
 
 // GetNetwork fetches a network by ID, verifying it belongs to userID.
 func (s *DB) GetNetwork(userID, networkID string) (*networks.Network, error) {
-	return s.scanNetwork(s.db.QueryRow(
+	n, err := s.scanNetwork(s.db.QueryRow(
 		`SELECT id, name, host, port, tls, password, nick, alt_nick, username, realname, auto_join, sasl_mechanism, sasl_username, sasl_password, on_connect, joined_chans, created_at, updated_at, tls_insecure, client_cert, client_key, require_sasl
 		 FROM networks WHERE id=$1 AND user_id=$2`,
 		networkID, userID,
 	))
+	if err != nil {
+		return nil, err
+	}
+	// The SELECT omits user_id, so set the owner here. The bouncer logs and
+	// queries replay history only for networks with an owner, and this record
+	// is what the API hands to the manager when a network is edited or
+	// reconnected.
+	n.UserID = userID
+	return n, nil
 }
 
 // ListNetworks returns all networks for a user.
@@ -583,6 +593,7 @@ func (s *DB) ListNetworks(userID string) ([]*networks.Network, error) {
 		if err != nil {
 			return nil, err
 		}
+		n.UserID = userID
 		out = append(out, n)
 	}
 	return out, rows.Err()
