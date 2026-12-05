@@ -642,8 +642,8 @@ func (c *Conn) Send(line string) {
 	// a reply tag cannot make it reject the line. The tag is still kept for
 	// the person's own devices through selfEcho below.
 	sendLine := line
-	if bare != line && !c.hasAckedCap("message-tags") {
-		sendLine = bare
+	if strings.HasPrefix(line, "@") && !c.hasAckedCap("message-tags") {
+		sendLine = stripTags(line)
 	}
 	c.sendRaw(sendLine)
 
@@ -655,6 +655,17 @@ func (c *Conn) Send(line string) {
 	if !c.hasAckedCap("echo-message") {
 		c.selfEcho(bare, clientTags(line))
 	}
+}
+
+// stripTags removes the leading @tags section of a line.
+func stripTags(line string) string {
+	if !strings.HasPrefix(line, "@") {
+		return line
+	}
+	if sp := strings.Index(line, " "); sp >= 0 {
+		return strings.TrimLeft(line[sp+1:], " ")
+	}
+	return line
 }
 
 // clientTags returns the client-only tags (those starting with +) of a line
