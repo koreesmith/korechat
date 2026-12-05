@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import { SnippetBlock } from "./components/Messages.jsx";
+import { proxiedImage } from "./linkPreview.js";
 import { cssFor, hasFormat, parseFormat } from "./ircFormat.js";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -46,7 +47,7 @@ function renderPlain(text, myNick, T, onLinkClick, onImgLoad, onImgClick) {
       // Image URL: show only the inline photo (clickable), suppress the raw URL text
       parts.push(
         <div key={key++} style={{marginTop:6}}>
-          <img src={url} alt="" loading="lazy" onLoad={onImgLoad}
+          <img src={proxiedImage(url, window.location.origin)} alt="" loading="lazy" referrerPolicy="no-referrer" onLoad={onImgLoad}
             onClick={()=>onImgClick?.(url)}
             style={{maxWidth:400,maxHeight:300,borderRadius:6,display:"block",cursor:"pointer",
               border:`1px solid ${T?.border||"#ffffff18"}`}}/>

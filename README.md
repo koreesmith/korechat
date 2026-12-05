@@ -167,6 +167,8 @@ The smoke test checks that the login, setup and chat screens mount without runti
 | `GET` | `/api/v1/unread` | Windows with unread lines, from synced read markers |
 | `PUT` | `/api/v1/read-markers` | Mark a window read up to a time |
 | `POST` | `/api/v1/read-markers/all` | Mark every window read |
+| `GET` | `/api/v1/preview?url=` | Title, description and picture of a link, fetched by the server (public addresses only, ports 80 and 443) |
+| `GET` | `/api/v1/preview/image?url=` | A picture from another site, served through the server (JPEG, PNG, GIF, WebP up to 8 MB) |
 | `GET` | `/api/v1/logs` | Search message logs (`search`, `nick`, `channel`, `conversation`, dates, `chat_only`, `mentions`) |
 | `DELETE` | `/api/v1/logs` | Clear logs |
 | `GET` | `/api/v1/logs/export` | Export logs |
