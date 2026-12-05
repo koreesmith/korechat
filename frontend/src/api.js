@@ -14,8 +14,8 @@ export const API = {
   getNetworkAvatars: (id) => fetch(`${API_BASE}/networks/${id}/avatars`, { credentials:"include" }).then(r => r.ok ? r.json() : {}).catch(() => ({})),
   getInputHistory:   (id,target) => fetch(`${API_BASE}/networks/${id}/input-history?target=${encodeURIComponent(target||"")}`,
     {credentials:"include"}).then(r => r.ok ? r.json() : []),
-  addInputHistory:   (id,target,text) => fetch(`${API_BASE}/networks/${id}/input-history`, {
-    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({target,text}), credentials:"include"
+  addInputHistory:   (id,target,text,keepServices) => fetch(`${API_BASE}/networks/${id}/input-history`, {
+    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({target,text,keep_services:!!keepServices}), credentials:"include"
   }),
   deleteNetwork:     (id)   => fetch(`${API_BASE}/networks/${id}`, { method:"DELETE", credentials:"include" }),
   updateNetwork:     (id,b) => fetch(`${API_BASE}/networks/${id}`, {

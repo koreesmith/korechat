@@ -644,6 +644,43 @@ for (const size of ["medium", "large"]) {
   await page.close();
 }
 
+// Typing history for services: off means nothing is kept, on keeps a hidden form.
+for (const on of [false, true]) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  if (on) await page.addInitScript(() => localStorage.setItem("kc_remember_services", "1"));
+  historyPosts.length = 0;
+  await installFixture(page);
+  await page.goto(base);
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const input = page.getByPlaceholder(/Message #ameth/);
+    await input.waitFor();
+    await input.fill("/ns identify hunter2");
+    await input.press("Enter");
+    await input.fill("ordinary line");
+    await input.press("Enter");
+    await page.waitForTimeout(400);
+    const texts = historyPosts.map(p => p.text);
+    if (texts.some(t => t.includes("hunter2"))) errors.push("a password was sent to the history: " + JSON.stringify(texts));
+    if (!texts.includes("ordinary line")) errors.push("an ordinary line was not kept");
+    if (on && !texts.includes("/ns identify [hidden]")) errors.push("the hidden form was not kept: " + JSON.stringify(texts));
+    if (!on && texts.some(t => t.includes("identify"))) errors.push("a services line was kept while the setting is off");
+    // Recall: the up arrow shows the hidden form only when opted in.
+    await input.press("ArrowUp");
+    await input.press("ArrowUp");
+    const shown = await input.inputValue();
+    if (shown.includes("hunter2")) errors.push("the password came back with the up arrow");
+    if (on && shown !== "/ns identify [hidden]") errors.push(`up arrow showed "${shown}"`);
+  } catch (e) {
+    errors.push("services history: " + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} services history (${on ? "on" : "off"})${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {

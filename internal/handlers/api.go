@@ -348,7 +348,8 @@ func (a *API) GetInputHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 // AddInputHistory POST /api/v1/networks/{id}/input-history {target, text}
-// Remembers one sent line. Credentials are dropped by the store.
+// Remembers one sent line. Credentials are dropped by the store unless the
+// person opted in with keep_services, and then their secrets are replaced.
 func (a *API) AddInputHistory(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromCtx(r.Context())
 	id := chi.URLParam(r, "id")
@@ -357,14 +358,15 @@ func (a *API) AddInputHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Target string `json:"target"`
-		Text   string `json:"text"`
+		Target       string `json:"target"`
+		Text         string `json:"text"`
+		KeepServices bool   `json:"keep_services"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	if err := a.store.AddInputHistory(claims.UserID, id, body.Target, body.Text); err != nil {
+	if err := a.store.AddInputHistory(claims.UserID, id, body.Target, body.Text, body.KeepServices); err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not save input history")
 		return
 	}

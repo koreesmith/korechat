@@ -60,3 +60,24 @@ test("credentials are recognised like the server does", () => {
     ["#c", "hello"], ["#c", "/me waves"], ["#c", "/msg bob hi"], ["ChanServ", "op #c"], ["#c", "/msg ChanServ op #c"],
   ]) assert.ok(!isSensitiveInput(t, x), `${t} ${x}`);
 });
+
+import { redactInput } from "../src/history.js";
+
+test("services lines are stored with their secrets hidden", () => {
+  const cases = [
+    ["identify hunter2", "identify [hidden]"],
+    ["/msg NickServ identify alice hunter2", "/msg NickServ identify [hidden]"],
+    ["register hunter2 me@example.org", "register [hidden]"],
+    ["set password hunter2", "set password [hidden]"],
+    ["/ns ghost alice hunter2", "/ns ghost [hidden]"],
+    ["help", "help"],
+    ["info alice", "info [hidden]"],
+    ["/msg NickServ something odd", "/msg NickServ [hidden]"],
+    ["identify [hidden]", "identify [hidden]"],
+  ];
+  for (const [input, want] of cases) {
+    const got = redactInput(input);
+    assert.equal(got, want, input);
+    assert.ok(!/hunter2|me@example/.test(got), "leaked: " + got);
+  }
+});

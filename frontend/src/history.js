@@ -24,6 +24,32 @@ export function isSensitiveInput(target, text) {
   return false;
 }
 
+// The person's choice to remember lines typed to services such as NickServ.
+// Off unless switched on in Settings. Even then a password is never kept.
+export const rememberServices = () => { try { return localStorage.getItem("kc_remember_services") === "1"; } catch { return false; } };
+export const setRememberServices = v => { try { localStorage.setItem("kc_remember_services", v ? "1" : "0"); } catch { /* storage unavailable */ } };
+
+const SECRET_VERBS = new Set(["identify", "id", "login", "auth", "authenticate", "register", "password", "pass", "oper",
+  "ghost", "recover", "release", "group", "verify", "confirm", "drop", "sasl", "regain"]);
+
+// Mirrors the server (store.RedactInput): everything after a word that takes a
+// secret becomes [hidden], and with no such word the line is cut after its
+// first word (after the service name in a /msg).
+export function redactInput(text) {
+  const f = (text || "").trim().split(/\s+/).filter(Boolean);
+  if (!f.length) return "";
+  for (let i = 0; i < f.length; i++) {
+    if (SECRET_VERBS.has(f[i].replace(/^\//, "").toLowerCase())) return i === f.length - 1 ? f.join(" ") : f.slice(0, i + 1).join(" ") + " [hidden]";
+  }
+  let keep = 1;
+  if (f[0].startsWith("/")) {
+    const c = f[0].slice(1).toLowerCase();
+    if (["msg", "m", "query", "q", "notice", "privmsg", "squery"].includes(c)) keep = 2;
+    else if (c === "quote" || c === "raw") keep = 3;
+  }
+  return f.length <= keep ? f.join(" ") : f.slice(0, keep).join(" ") + " [hidden]";
+}
+
 // Add a sent line to the front, skipping an immediate repeat, and cap the list.
 export function pushEntry(entries, text) {
   const t = (text || "").trim();
