@@ -4,6 +4,7 @@ import { useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { MAX_DIRECT_LINES, splitLines, commandLines, caretOnFirstLine, caretOnLastLine } from "../composer.js";
 import { EmojiPicker } from "./EmojiPicker.jsx";
+import { toIrc, toggleMark } from "../ircFormat.js";
 import { applyEmoji, insertAt, loadEmoji, rememberEmoji, replaceShortcodes, searchEmoji, shortcodeAt } from "../emoji.js";
 import { navigate, pushEntry, mergeEntries, isSensitiveInput, redactInput, rememberServices } from "../history.js";
 
@@ -31,6 +32,14 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
   const needEmoji = () => { if (!emojiIndex) loadEmoji().then(setEmojiIndex).catch(() => {}); };
   // Put the caret back after the text changes under it.
   const placeCaret = pos => requestAnimationFrame(() => { const el = inputRef.current; if (el) { el.focus(); el.setSelectionRange(pos, pos); } });
+  // Wrap the selection in a formatting marker (or take it off again).
+  const format = marker => {
+    const el = inputRef.current;
+    if (!el) return;
+    const r = toggleMark(val, el.selectionStart, el.selectionEnd, marker);
+    setVal(r.text);
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(r.start, r.end); });
+  };
   const chooseEmoji = char => {
     const el = inputRef.current;
     const caret = el ? el.selectionStart : val.length;
@@ -88,7 +97,8 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
 
   const sendLine = v => {
     // :tada: written out in full is sent as the emoji, except in commands.
-    onSend(emojiIndex && (!v.startsWith("/") || /^\/me\s/i.test(v)) ? replaceShortcodes(v, emojiIndex) : v);
+    const plain = !v.startsWith("/") || /^\/me\s/i.test(v);
+    onSend(plain ? toIrc(emojiIndex ? replaceShortcodes(v, emojiIndex) : v) : v);
     if (winKey) {
       const secret = isSensitiveInput(target, v);
       if (!secret || rememberServices()) {
@@ -235,6 +245,14 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
               padding:"5px 12px",cursor:"pointer",fontSize:14}}>Keep editing</button>
         </div>
       )}
+      <div role="toolbar" aria-label="Formatting" style={{display:"flex",gap:2,padding:"0 4px 6px"}}>
+        {[["B","*","Bold (Ctrl+B)",{fontWeight:700}],["I","_","Italic (Ctrl+I)",{fontStyle:"italic"}],["S","~","Strikethrough",{textDecoration:"line-through"}],["<>","`","Code",{fontFamily:"monospace"}]].map(([label,mark,title,st])=>(
+          <button key={mark} title={title} aria-label={title} disabled={disabled}
+            onMouseDown={e=>e.preventDefault()} onClick={()=>format(mark)}
+            style={{background:"transparent",border:"none",color:T.textDim,cursor:disabled?"default":"pointer",
+              borderRadius:4,padding:"2px 8px",fontSize:13,...st}}>{label}</button>
+        ))}
+      </div>
       <div style={{display:"flex",alignItems:"flex-end",gap:10,background:T.bgInput,
         borderRadius:9,border:`1px solid ${T.borderFaint}`,padding:"9px 14px",opacity:disabled?0.45:1}}>
         <span style={{fontSize:14,color:T.textMono,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
@@ -245,6 +263,9 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
           onKeyDown={e=>{
             if (e.nativeEvent.isComposing) return;
             const el=e.currentTarget;
+            if ((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&["b","i"].includes(e.key.toLowerCase())) {
+              e.preventDefault(); format(e.key.toLowerCase()==="b"?"*":"_"); return;
+            }
             if (emojiSug) {
               if (e.key==="ArrowDown") { e.preventDefault(); setEmojiIdx(i=>Math.min(emojiSug.items.length-1,i+1)); return; }
               if (e.key==="ArrowUp")   { e.preventDefault(); setEmojiIdx(i=>Math.max(0,i-1)); return; }

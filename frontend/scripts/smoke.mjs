@@ -726,6 +726,42 @@ for (const on of [false, true]) {
   await page.close();
 }
 
+// Formatting: codes in received messages are shown, and the toolbar wraps a selection.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    step = "received";
+    const bold = page.getByText("bold words", { exact: true });
+    await bold.waitFor({ timeout: 5000 });
+    if ((await bold.evaluate(el => getComputedStyle(el).fontWeight)) < 600) errors.push("bold text is not bold");
+    if ((await page.getByText("italic words", { exact: true }).evaluate(el => getComputedStyle(el).fontStyle)) !== "italic") errors.push("italic text is not italic");
+    const red = await page.getByText("red words", { exact: true }).evaluate(el => getComputedStyle(el).color);
+    if (red !== "rgb(255, 0, 0)") errors.push("coloured text is " + red);
+    if (await page.getByText(/\u0002|\u0003/).count()) errors.push("raw control characters are visible");
+
+    step = "toolbar";
+    const input = page.getByPlaceholder(/Message #ameth/);
+    await input.fill("make this loud");
+    await input.evaluate(el => { el.focus(); el.setSelectionRange(5, 9); });
+    await page.getByRole("button", { name: "Bold (Ctrl+B)" }).click();
+    if ((await input.inputValue()) !== "make *this* loud") errors.push("bold button gave: " + (await input.inputValue()));
+    await input.evaluate(el => { el.focus(); el.setSelectionRange(6, 10); });
+    await page.keyboard.press("Control+i");
+    if ((await input.inputValue()) !== "make *_this_* loud") errors.push("Ctrl+I gave: " + (await input.inputValue()));
+  } catch (e) {
+    errors.push(`formatting (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} formatting${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {
