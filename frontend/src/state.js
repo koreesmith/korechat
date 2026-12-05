@@ -35,7 +35,7 @@ export const isFpDuplicate = (a, b) => !(a.msgid && b.msgid) && msgFp(a) === msg
 // ─── Reducer ──────────────────────────────────────────────────────────────────
 export const INIT = {
   networks:{}, networkOrder:[],
-  channels:{}, messages:{}, unread:{},
+  channels:{}, messages:{}, unread:{}, mentions:{},
   activeNet:null, activeChan:{}, myNick:{},
   seenMsgIds:{}, // msgid→true for dedup of server history replay
   seenCount:0,   // approximate size of seenMsgIds, drives pruning
@@ -101,9 +101,10 @@ export function reducer(s, a) {
       // CHAN_PART_REMOVE (used when user explicitly closes it) actually removes it.
       const channels={...s.channels, [k]:{...s.channels[k], left:true, members:{}}};
       const unread  ={...s.unread, [k]:0};
+      const mentions={...s.mentions, [k]:0};
       const rem=Object.keys(s.channels).filter(x=>x.startsWith(a.netId+"::") && x!==k);
       const newChan=rem.length ? rem[rem.length-1].split("::")[1] : STATUS_CHAN;
-      return { ...s, channels, unread, activeChan:{...s.activeChan,[a.netId]:newChan} };
+      return { ...s, channels, unread, mentions, activeChan:{...s.activeChan,[a.netId]:newChan} };
     }
     case "CHAN_REJOIN": {
       const k=CHAN_KEY(a.netId,a.chan);
@@ -183,6 +184,12 @@ export function reducer(s, a) {
         seenMsgIds: pruned.seen,
         seenCount:  pruned.count,
         unread:     isReplaying ? s.unread : {...s.unread, [k]:isActive?0:(s.unread[k]||0)+1},
+        // Mentions are the subset of unread lines that name the user. The
+        // sidebar badges only these (and DMs); other unread is shown in bold.
+        mentions:   isReplaying ? s.mentions
+                  : isActive    ? {...s.mentions, [k]:0}
+                  : a.mention   ? {...s.mentions, [k]:(s.mentions[k]||0)+1}
+                  : s.mentions,
       };
     }
     case "PREPEND_MSGS": {
@@ -248,7 +255,7 @@ export function reducer(s, a) {
     }
     case "CLEAR_UNREAD": {
       const k=CHAN_KEY(a.netId,a.chan);
-      return { ...s, unread:{...s.unread,[k]:0} };
+      return { ...s, unread:{...s.unread,[k]:0}, mentions:{...s.mentions,[k]:0} };
     }
     case "SET_PRESENCE": {
       const netPres={...(s.presence[a.netId]||{})};

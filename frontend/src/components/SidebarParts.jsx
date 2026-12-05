@@ -21,10 +21,14 @@ export function CtxItem({ icon, label, onClick, color, danger }) {
   );
 }
 
-// ─── Sidebar item (channel, DM, or server tab) ───────────────────────────────
-// kind: "channel" | "dm" | "server"
-export function SidebarItem({ chanName, kind, active, unread, onClick, onContextMenu, left, muted, online, compact,
-    showDragHandle, isDragging, isDragTarget, onDragStart, onDragEnd, onDragOver, onDrop }) {
+// ─── Sidebar row (channel or direct message) ────────────────────────────────
+// One row style for both kinds so names line up in a single column.
+//   kind:     "channel" | "dm"
+//   unread:   unread line count; mentions: how many of them name the user
+//   Channels show a number badge only for mentions and are otherwise bold when
+//   unread. DMs always show their unread count. Muted rows never badge.
+export function SidebarItem({ chanName, kind, active, unread, mentions=0, onClick, onContextMenu, left, muted,
+    online, compact, mobile, showDragHandle, isDragging, isDragTarget, onDragStart, onDragEnd, onDragOver, onDrop }) {
   const T=useTheme();
   const [hov, setHov] = useState(false);
   const longPressTimer = useRef(null);
@@ -49,35 +53,31 @@ export function SidebarItem({ chanName, kind, active, unread, onClick, onContext
   const handleTouchEnd = () => clearTimeout(longPressTimer.current);
   const handleClick = (e) => { if (!didLongPress.current) onClick && onClick(e); };
 
-  let icon, label;
-  if (kind==="server") {
-    icon = <span style={{fontSize:12,opacity:0.6,flexShrink:0}}>⚡</span>;
-    label = "server";
-  } else if (kind==="dm") {
-    icon = (
-      <span style={{position:"relative",display:"inline-flex",flexShrink:0}}>
-        <Avatar nick={chanName} size={16}/>
-        {online!==undefined&&(
-          <span style={{position:"absolute",bottom:-1,right:-1,width:6,height:6,borderRadius:"50%",
-            background:online?"#4af7a0":"#555",border:`1.5px solid ${T.bg}`}}/>
-        )}
-      </span>
-    );
-    label = chanName;
-  } else {
-    // channel — show dimmed lock icon if left
-    icon = left
-      ? <span style={{fontSize:12,opacity:0.35,flexShrink:0,fontFamily:"'Inter var','Inter',sans-serif"}}>#</span>
-      : <span style={{fontSize:13,opacity:0.7,flexShrink:0,fontFamily:"'Inter var','Inter',sans-serif"}}>#</span>;
-    label = chanName.replace(/^#/,"");
-  }
+  const isDm = kind==="dm";
+  const label = isDm ? chanName : chanName.replace(/^#/,"");
+  const hasUnread = unread>0 && !active && !muted;
+  const badge = !active && !muted ? (isDm ? unread : mentions) : 0;
 
-  const textColor = left
-    ? T.textFaint
-    : active ? T.text : (!muted && unread>0) ? T.accent : T.textDim;
+  const icon = isDm ? (
+    <span style={{position:"relative",display:"inline-flex",flexShrink:0,width:18,justifyContent:"center"}}>
+      <Avatar nick={chanName} size={18}/>
+      {online!==undefined&&(
+        <span style={{position:"absolute",bottom:-1,right:-1,width:7,height:7,borderRadius:"50%",
+          background:online?T.green:T.textGhost,border:`1.5px solid ${active?T.accent:T.bgSide}`}}/>
+      )}
+    </span>
+  ) : (
+    <span style={{width:18,textAlign:"center",flexShrink:0,fontSize:15,opacity:active?0.8:0.55,
+      fontFamily:"'Inter var','Inter',sans-serif"}}>#</span>
+  );
+
+  const color = active ? T.bg
+    : left ? T.textFaint
+    : hasUnread ? T.textBright
+    : T.textDim;
 
   return (
-    <div onClick={handleClick}
+    <div className="kc-sb-hp" onClick={handleClick}
       onContextMenu={onContextMenu}
       onMouseEnter={()=>setHov(true)} onMouseLeave={()=>setHov(false)}
       onTouchStart={handleTouchStart} onTouchMove={handleTouchMove} onTouchEnd={handleTouchEnd}
@@ -86,55 +86,24 @@ export function SidebarItem({ chanName, kind, active, unread, onClick, onContext
       onDragEnd={showDragHandle?onDragEnd:undefined}
       onDragOver={showDragHandle?onDragOver:undefined}
       onDrop={showDragHandle?onDrop:undefined}
-      style={{display:"flex",alignItems:"center",justifyContent:"space-between",
-        padding:compact?(showDragHandle?"2px 8px 2px 8px":"2px 8px 2px 20px"):(showDragHandle?"4px 10px 4px 10px":"4px 10px 4px 24px"),margin:compact?"0px 4px":"1px 6px",borderRadius:4,cursor:"pointer",
-        background:active?T.accentBg2:hov?T.border:"transparent",
-        color:textColor,
-        fontWeight:active||(unread>0&&!muted)?600:400,fontSize:compact?13:15,gap:compact?4:6,
-        opacity:isDragging?0.45:left?0.55:muted?0.45:1,
+      style={{display:"flex",alignItems:"center",gap:8,
+        padding:compact?"3px 10px":mobile?"9px 12px":"5px 10px",margin:"1px 8px",borderRadius:6,
+        cursor:"pointer",background:active?T.accent:hov?T.border:"transparent",color,
+        fontWeight:active||hasUnread?600:400,fontSize:compact?13:15,
+        opacity:isDragging?0.45:left?0.6:muted?0.5:1,
         outline:isDragTarget?`2px solid ${T.accent}`:"none",transition:"opacity 0.1s",
         userSelect:"none",WebkitUserSelect:"none"}}>
-      <span style={{display:"flex",alignItems:"center",gap:5,overflow:"hidden",minWidth:0}}>
-        {showDragHandle&&(
-          <span style={{fontSize:10,color:T.textFaint,cursor:"grab",flexShrink:0,userSelect:"none",
-            lineHeight:1,letterSpacing:"-1px",opacity:hov?1:0.3,transition:"opacity 0.1s"}}
-            onMouseEnter={e=>e.currentTarget.style.color=T.textDim}
-            onMouseLeave={e=>e.currentTarget.style.color=T.textFaint}>⠿</span>
-        )}
-        {icon}
-        <span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",
-          fontStyle:left?"italic":"normal"}}>{label}</span>
-      </span>
-      {unread>0&&!active&&!muted&&(
-        <span style={{background:T.accent,color:T.bg,fontSize:11,fontWeight:800,
-          borderRadius:10,padding:"1px 5px",minWidth:16,textAlign:"center",
-          fontFamily:"'Inter var','Inter',sans-serif",flexShrink:0,lineHeight:"14px"}}>{unread>99?"99+":unread}</span>
+      {showDragHandle&&(
+        <span className="kc-sb-hv" style={{fontSize:10,cursor:"grab",flexShrink:0,userSelect:"none",
+          lineHeight:1,letterSpacing:"-1px",marginLeft:-4,marginRight:-4}}>⠿</span>
       )}
-    </div>
-  );
-}
-
-// ─── Collapsible section header ───────────────────────────────────────────────
-export function SectionHeader({ label, count, open, onToggle, compact, unread=0 }) {
-  const T=useTheme();
-  return (
-    <div onClick={onToggle}
-      style={{display:"flex",alignItems:"center",gap:4,padding:compact?"3px 8px 1px 10px":"5px 10px 2px 12px",
-        cursor:"pointer",userSelect:"none"}}
-      onMouseEnter={e=>e.currentTarget.style.background=T.border}
-      onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-      <span style={{fontSize:10,color:T.textFaint,transition:"transform 0.15s",
-        display:"inline-block",transform:open?"rotate(90deg)":"rotate(0deg)"}}>▶</span>
-      <span style={{fontFamily:"'Inter var','Inter',sans-serif",fontSize:11,fontWeight:700,
-        color:T.textDim,textTransform:"uppercase",letterSpacing:"0.08em",flex:1}}>
-        {label}
-      </span>
-      {!open&&unread>0&&(
+      {icon}
+      <span style={{flex:1,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",
+        fontStyle:left?"italic":"normal"}}>{label}</span>
+      {badge>0&&(
         <span style={{background:T.accent,color:T.bg,fontSize:11,fontWeight:800,
-          borderRadius:10,padding:"1px 5px",minWidth:17,textAlign:"center",flexShrink:0,
-          fontFamily:"'Inter var','Inter',sans-serif"}}>
-          {unread>99?"99+":unread}
-        </span>
+          borderRadius:10,padding:"1px 6px",minWidth:18,textAlign:"center",
+          fontFamily:"'Inter var','Inter',sans-serif",flexShrink:0,lineHeight:"14px"}}>{badge>99?"99+":badge}</span>
       )}
     </div>
   );
