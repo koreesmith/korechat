@@ -14,6 +14,7 @@ import { UserMenuPopup } from "./components/UserMenuPopup.jsx";
 import { CtxItem, SidebarItem } from "./components/SidebarParts.jsx";
 import { Sidebar } from "./components/Sidebar.jsx";
 import { mentionsNick } from "./mentions.js";
+import { MSG_SIZES, MsgSizeCtx } from "./prefs.js";
 import { DaySeparator, MembershipGroup, MsgRow } from "./components/Messages.jsx";
 import { InputBar } from "./components/InputBar.jsx";
 
@@ -121,6 +122,11 @@ export function KoreChat({ currentUser: _currentUser, onLogout, onAdmin, appThem
   React.useEffect(() => { defaultChansRef.current = defaultChans; }, [defaultChans]);
   const [unreadOnly, setUnreadOnly] = useState(() => localStorage.getItem("kc_unread_only")==="1");
   React.useEffect(() => { localStorage.setItem("kc_unread_only", unreadOnly?"1":"0"); }, [unreadOnly]);
+  const [msgSize, setMsgSize] = useState(() => {
+    const v = localStorage.getItem("kc_msg_size");
+    return v in MSG_SIZES ? v : "medium";
+  });
+  React.useEffect(() => { localStorage.setItem("kc_msg_size", msgSize); }, [msgSize]);
   const [compactMode, setCompactMode] = useState(() => localStorage.getItem("kc_compact_mode")==="1");
   React.useEffect(() => { localStorage.setItem("kc_compact_mode", compactMode?"1":"0"); }, [compactMode]);
   const [chanSortMode, setChanSortMode] = useState(() => {
@@ -1671,6 +1677,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
   return (
     <ThemeCtx.Provider value={T}>
+    <MsgSizeCtx.Provider value={MSG_SIZES[msgSize]}>
     <div style={{display:"flex",height:"100%",width:"100%",background:T.bg,
       overflow:"hidden",color:T.text,fontFamily:"'Inter var','Inter',sans-serif"}}>
 
@@ -1696,6 +1703,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           notifPerms={notifPerms} setNotifPerms={setNotifPerms}
           notifPrefs={notifPrefs} saveNotifPrefs={saveNotifPrefs}
           compactMode={compactMode} setCompactMode={setCompactMode}
+          msgSize={msgSize} setMsgSize={setMsgSize}
           currentUser={me}
           onUpdated={updated=>{ setMe(updated); delete _avatarCache[updated.username]; }}
           onLogout={onLogout}
@@ -2183,6 +2191,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         )}
       </div>
     </div>
+    </MsgSizeCtx.Provider>
     </ThemeCtx.Provider>
   );
 }

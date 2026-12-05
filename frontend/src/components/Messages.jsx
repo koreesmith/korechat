@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { useTheme } from "../theme.jsx";
 import { fmtTime, nickColor, renderText } from "../helpers.jsx";
+import { mentionsNick } from "../mentions.js";
+import { useMsgSize } from "../prefs.js";
 import { Avatar } from "./Avatar.jsx";
 import { ImageModal, LinkSafetyModal } from "./Overlays.jsx";
 
@@ -11,8 +13,8 @@ export function DaySeparator({ label }) {
   return (
     <div style={{display:"flex",alignItems:"center",gap:10,padding:"10px 16px 6px",userSelect:"none"}}>
       <div style={{flex:1,height:1,background:T.border}}/>
-      <span style={{fontSize:12,color:T.textFaint,fontFamily:"'Inter var','Inter',sans-serif",
-        fontWeight:500,letterSpacing:"0.05em",whiteSpace:"nowrap"}}>{label}</span>
+      <span style={{fontSize:12,color:T.textDim,fontFamily:"'Inter var','Inter',sans-serif",
+        fontWeight:600,letterSpacing:"0.05em",whiteSpace:"nowrap"}}>{label}</span>
       <div style={{flex:1,height:1,background:T.border}}/>
     </div>
   );
@@ -29,9 +31,9 @@ export function MembershipGroup({ msgs }) {
   if (msgs.length === 1) {
     return (
       <div style={{padding:"1px 16px 1px 58px",userSelect:"text"}}>
-        <span style={{fontSize:13,color:T.textFaint,fontStyle:"italic",
+        <span style={{fontSize:13,color:T.textDim,fontStyle:"italic",
           fontFamily:"'Inter var','Inter',sans-serif"}}>{msgs[0].text}</span>
-        {msgs[0].time&&<span style={{fontSize:11,color:T.textFaint,marginLeft:6,
+        {msgs[0].time&&<span style={{fontSize:11,color:T.textDim,marginLeft:6,
           fontFamily:"'Inter var','Inter',sans-serif"}}>{fmtTime(msgs[0].time)}</span>}
       </div>
     );
@@ -62,11 +64,11 @@ export function MembershipGroup({ msgs }) {
         style={{display:"flex",alignItems:"center",gap:6,cursor:"pointer",padding:"1px 0"}}
         onMouseEnter={e=>e.currentTarget.style.opacity="1"}
         onMouseLeave={e=>e.currentTarget.style.opacity="0.85"}>
-        <span style={{fontSize:12,color:T.textFaint,fontStyle:"italic",
+        <span style={{fontSize:12,color:T.textDim,fontStyle:"italic",
           fontFamily:"'Inter var','Inter',sans-serif"}}>{label}</span>
-        {msgs[msgs.length-1].time&&<span style={{fontSize:11,color:T.textFaint,
+        {msgs[msgs.length-1].time&&<span style={{fontSize:11,color:T.textDim,
           fontFamily:"'Inter var','Inter',sans-serif",opacity:0.7}}>{fmtTime(msgs[msgs.length-1].time)}</span>}
-        <span style={{fontSize:11,color:T.textFaint,fontFamily:"'Inter var','Inter',sans-serif",
+        <span style={{fontSize:11,color:T.textDim,fontFamily:"'Inter var','Inter',sans-serif",
           opacity:0.7}}>{open?"▼":"▶"}</span>
       </div>
       {/* Expanded detail */}
@@ -74,9 +76,9 @@ export function MembershipGroup({ msgs }) {
         <div style={{borderLeft:`2px solid ${T.borderFaint}`,paddingLeft:8,margin:"2px 0"}}>
           {msgs.map((m,i)=>(
             <div key={i} style={{display:"flex",alignItems:"baseline",gap:8,padding:"1px 0"}}>
-              <span style={{fontSize:13,color:T.textFaint,fontStyle:"italic",
+              <span style={{fontSize:13,color:T.textDim,fontStyle:"italic",
                 fontFamily:"'Inter var','Inter',sans-serif",userSelect:"text"}}>{m.text}</span>
-              {m.time&&<span style={{fontSize:11,color:T.textFaint,
+              {m.time&&<span style={{fontSize:11,color:T.textDim,
                 fontFamily:"'Inter var','Inter',sans-serif"}}>{fmtTime(m.time)}</span>}
             </div>
           ))}
@@ -143,41 +145,55 @@ export function SnippetBlock({ url, lang }) {
   );
 }
 
+// Short clock time for the gutter of continuation lines, e.g. "8:56".
+const shortTime = iso => {
+  try { return new Date(iso).toLocaleTimeString([], { hour:"numeric", minute:"2-digit", hour12:false }); }
+  catch { return ""; }
+};
+
 export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad }) {
   const T=useTheme();
+  const size=useMsgSize();
+  const [hov, setHov] = useState(false);
   const [pendingLink, setPendingLink] = useState(null);
   const [imgModal, setImgModal] = useState(null);
   if (msg.type==="system") return (
     <div style={{padding:"2px 16px 2px 58px",userSelect:"text"}}>
-      <span style={{fontSize:14,color:T.textDim,fontStyle:"italic",fontFamily:"'Inter var','Inter',sans-serif",whiteSpace:"pre-line"}}>{msg.text}</span>
-      {msg.time&&<span style={{fontSize:12,color:T.textDim,marginLeft:6,fontFamily:"'Inter var','Inter',sans-serif",verticalAlign:"top"}}>{fmtTime(msg.time)}</span>}
+      <span style={{fontSize:size-2,color:T.textDim,fontStyle:"italic",fontFamily:"'Inter var','Inter',sans-serif",whiteSpace:"pre-line"}}>{msg.text}</span>
+      {msg.time&&<span style={{fontSize:size-4,color:T.textDim,marginLeft:6,fontFamily:"'Inter var','Inter',sans-serif",verticalAlign:"top"}}>{fmtTime(msg.time)}</span>}
     </div>
   );
   const cont=prev?.type==="message"&&prev.nick===msg.nick&&(new Date(msg.time)-new Date(prev.time))<300000;
-  const mentioned=msg.nick!==myNick&&msg.text?.includes("@"+myNick);
+  // Anyone addressing you by nick, not only the literal "@nick" form.
+  const mentioned=msg.nick!==myNick&&mentionsNick(msg.text,myNick);
   return (
     <React.Fragment>
       <div style={{display:"flex",gap:12,padding:cont?"2px 16px":"8px 16px 3px",
-        background:mentioned?T.mentionBg:"transparent",
-        borderLeft:mentioned?`2px solid ${T.mentionBdr}`:"2px solid transparent"}}
-        onMouseEnter={e=>e.currentTarget.style.background=mentioned?T.mentionBg2:T.msgHover}
-        onMouseLeave={e=>e.currentTarget.style.background=mentioned?T.mentionBg:"transparent"}>
-        <div style={{width:32,flexShrink:0,paddingTop:cont?0:2,cursor:msg.nick?"pointer":"default"}}
+        background:mentioned?(hov?T.mentionBg2:T.mentionBg):hov?T.msgHover:"transparent",
+        borderLeft:mentioned?`3px solid ${T.mentionBdr}`:"3px solid transparent"}}
+        onMouseEnter={()=>setHov(true)} onMouseLeave={()=>setHov(false)}>
+        <div style={{width:32,flexShrink:0,paddingTop:cont?0:2,cursor:msg.nick?"pointer":"default",
+            textAlign:"right"}}
           onClick={e=>{if(msg.nick&&onNickClick){e.stopPropagation();onNickClick(msg.nick,e);}}}>
           {!cont&&<Avatar nick={msg.nick} size={32}/>}
+          {cont&&hov&&(
+            <span title={fmtTime(msg.time)}
+              style={{fontSize:Math.max(10,size-6),color:T.textDim,lineHeight:`${Math.round(size*1.6)}px`,
+                fontFamily:"'Inter var','Inter',sans-serif",whiteSpace:"nowrap"}}>{shortTime(msg.time)}</span>
+          )}
         </div>
         <div style={{flex:1,minWidth:0,userSelect:"text"}}>
           {!cont&&(
             <div style={{display:"flex",alignItems:"baseline",gap:8,marginBottom:2}}>
-              <span style={{fontWeight:700,fontSize:15,color:nickColor(msg.nick),fontFamily:"'Inter var','Inter',sans-serif",
+              <span style={{fontWeight:700,fontSize:size-1,color:nickColor(msg.nick),fontFamily:"'Inter var','Inter',sans-serif",
                 cursor:"pointer"}}
                 onClick={e=>{if(onNickClick){e.stopPropagation();onNickClick(msg.nick,e);}}}
                 onContextMenu={e=>{if(onNickClick){e.preventDefault();onNickClick(msg.nick,e);}}}
               >{msg.nick}</span>
-              <span style={{fontSize:12,color:T.textDim,fontFamily:"'Inter var','Inter',sans-serif"}}>{fmtTime(msg.time)}</span>
+              <span style={{fontSize:size-4,color:T.textDim,fontFamily:"'Inter var','Inter',sans-serif"}}>{fmtTime(msg.time)}</span>
             </div>
           )}
-          <div style={{fontSize:16,color:T.text,lineHeight:1.6,wordBreak:"break-word"}}>
+          <div style={{fontSize:size,color:T.text,lineHeight:1.6,wordBreak:"break-word"}}>
             {renderText(msg.text,myNick,T,setPendingLink,onImgLoad,setImgModal)}
           </div>
         </div>
