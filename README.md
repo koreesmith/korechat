@@ -127,6 +127,16 @@ make frontend-test   # lint, build, and load the bundle in headless Chromium wit
 
 The smoke test checks that the login, setup and chat screens mount without runtime errors. It does not yet exercise IRC traffic. `docker compose build` builds the bundle inside the frontend image, so the host needs no Node.
 
+## Upgrading
+
+Back up first, then rehearse the upgrade on a copy of your data before touching the live server:
+
+```
+scripts/rehearse-upgrade.sh korechat.dump
+```
+
+It loads your `pg_dump` into a throwaway Postgres, upgrades it with the current code and reports row counts before and after. The full checklist, including what to check by hand and how to roll back, is in [docs/release-checklist.md](docs/release-checklist.md).
+
 ## Environment Variables
 
 | Variable | Default | Description |
