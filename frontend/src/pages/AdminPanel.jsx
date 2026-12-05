@@ -11,11 +11,13 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
   const [showAdd,   setShowAdd]   = useState(false);
   const [editUser,  setEditUser]  = useState(null);
   const [busy,      setBusy]      = useState(false);
+  const [dir,       setDir]       = useState(null);   // directory sign-in settings
 
   const MONO = {fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"};
 
   useEffect(() => {
     AuthAPI.listUsers().then(setUsers).catch(e=>setErr(e.message));
+    AuthAPI.ldapStatus().then(setDir).catch(()=>setDir(null));
   }, []);
 
   const reload = () => AuthAPI.listUsers().then(setUsers).catch(e=>setErr(e.message));
@@ -64,6 +66,8 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
         {err && <div style={{background:T.redBg,border:`1px solid ${T.redBorder}`,borderRadius:6,
           padding:"9px 12px",fontSize:15,color:T.red,marginBottom:16}}>{err}</div>}
 
+        {dir&&<DirectoryCard info={dir} T={T} MONO={MONO}/>}
+
         <div style={{background:T.bgPanel,border:`1px solid ${T.borderFaint}`,borderRadius:10,overflow:"hidden"}}>
           {users.map((u,i)=>(
             <div key={u.id} style={{display:"flex",alignItems:"center",gap:14,padding:"14px 18px",
@@ -80,6 +84,8 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
                   <span style={{fontWeight:600,fontSize:15,color:T.textBright}}>{u.display_name||u.username}</span>
                   {u.id===currentUser.id&&<span style={{...MONO,fontSize:10,color:T.accent,
                     background:T.accentBg,border:`1px solid ${T.accentDim}`,borderRadius:3,padding:"1px 5px"}}>you</span>}
+                  {u.auth_source==="ldap"&&<span title="Signs in with the directory" style={{...MONO,fontSize:10,color:T.textDim,
+                    background:T.bg,border:`1px solid ${T.border}`,borderRadius:3,padding:"1px 5px"}}>directory</span>}
                 </div>
                 <div style={{fontSize:13,color:T.textFaint,marginTop:1}}>@{u.username}</div>
               </div>
@@ -136,9 +142,76 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
   );
 }
 
+// Directory sign-in: what is set up (the settings live in the server's
+// environment) and a button that checks it works.
+function DirectoryCard({ info, T, MONO }) {
+  const [name, setName] = useState("");
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true); setRes(null);
+    try { setRes(await AuthAPI.ldapTest(name.trim())); }
+    catch (e) { setRes({ error: String(e.message || e) }); }
+    finally { setBusy(false); }
+  };
+  const card = {background:T.bgPanel,border:`1px solid ${T.borderFaint}`,borderRadius:10,padding:"16px 18px",marginBottom:20};
+  if (!info.enabled) {
+    return (
+      <div style={card} data-testid="directory-card">
+        <div style={{fontWeight:700,color:T.textBright,marginBottom:4}}>Directory sign-in</div>
+        <div style={{fontSize:13,color:T.textFaint,lineHeight:1.5}}>
+          Off. To let people sign in with an LDAP directory account, set <code>LDAP_URL</code> and the related
+          settings in the server's environment and restart (see the README).
+        </div>
+      </div>
+    );
+  }
+  const row = (k, v) => v ? (<div style={{display:"flex",gap:10,fontSize:13,marginTop:3}}><span style={{...MONO,width:120,color:T.textFaint,flexShrink:0}}>{k}</span><span style={{color:T.text,wordBreak:"break-all"}}>{v}</span></div>) : null;
+  const yes = v => (v ? "yes" : "no");
+  return (
+    <div style={card} data-testid="directory-card">
+      <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:6}}>
+        <span style={{fontWeight:700,color:T.textBright}}>Directory sign-in</span>
+        <span style={{...MONO,fontSize:11,padding:"1px 8px",borderRadius:10,color:T.green,border:`1px solid ${T.green}55`}}>on</span>
+      </div>
+      {row("Server", info.url)}
+      {row("Encryption", {ldaps:"TLS (ldaps)",starttls:"TLS (StartTLS)",none:"none (plain text)"}[info.tls]||info.tls)}
+      {row("Lookup account", info.bind_dn||"anonymous")}
+      {row("People found in", info.user_base)}
+      {row("Search filter", info.user_filter)}
+      {row("Username field", info.username_attr)}
+      {row("Who may sign in", info.allow_filter||"everyone the search finds")}
+      {row("Admins", info.admin_filter||"set by hand in this list")}
+      <div style={{display:"flex",gap:8,alignItems:"center",marginTop:14,flexWrap:"wrap"}}>
+        <input aria-label="Person to look up" value={name} onChange={e=>setName(e.target.value)} placeholder="Username to look up (optional)"
+          onKeyDown={e=>e.key==="Enter"&&run()}
+          style={{background:T.bg,border:`1px solid ${T.border}`,borderRadius:6,color:T.text,padding:"7px 10px",fontSize:14,outline:"none",width:240}}/>
+        <button onClick={run} disabled={busy}
+          style={{...MONO,background:T.accentBg,border:`1px solid ${T.accentDim}`,borderRadius:6,color:T.accent,padding:"7px 14px",fontSize:13,cursor:"pointer"}}>
+          {busy?"Testing…":"Test connection"}
+        </button>
+      </div>
+      {res&&(
+        <div data-testid="directory-result" style={{marginTop:10,fontSize:13,lineHeight:1.6,color:res.error?T.red:T.text}}>
+          <div>Connected: {yes(res.connected)} · Lookup account signed in: {yes(res.bound)}</div>
+          {res.found!==undefined&&(
+            <div>
+              {res.found
+                ? <>Found {res.dn}. May sign in: {yes(res.allowed!==false)}{res.admin!==undefined&&<> · Would be admin: {yes(res.admin)}</>}</>
+                : "That person was not found."}
+            </div>
+          )}
+          {res.error&&<div>{res.error}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function UserFormModal({ user, onClose, onSave, busy }) {
   const T=useTheme();
   const isEdit = !!user;
+  const fromDirectory = user?.auth_source==="ldap";
   const [form, setForm] = useState({
     username:     user?.username     || "",
     display_name: user?.display_name || "",
@@ -158,10 +231,10 @@ export function UserFormModal({ user, onClose, onSave, busy }) {
     setErr("");
     if (!isEdit && !form.username) { setErr("Username is required."); return; }
     if (!isEdit && form.password.length < 8) { setErr("Password must be at least 8 characters."); return; }
-    if (form.password && form.password !== form.password2) { setErr("Passwords do not match."); return; }
+    if (!fromDirectory && form.password && form.password !== form.password2) { setErr("Passwords do not match."); return; }
     const body = { display_name: form.display_name, role: form.role };
     if (!isEdit) body.username = form.username;
-    if (form.password) body.password = form.password;
+    if (form.password && !fromDirectory) body.password = form.password;
     await onSave(body);
   };
 
@@ -190,8 +263,12 @@ export function UserFormModal({ user, onClose, onSave, busy }) {
                 <option value="admin">admin</option>
               </select>
             </div>
-            <div><label style={LS}>{isEdit?"New Password (leave blank to keep)":"Password *"}</label><input type="password" value={form.password} onChange={set("password")} style={IS} /></div>
-            <div><label style={LS}>Confirm Password</label><input type="password" value={form.password2} onChange={set("password2")} style={IS} onKeyDown={e=>e.key==="Enter"&&submit()} /></div>
+            {fromDirectory?(
+              <div style={{fontSize:13,color:T.textFaint,lineHeight:1.5}}>This person signs in with the directory, so there is no password to set here.</div>
+            ):(<>
+              <div><label style={LS}>{isEdit?"New Password (leave blank to keep)":"Password *"}</label><input type="password" value={form.password} onChange={set("password")} style={IS} /></div>
+              <div><label style={LS}>Confirm Password</label><input type="password" value={form.password2} onChange={set("password2")} style={IS} onKeyDown={e=>e.key==="Enter"&&submit()} /></div>
+            </>)}
           </div>
         </div>
         <div style={{padding:"12px 20px 16px",borderTop:`1px solid ${T.borderFaint}`,display:"flex",gap:8,justifyContent:"flex-end"}}>

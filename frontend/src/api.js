@@ -60,4 +60,6 @@ export const AuthAPI = {
   createUser:   (b)   => fetch(`${API_BASE}/admin/users`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),credentials:"include"}).then(r=>r.json()),
   updateUser:   (id,b)=> fetch(`${API_BASE}/admin/users/${id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),credentials:"include"}).then(r=>r.json()),
   deleteUser:   (id)  => fetch(`${API_BASE}/admin/users/${id}`,{method:"DELETE",credentials:"include"}),
+  ldapStatus:   ()    => fetch(`${API_BASE}/admin/ldap`,{credentials:"include"}).then(r=>r.json()),
+  ldapTest:     (username) => fetch(`${API_BASE}/admin/ldap/test`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username}),credentials:"include"}).then(r=>r.json()),
 };

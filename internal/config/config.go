@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -28,12 +29,37 @@ type Config struct {
 	// open a websocket besides the host the request was addressed to.
 	AllowedOrigins []string
 
+	// LDAP sign-in; off unless LDAP_URL is set.
+	LDAP LDAP
+
 	// Postgres
 	DatabaseURL string
 
 	// Developer
 	IRCDebug bool // log raw IRC lines sent/received
 }
+
+// LDAP holds the settings for signing in with a directory account. They come
+// from the environment so the lookup password never sits in the database or
+// passes through the API.
+type LDAP struct {
+	URL            string // ldaps://host:636 or ldap://host:389
+	BindDN         string // account used to search; empty searches anonymously
+	BindPassword   string
+	UserBase       string // where people are searched for
+	UserFilter     string // must contain {username}
+	UsernameAttr   string // becomes the KoreChat username
+	DisplayAttr    string // becomes the display name
+	AllowFilter    string // optional: only people matching this may sign in
+	AdminFilter    string // optional: people matching this are admins
+	GroupBase      string // where AllowFilter and AdminFilter search; default UserBase
+	StartTLS       bool   // upgrade ldap:// connections to TLS
+	AllowPlaintext bool   // permit ldap:// without TLS (testing only)
+	CAFile         string // extra trusted certificate authority (PEM)
+}
+
+// Enabled reports whether directory sign-in is configured.
+func (l LDAP) Enabled() bool { return strings.TrimSpace(l.URL) != "" }
 
 func Load() *Config {
 	_ = godotenv.Load()
@@ -49,6 +75,21 @@ func Load() *Config {
 		AllowedOrigins: splitList(getEnv("ALLOWED_ORIGINS", "")),
 		DatabaseURL:    getEnv("DATABASE_URL", "postgres://korechat:korechat@postgres:5432/korechat?sslmode=disable"),
 		IRCDebug:       getEnvBool("IRC_DEBUG", false),
+		LDAP: LDAP{
+			URL:            strings.TrimSpace(getEnv("LDAP_URL", "")),
+			BindDN:         getEnv("LDAP_BIND_DN", ""),
+			BindPassword:   getEnv("LDAP_BIND_PASSWORD", ""),
+			UserBase:       getEnv("LDAP_USER_BASE", ""),
+			UserFilter:     getEnv("LDAP_USER_FILTER", "(uid={username})"),
+			UsernameAttr:   getEnv("LDAP_USERNAME_ATTR", "uid"),
+			DisplayAttr:    getEnv("LDAP_DISPLAY_NAME_ATTR", "cn"),
+			AllowFilter:    getEnv("LDAP_ALLOW_FILTER", ""),
+			AdminFilter:    getEnv("LDAP_ADMIN_FILTER", ""),
+			GroupBase:      getEnv("LDAP_GROUP_BASE", ""),
+			StartTLS:       getEnvBool("LDAP_STARTTLS", true),
+			AllowPlaintext: getEnvBool("LDAP_ALLOW_PLAINTEXT", false),
+			CAFile:         getEnv("LDAP_CA_FILE", ""),
+		},
 	}
 }
 
@@ -73,6 +114,11 @@ func (c *Config) Validate() error {
 	case "auto", "true", "false":
 	default:
 		return fmt.Errorf("COOKIE_SECURE must be auto, true or false, got %q", c.CookieSecure)
+	}
+	if c.LDAP.Enabled() {
+		if err := c.LDAP.Validate(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -115,4 +161,63 @@ func getEnvBool(key string, def bool) bool {
 		return b
 	}
 	return def
+}
+
+// Validate rejects LDAP settings that cannot work or would be unsafe, so the
+// server says why at start instead of failing every sign-in.
+func (l LDAP) Validate() error {
+	u, err := url.Parse(l.URL)
+	if err != nil || u.Host == "" || (u.Scheme != "ldap" && u.Scheme != "ldaps") {
+		return fmt.Errorf("LDAP_URL must look like ldaps://host:636 or ldap://host:389, got %q", l.URL)
+	}
+	if u.Scheme == "ldap" && !l.StartTLS && !l.AllowPlaintext {
+		return fmt.Errorf("LDAP_URL is ldap:// with LDAP_STARTTLS off: passwords would cross the network in the clear; use ldaps://, turn LDAP_STARTTLS on, or set LDAP_ALLOW_PLAINTEXT=true for testing")
+	}
+	if strings.TrimSpace(l.UserBase) == "" {
+		return fmt.Errorf("LDAP_USER_BASE is required (for example ou=people,dc=example,dc=org)")
+	}
+	if !strings.Contains(l.UserFilter, "{username}") {
+		return fmt.Errorf("LDAP_USER_FILTER must contain {username}, got %q", l.UserFilter)
+	}
+	if strings.TrimSpace(l.UsernameAttr) == "" {
+		return fmt.Errorf("LDAP_USERNAME_ATTR must not be empty")
+	}
+	if l.BindPassword != "" && l.BindDN == "" {
+		return fmt.Errorf("LDAP_BIND_PASSWORD is set without LDAP_BIND_DN")
+	}
+	for name, f := range map[string]string{"LDAP_USER_FILTER": l.UserFilter, "LDAP_ALLOW_FILTER": l.AllowFilter, "LDAP_ADMIN_FILTER": l.AdminFilter} {
+		if f != "" && !balancedFilter(f) {
+			return fmt.Errorf("%s is not a valid filter (it must be wrapped in parentheses, like (uid={username})): %q", name, f)
+		}
+	}
+	if l.CAFile != "" {
+		if _, err := os.Stat(l.CAFile); err != nil {
+			return fmt.Errorf("LDAP_CA_FILE: %v", err)
+		}
+	}
+	return nil
+}
+
+// balancedFilter checks the outer shape of a filter: it starts with ( , ends
+// with ) , and the brackets pair up. The directory checks the rest.
+func balancedFilter(f string) bool {
+	f = strings.TrimSpace(f)
+	if !strings.HasPrefix(f, "(") || !strings.HasSuffix(f, ")") {
+		return false
+	}
+	depth := 0
+	for i := 0; i < len(f); i++ {
+		switch f[i] {
+		case '\\':
+			i++ // an escaped character
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
 }

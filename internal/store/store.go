@@ -434,6 +434,12 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v24 (saved_items): %w", err)
 	}
 
+	// v25: where an account signs in: "local" (password here) or "ldap"
+	// (password checked by the directory, none stored).
+	if _, err := s.db.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_source TEXT NOT NULL DEFAULT 'local'`); err != nil {
+		return fmt.Errorf("migrate v25 (users.auth_source): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
@@ -481,11 +487,14 @@ func (s *DB) CreateUser(u *users.User) (*users.User, error) {
 	if u.Role == "" {
 		u.Role = users.RoleUser
 	}
+	if u.AuthSource == "" {
+		u.AuthSource = users.SourceLocal
+	}
 
 	_, err := s.db.Exec(
-		`INSERT INTO users (id, username, password_hash, display_name, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, role, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-		u.ID, u.Username, u.PasswordHash, u.DisplayName, u.Theme, u.SidebarCollapsed, u.SidebarNetworkOrder, u.SidebarStarred, u.SidebarMuted, u.Role, u.CreatedAt, u.UpdatedAt,
+		`INSERT INTO users (id, username, password_hash, display_name, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, role, created_at, updated_at, auth_source)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		u.ID, u.Username, u.PasswordHash, u.DisplayName, u.Theme, u.SidebarCollapsed, u.SidebarNetworkOrder, u.SidebarStarred, u.SidebarMuted, u.Role, u.CreatedAt, u.UpdatedAt, u.AuthSource,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create user: %w", err)
@@ -496,7 +505,7 @@ func (s *DB) CreateUser(u *users.User) (*users.User, error) {
 // GetUserByID fetches a user by primary key.
 func (s *DB) GetUserByID(id string) (*users.User, error) {
 	return s.scanUser(s.db.QueryRow(
-		`SELECT id, username, password_hash, display_name, avatar_url, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, sidebar_ignored, default_channels, role, created_at, updated_at
+		`SELECT id, username, password_hash, display_name, avatar_url, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, sidebar_ignored, default_channels, role, created_at, updated_at, auth_source
 		 FROM users WHERE id = $1`, id,
 	))
 }
@@ -504,7 +513,7 @@ func (s *DB) GetUserByID(id string) (*users.User, error) {
 // GetUserByUsername fetches a user by username (case-insensitive).
 func (s *DB) GetUserByUsername(username string) (*users.User, error) {
 	return s.scanUser(s.db.QueryRow(
-		`SELECT id, username, password_hash, display_name, avatar_url, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, sidebar_ignored, default_channels, role, created_at, updated_at
+		`SELECT id, username, password_hash, display_name, avatar_url, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, sidebar_ignored, default_channels, role, created_at, updated_at, auth_source
 		 FROM users WHERE LOWER(username) = LOWER($1)`, username,
 	))
 }
@@ -513,7 +522,7 @@ func (s *DB) GetUserByUsername(username string) (*users.User, error) {
 // (case-insensitive). This resolves IRC nicks → KoreChat user avatars.
 func (s *DB) GetUserByIRCNick(ircNick string) (*users.User, error) {
 	return s.scanUser(s.db.QueryRow(
-		`SELECT u.id, u.username, u.password_hash, u.display_name, u.avatar_url, u.theme, u.sidebar_collapsed, u.sidebar_network_order, u.sidebar_starred, u.sidebar_muted, u.default_channels, u.role, u.created_at, u.updated_at
+		`SELECT u.id, u.username, u.password_hash, u.display_name, u.avatar_url, u.theme, u.sidebar_collapsed, u.sidebar_network_order, u.sidebar_starred, u.sidebar_muted, u.sidebar_ignored, u.default_channels, u.role, u.created_at, u.updated_at, u.auth_source
 		 FROM users u
 		 JOIN networks n ON n.user_id = u.id
 		 WHERE LOWER(n.nick) = LOWER($1)
@@ -524,7 +533,7 @@ func (s *DB) GetUserByIRCNick(ircNick string) (*users.User, error) {
 // ListUsers returns all users, ordered by created_at.
 func (s *DB) ListUsers() ([]*users.User, error) {
 	rows, err := s.db.Query(
-		`SELECT id, username, password_hash, display_name, avatar_url, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, sidebar_ignored, default_channels, role, created_at, updated_at
+		`SELECT id, username, password_hash, display_name, avatar_url, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, sidebar_ignored, default_channels, role, created_at, updated_at, auth_source
 		 FROM users ORDER BY created_at ASC`,
 	)
 	if err != nil {
@@ -841,7 +850,7 @@ type scannable interface {
 
 func (s *DB) scanUser(row scannable) (*users.User, error) {
 	u := &users.User{}
-	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Theme, &u.SidebarCollapsed, &u.SidebarNetworkOrder, &u.SidebarStarred, &u.SidebarMuted, &u.SidebarIgnored, &u.DefaultChannels, &u.Role, &u.CreatedAt, &u.UpdatedAt)
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Theme, &u.SidebarCollapsed, &u.SidebarNetworkOrder, &u.SidebarStarred, &u.SidebarMuted, &u.SidebarIgnored, &u.DefaultChannels, &u.Role, &u.CreatedAt, &u.UpdatedAt, &u.AuthSource)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errors.New("user not found")
 	}
@@ -850,7 +859,7 @@ func (s *DB) scanUser(row scannable) (*users.User, error) {
 
 func (s *DB) scanUserRow(rows *sql.Rows) (*users.User, error) {
 	u := &users.User{}
-	err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Theme, &u.SidebarCollapsed, &u.SidebarNetworkOrder, &u.SidebarStarred, &u.SidebarMuted, &u.SidebarIgnored, &u.DefaultChannels, &u.Role, &u.CreatedAt, &u.UpdatedAt)
+	err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Theme, &u.SidebarCollapsed, &u.SidebarNetworkOrder, &u.SidebarStarred, &u.SidebarMuted, &u.SidebarIgnored, &u.DefaultChannels, &u.Role, &u.CreatedAt, &u.UpdatedAt, &u.AuthSource)
 	return u, err
 }
 

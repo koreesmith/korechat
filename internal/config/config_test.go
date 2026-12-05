@@ -56,3 +56,39 @@ func TestLoadDefaultsToNoSecret(t *testing.T) {
 		t.Error("a missing JWT_SECRET must not validate")
 	}
 }
+
+func TestLDAPSettingsComeFromTheEnvironmentAndAreChecked(t *testing.T) {
+	for _, k := range []string{"LDAP_URL", "LDAP_USER_BASE", "LDAP_BIND_DN", "LDAP_BIND_PASSWORD", "LDAP_ADMIN_FILTER"} {
+		t.Setenv(k, "")
+	}
+	c := Load()
+	if c.LDAP.Enabled() {
+		t.Error("LDAP is on without LDAP_URL")
+	}
+	if c.LDAP.UserFilter != "(uid={username})" || c.LDAP.UsernameAttr != "uid" || !c.LDAP.StartTLS || c.LDAP.AllowPlaintext {
+		t.Errorf("defaults: %+v", c.LDAP)
+	}
+	good := strings.Repeat("a", 64)
+	c.JWTSecret, c.CookieSecure = good, "auto"
+	if err := c.Validate(); err != nil {
+		t.Errorf("with LDAP off: %v", err)
+	}
+
+	t.Setenv("LDAP_URL", "ldaps://ldap.example.org")
+	t.Setenv("LDAP_USER_BASE", "ou=people,dc=example,dc=org")
+	t.Setenv("LDAP_BIND_DN", "cn=reader,dc=example,dc=org")
+	t.Setenv("LDAP_BIND_PASSWORD", "pw")
+	t.Setenv("LDAP_ADMIN_FILTER", "(memberOf=cn=admins,dc=example,dc=org)")
+	c = Load()
+	c.JWTSecret, c.CookieSecure = good, "auto"
+	if !c.LDAP.Enabled() || c.LDAP.BindDN != "cn=reader,dc=example,dc=org" || c.LDAP.BindPassword != "pw" || c.LDAP.AdminFilter == "" {
+		t.Errorf("not read: %+v", c.LDAP)
+	}
+	if err := c.Validate(); err != nil {
+		t.Errorf("good LDAP settings refused: %v", err)
+	}
+	c.LDAP.UserBase = ""
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "LDAP_USER_BASE") {
+		t.Errorf("a missing base was not reported: %v", err)
+	}
+}

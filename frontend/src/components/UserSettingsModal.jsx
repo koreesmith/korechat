@@ -299,7 +299,14 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                 )}
 
                 {/* Password sub-tab */}
-                {profileTab==="password"&&(
+                {profileTab==="password"&&currentUser.auth_source==="ldap"&&(
+                  <div data-testid="directory-password" style={{background:T.bg,border:`1px solid ${T.border}`,borderRadius:8,
+                    padding:"14px 16px",fontSize:14,color:T.textDim,lineHeight:1.6}}>
+                    You sign in with your organisation's directory account, so your password is kept and changed there,
+                    not in KoreChat.
+                  </div>
+                )}
+                {profileTab==="password"&&currentUser.auth_source!=="ldap"&&(
                   <div style={{display:"flex",flexDirection:"column",gap:12}}>
                     <div><label style={LS}>Current Password</label>
                       <input type="password" value={curPw} onChange={e=>setCurPw(e.target.value)}
@@ -362,7 +369,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                         </button>
                       ) : (
                         <div style={{display:"flex",flexDirection:"column",gap:8}}>
-                          <label style={LS}>Confirm your password</label>
+                          <label style={LS}>{currentUser.auth_source==="ldap"?"Confirm your directory password":"Confirm your password"}</label>
                           <input type="password" value={delPw} onChange={e=>{setDelPw(e.target.value);setDelErr("");}}
                             style={IS} autoComplete="current-password"
                             onKeyDown={e=>e.key==="Enter"&&handleDeleteAccount()}

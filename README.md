@@ -145,6 +145,52 @@ The smoke test checks that the login, setup and chat screens mount without runti
 | `DATABASE_URL` | — | Full Postgres connection string — **this is what the backend uses**; the password here must match `POSTGRES_PASSWORD` |
 | `IRC_DEBUG` | `false` | Log raw IRC lines to stdout |
 | `FRONTEND_PORT` | `80` | Host port for the nginx frontend |
+| `LDAP_URL` | none | Turns on directory sign-in: `ldaps://host:636` or `ldap://host:389`. See [Sign in with LDAP](#sign-in-with-ldap) for this and the `LDAP_*` settings below |
+| `LDAP_USER_BASE` | none | Where people are searched for, for example `ou=people,dc=example,dc=org`. Required with `LDAP_URL` |
+| `LDAP_USER_FILTER` | `(uid={username})` | Search filter; `{username}` is replaced by the escaped name typed at sign-in |
+| `LDAP_USERNAME_ATTR` | `uid` | The entry attribute that becomes the KoreChat username |
+| `LDAP_DISPLAY_NAME_ATTR` | `cn` | The entry attribute that becomes the display name |
+| `LDAP_BIND_DN`, `LDAP_BIND_PASSWORD` | none | Account used to search. Leave empty to search anonymously |
+| `LDAP_ALLOW_FILTER` | none | Only people matching this may sign in (`{username}` and `{dn}` are available) |
+| `LDAP_ADMIN_FILTER` | none | People matching this are admins (`{username}` and `{dn}` are available) |
+| `LDAP_GROUP_BASE` | `LDAP_USER_BASE` | Where `LDAP_ALLOW_FILTER` and `LDAP_ADMIN_FILTER` search |
+| `LDAP_STARTTLS` | `true` | Upgrade an `ldap://` connection to TLS before any password is sent |
+| `LDAP_CA_FILE` | none | PEM file with an extra certificate authority to trust for the directory |
+| `LDAP_ALLOW_PLAINTEXT` | `false` | Allow `ldap://` with no TLS at all. For testing on a trusted network only |
+
+## Sign in with LDAP
+
+People can sign in with their directory account. Local accounts keep working beside it.
+
+Set at least `LDAP_URL` and `LDAP_USER_BASE` in `.env` and restart. The server checks the settings at start and refuses to run with ones that cannot work (for example plain `ldap://` with no TLS).
+
+```
+LDAP_URL=ldaps://ldap.example.org:636
+LDAP_BIND_DN=cn=reader,dc=example,dc=org
+LDAP_BIND_PASSWORD=...
+LDAP_USER_BASE=ou=people,dc=example,dc=org
+LDAP_USER_FILTER=(uid={username})
+# Optional: who may sign in, and who is an admin
+LDAP_GROUP_BASE=ou=groups,dc=example,dc=org
+LDAP_ALLOW_FILTER=(&(cn=chat-users)(member={dn}))
+LDAP_ADMIN_FILTER=(&(cn=chat-admins)(member={dn}))
+```
+
+How it behaves:
+
+- **One form.** The sign-in page is unchanged. A name that belongs to a local account is checked locally and never sent to the directory, so local admins can still sign in when the directory is down. Any other name is looked up in the directory.
+- **First sign-in creates the account.** It has no stored password and is marked "directory" in the admin list. The username comes from `LDAP_USERNAME_ATTR` and must be letters, digits and `. _ @ -`.
+- **Local names are protected.** If a directory entry would give a name that is already a local account, the sign-in is refused. A directory person can never become a local account.
+- **Passwords stay in the directory.** KoreChat cannot change or reset them, and confirming "delete my account" asks the directory.
+- **Roles.** Without `LDAP_ADMIN_FILTER`, new people are users and an admin can promote them by hand. With it, the role is set from the directory at every sign-in, so removing someone from the admin group demotes them at their next sign-in.
+- **Display names** follow `LDAP_DISPLAY_NAME_ATTR` at every sign-in.
+- **Safety.** The name typed is escaped before it goes into a filter. An empty password is refused. A search that matches more than one entry is refused. Certificates are always checked (use `LDAP_CA_FILE` for a private authority). After 8 failed attempts for a name from one address, further attempts are refused for 10 minutes without asking the directory. Passwords are never logged.
+- **Outages.** If the directory cannot be reached, directory people see "directory sign-in is unavailable" and local accounts are unaffected.
+- **Sessions.** Someone removed from the directory, or from `LDAP_ALLOW_FILTER`, cannot sign in again but stays signed in until their session ends.
+
+The admin panel shows the current settings (never the password) and has a "Test connection" button. Give it a username to see whether that person is found, allowed and an admin.
+
+To try this against a throwaway directory, run `make test-ldap`.
 
 ## API Endpoints
 
@@ -167,6 +213,8 @@ The smoke test checks that the login, setup and chat screens mount without runti
 | `GET` | `/api/v1/unread` | Windows with unread lines, from synced read markers |
 | `PUT` | `/api/v1/read-markers` | Mark a window read up to a time |
 | `POST` | `/api/v1/read-markers/all` | Mark every window read |
+| `GET` | `/api/v1/admin/ldap` | Directory sign-in settings, without secrets (admin) |
+| `POST` | `/api/v1/admin/ldap/test` | Check the directory connection, and optionally look up a username (admin) |
 | `GET` `POST` `DELETE` | `/api/v1/saved` | Saved messages and their reminders (`POST` saves or changes a reminder, `DELETE /saved/{id}` removes) |
 | `GET` | `/api/v1/reactions?network_id=&target=` | Emoji reactions in one window, as `{msgid, nick, emoji}` |
 | `GET` | `/api/v1/thread?network_id=&msgid=` | A message with every reply to it, oldest first |

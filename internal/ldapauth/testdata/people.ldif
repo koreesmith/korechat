@@ -1,0 +1,70 @@
+# Test directory for the LDAP integration test. Base: dc=example,dc=org.
+# Every password here is a throwaway for a container on 127.0.0.1.
+
+dn: ou=people,dc=example,dc=org
+objectClass: organizationalUnit
+ou: people
+
+dn: ou=groups,dc=example,dc=org
+objectClass: organizationalUnit
+ou: groups
+
+dn: uid=alice,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+uid: alice
+cn: Alice Admin
+sn: Admin
+mail: alice@example.org
+userPassword: alice-pass
+
+dn: uid=bob,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+uid: bob
+cn: Bob Builder
+sn: Builder
+mail: bob@example.org
+userPassword: bob-pass
+
+dn: uid=carol,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+uid: carol
+cn: Carol Outsider
+sn: Outsider
+mail: carol@example.org
+userPassword: carol-pass
+
+# A name KoreChat cannot use as a username (it holds a space).
+dn: uid=bad user,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+uid: bad user
+cn: Bad Name
+sn: Name
+userPassword: bad-pass
+
+# Two entries that answer to the same mail value: an ambiguous search.
+dn: uid=twin1,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+uid: twin1
+cn: Twin One
+sn: Twin
+mail: twin@example.org
+userPassword: twin-pass
+
+dn: uid=twin2,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+uid: twin2
+cn: Twin Two
+sn: Twin
+mail: twin@example.org
+userPassword: twin-pass
+
+dn: cn=chat-users,ou=groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: chat-users
+member: uid=alice,ou=people,dc=example,dc=org
+member: uid=bob,ou=people,dc=example,dc=org
+
+dn: cn=chat-admins,ou=groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: chat-admins
+member: uid=alice,ou=people,dc=example,dc=org
