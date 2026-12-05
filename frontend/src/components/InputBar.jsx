@@ -3,6 +3,7 @@ import { CMDS } from "../commands.js";
 import { useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { MAX_DIRECT_LINES, splitLines, commandLines, caretOnFirstLine, caretOnLastLine } from "../composer.js";
+import { dragHasFiles, pickAttachment, sizeText } from "../attach.js";
 import { EmojiPicker } from "./EmojiPicker.jsx";
 import { toIrc, toggleMark } from "../ircFormat.js";
 import { applyEmoji, insertAt, loadEmoji, rememberEmoji, replaceShortcodes, searchEmoji, shortcodeAt } from "../emoji.js";
@@ -56,6 +57,9 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
   };
   const [sugIdx,     setSugIdx]   = useState(0);
   const [uploading,  setUploading]= useState(false);
+  const [attachment, setAttachment] = useState(null); // { file, url, extra }
+  const [attachNote, setAttachNote] = useState("");
+  const [dragging,   setDragging]   = useState(false);
   const [pending,    setPending]  = useState(null); // lines awaiting confirmation
   const [codeModal,  setCodeModal]= useState(false);
   const [codeText,   setCodeText] = useState("");
@@ -94,6 +98,34 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
     el.style.height = Math.min(el.scrollHeight, MAX_H) + "px";
     el.style.overflowY = el.scrollHeight > MAX_H ? "auto" : "hidden";
   }, [val]);
+
+  // Pictures pasted or dropped anywhere on the page wait here for a look first.
+  const takeFiles = files => {
+    const r = pickAttachment(files);
+    if (r.error !== undefined && !r.file) { setAttachNote(r.error); return; }
+    setAttachNote(r.extra ? `${r.extra} other file${r.extra === 1 ? " was" : "s were"} left out. Only the first picture is sent.` : "");
+    setAttachment(prev => { if (prev) URL.revokeObjectURL(prev.url); return { file: r.file, url: URL.createObjectURL(r.file) }; });
+    inputRef.current?.focus();
+  };
+  const dropAttachment = () => setAttachment(prev => { if (prev) URL.revokeObjectURL(prev.url); return null; });
+  const sendAttachment = async () => {
+    if (!attachment || !onPhotoUpload) return;
+    const { file } = attachment;
+    dropAttachment(); setAttachNote("");
+    setUploading(true);
+    try { await onPhotoUpload(file); } finally { setUploading(false); }
+  };
+  useEffect(() => {
+    if (!onPhotoUpload || disabled) return;
+    let depth = 0;
+    const enter = e => { if (dragHasFiles(e)) { depth++; setDragging(true); } };
+    const over  = e => { if (dragHasFiles(e)) e.preventDefault(); };
+    const leave = e => { if (dragHasFiles(e) && --depth <= 0) { depth = 0; setDragging(false); } };
+    const drop  = e => { if (!dragHasFiles(e)) return; e.preventDefault(); depth = 0; setDragging(false); takeFiles(e.dataTransfer.files); };
+    window.addEventListener("dragenter", enter); window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave); window.addEventListener("drop", drop);
+    return () => { window.removeEventListener("dragenter", enter); window.removeEventListener("dragover", over); window.removeEventListener("dragleave", leave); window.removeEventListener("drop", drop); };
+  }); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sendLine = v => {
     // :tada: written out in full is sent as the emoji, except in commands.
@@ -189,6 +221,25 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
           </div>
         </div>
       )}
+      {dragging&&(
+        <div style={{position:"fixed",inset:0,zIndex:350,background:"#00000099",display:"flex",alignItems:"center",justifyContent:"center",pointerEvents:"none"}}>
+          <div style={{border:`3px dashed ${T.accent}`,borderRadius:16,padding:"36px 56px",color:T.textBright,fontSize:20,background:T.bgPanel}}>Drop a picture to send it</div>
+        </div>
+      )}
+      {attachNote&&!attachment&&<div style={{fontSize:13,color:T.amber||T.accent,padding:"0 4px 8px"}}>{attachNote}</div>}
+      {attachment&&(
+        <div style={{display:"flex",alignItems:"center",gap:12,background:T.bgPanel,border:`1px solid ${T.accentDim}`,borderRadius:8,padding:8,marginBottom:8}}>
+          <img src={attachment.url} alt="" style={{width:56,height:56,objectFit:"cover",borderRadius:6}}/>
+          <div style={{flex:1,minWidth:0,fontSize:14,color:T.text}}>
+            <div style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{attachment.file.name||"Pasted picture"}</div>
+            <div style={{fontSize:12,color:T.textFaint}}>{sizeText(attachment.file.size)}{attachNote?` · ${attachNote}`:""}</div>
+          </div>
+          <button onClick={sendAttachment} disabled={uploading}
+            style={{background:T.accent,border:"none",color:"#0a1628",fontWeight:700,borderRadius:5,padding:"6px 14px",cursor:"pointer",fontSize:14}}>Send</button>
+          <button onClick={()=>{dropAttachment();setAttachNote("");}}
+            style={{background:"none",border:`1px solid ${T.border}`,color:T.textDim,borderRadius:5,padding:"6px 12px",cursor:"pointer",fontSize:14}}>Cancel</button>
+        </div>
+      )}
       {emojiSug&&(
         <div role="listbox" aria-label="Emoji suggestions" style={{background:T.bgPanel,border:`1px solid ${T.accentDim}`,borderRadius:6,padding:"4px 0",marginBottom:8,maxHeight:260,overflowY:"auto"}}>
           {emojiSug.items.map((e,n)=>(
@@ -260,9 +311,15 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
         <span style={{color:T.textFaint,flexShrink:0,fontSize:16,lineHeight:LINE_H+"px"}}>›</span>
         <textarea ref={inputRef} value={val} disabled={disabled} rows={1}
           onChange={e=>{setVal(e.target.value);updateSuggest(e.target.value);updateEmojiSug(e.target.value,e.target.selectionStart);if(pending)setPending(null);}}
+          onPaste={e=>{
+            const files=Array.from(e.clipboardData?.files||[]);
+            if (files.length&&onPhotoUpload) { e.preventDefault(); takeFiles(files); }
+          }}
           onKeyDown={e=>{
             if (e.nativeEvent.isComposing) return;
             const el=e.currentTarget;
+            if (attachment&&e.key==="Enter"&&!e.shiftKey&&!val.trim()) { e.preventDefault(); sendAttachment(); return; }
+            if (attachment&&e.key==="Escape") { dropAttachment(); setAttachNote(""); return; }
             if ((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&["b","i"].includes(e.key.toLowerCase())) {
               e.preventDefault(); format(e.key.toLowerCase()==="b"?"*":"_"); return;
             }
