@@ -26,6 +26,7 @@ type Entry struct {
 	Text        string    `json:"text"`
 	Timestamp   time.Time `json:"timestamp"`
 	MsgID       string    `json:"msgid"` // server-assigned IRCv3 msgid, "" when the server sent none
+	ReplyTo     string    `json:"reply_to,omitempty"` // msgid of the message this replies to (+draft/reply)
 	// Target is the lowercased conversation partner for direct messages (the
 	// other party, whether we sent or received), "" for channel and server
 	// traffic. It lets DM history be queried by exact conversation.
@@ -171,8 +172,8 @@ func (l *Logger) seedReadMarker(e *Entry) {
 // the partial (user, network, msgid) index for rows that have one.
 const insertSQL = `
 	INSERT INTO message_logs
-	  (user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target)
-	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+	  (user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target, reply_to)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 	ON CONFLICT DO NOTHING`
 
 // insertArgs returns the values for insertSQL, in order.
@@ -180,7 +181,7 @@ func (e *Entry) insertArgs() []interface{} {
 	return []interface{}{
 		e.UserID, e.NetworkID, e.NetworkName,
 		e.Channel, e.Nick, e.Type, e.Text, e.Timestamp,
-		e.MsgID, e.Target,
+		e.MsgID, e.Target, e.ReplyTo,
 	}
 }
 
@@ -242,7 +243,7 @@ func (l *Logger) Query(userID string, p QueryParams) (*QueryResult, error) {
 		orderDir = "ASC"
 	}
 	q := fmt.Sprintf(`
-		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target
+		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target, reply_to
 		FROM message_logs WHERE %s
 		ORDER BY timestamp %s
 		LIMIT $%d OFFSET $%d`, where, orderDir, len(args)-1, len(args))
@@ -257,7 +258,7 @@ func (l *Logger) Query(userID string, p QueryParams) (*QueryResult, error) {
 	for rows.Next() {
 		e := &Entry{}
 		if err := rows.Scan(&e.ID, &e.UserID, &e.NetworkID, &e.NetworkName,
-			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target); err != nil {
+			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target, &e.ReplyTo); err != nil {
 			return nil, err
 		}
 		e.Cursor = MakeCursor(e.Timestamp, e.ID)
@@ -276,7 +277,7 @@ func (l *Logger) QueryAll(userID string, p QueryParams) ([]*Entry, error) {
 	where, args := l.buildWhere(userID, p)
 	args = append(args, p.Limit, p.Offset)
 	q := fmt.Sprintf(`
-		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target
+		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target, reply_to
 		FROM message_logs WHERE %s
 		ORDER BY timestamp ASC
 		LIMIT $%d OFFSET $%d`, where, len(args)-1, len(args))
@@ -291,7 +292,7 @@ func (l *Logger) QueryAll(userID string, p QueryParams) ([]*Entry, error) {
 	for rows.Next() {
 		e := &Entry{}
 		if err := rows.Scan(&e.ID, &e.UserID, &e.NetworkID, &e.NetworkName,
-			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target); err != nil {
+			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target, &e.ReplyTo); err != nil {
 			return nil, err
 		}
 		entries = append(entries, e)
@@ -354,8 +355,12 @@ func (e *Entry) ToRawLine() string {
 		if e.Channel == "" {
 			return "" // DM with no channel target — skip
 		}
-		return fmt.Sprintf("@msgid=%s @time=%s :%s!*@* %s %s :%s",
-			e.replayMsgID(), ts, e.Nick, e.Type, e.Channel, e.Text)
+		tags := "msgid=" + e.replayMsgID()
+		if e.ReplyTo != "" {
+			tags += ";+draft/reply=" + e.ReplyTo
+		}
+		return fmt.Sprintf("@%s @time=%s :%s!*@* %s %s :%s",
+			tags, ts, e.Nick, e.Type, e.Channel, e.Text)
 	}
 	return ""
 }
@@ -462,7 +467,7 @@ func parseIRCLine(raw, networkID, networkName string) *Entry {
 
 	// Parse IRCv3 tags (@tag=val ...) — extract server-time before stripping
 	var serverTime time.Time
-	var msgID string
+	var msgID, replyTo string
 	if strings.HasPrefix(line, "@") {
 		sp := strings.Index(line, " ")
 		if sp < 0 {
@@ -472,6 +477,9 @@ func parseIRCLine(raw, networkID, networkName string) *Entry {
 		for _, tag := range strings.Split(tagStr, ";") {
 			if strings.HasPrefix(tag, "msgid=") {
 				msgID = tag[6:]
+			}
+			if strings.HasPrefix(tag, "+draft/reply=") {
+				replyTo = tag[13:]
 			}
 			if strings.HasPrefix(tag, "time=") {
 				if t, err := time.Parse(time.RFC3339Nano, tag[5:]); err == nil {
@@ -529,6 +537,7 @@ func parseIRCLine(raw, networkID, networkName string) *Entry {
 		Type:        cmd,
 		Timestamp:   now,
 		MsgID:       msgID,
+		ReplyTo:     replyTo,
 	}
 
 	// params splits the remaining text respecting the trailing ":param" convention

@@ -332,7 +332,7 @@ export function handleIrcLine(c, netId, raw) {
         const chan=isServer?STATUS_CHAN:isDM?(from===me?target:from):target;
 
         if (!chan) break;
-        const msgObj={ type:"message", nick:from, text:displayText, time, id:tags.msgid||Math.random().toString(36), msgid:realMsgId(tags.msgid) };
+        const msgObj={ type:"message", nick:from, text:displayText, time, id:tags.msgid||Math.random().toString(36), msgid:realMsgId(tags.msgid), replyTo:tags["+draft/reply"]||"" };
         // If this message carries a batch tag, route it into the batch accumulator
         if (tags.batch) {
           const bkey=netId+"::"+tags.batch;

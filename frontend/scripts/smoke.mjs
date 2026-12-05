@@ -843,7 +843,7 @@ for (const on of [false, true]) {
     await page.waitForTimeout(300);
     await page.reload();
     await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
-    await page.getByText("worth a read").waitFor({ timeout: 5000 });
+    await page.getByText("worth a read").first().waitFor({ timeout: 5000 });
     await page.waitForTimeout(500);
     if (await page.getByTestId("link-preview").count()) errors.push("a card appeared with previews off");
   } catch (e) {
@@ -890,6 +890,64 @@ for (const on of [false, true]) {
     errors.push(`reactions (${step}): ` + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} reactions${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
+// Replies: a reply shows its quoted parent, sending one carries the tag, the thread opens.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  tagLines.length = 0;
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+
+    step = "quote";
+    const quote = page.getByTestId("reply-quote").first();
+    await quote.waitFor({ timeout: 8000 });
+    const q = await quote.innerText();
+    if (!/kavey/.test(q) || !/worth a read/.test(q)) errors.push("quote text: " + q);
+
+    step = "thread link";
+    const link = page.getByTestId("thread-link").first();
+    await link.waitFor({ timeout: 5000 });
+    if (!/1 reply/.test(await link.innerText())) errors.push("thread link: " + (await link.innerText()));
+    await link.click();
+    const panel = page.getByRole("complementary", { name: "Thread" });
+    await panel.getByText("agreed, good read").waitFor({ timeout: 5000 });
+    await panel.getByRole("button", { name: "Close thread" }).click();
+
+    step = "send a reply";
+    await page.locator('[data-mid="story1"]').hover();
+    await page.getByRole("button", { name: "Reply", exact: true }).click();
+    await page.getByText(/Replying to/).waitFor({ timeout: 3000 });
+    const input = page.getByPlaceholder(/Message #ameth/);
+    await input.fill("thanks for the link");
+    await input.press("Enter");
+    for (let i = 0; i < 60 && !tagLines.some(l => /PRIVMSG/.test(l)); i++) await page.waitForTimeout(50);
+    const sent = tagLines.find(l => /PRIVMSG/.test(l)) || "";
+    if (sent !== "@+draft/reply=story1 PRIVMSG #ameth :thanks for the link") errors.push("sent: " + sent);
+    if (await page.getByText(/Replying to/).count()) errors.push("the reply banner stayed after sending");
+
+    step = "cancel";
+    await page.locator('[data-mid="story1"]').hover();
+    await page.getByRole("button", { name: "Reply", exact: true }).click();
+    await page.getByText(/Replying to/).waitFor({ timeout: 3000 });
+    await page.getByRole("button", { name: "Cancel reply" }).click();
+    if (await page.getByText(/Replying to/).count()) errors.push("cancel did not clear the reply");
+    await input.fill("plain again");
+    await input.press("Enter");
+    await page.waitForTimeout(300);
+    const plain = tagLines.filter(l => /plain again/.test(l));
+    if (plain.length) errors.push("a cancelled reply was still tagged: " + plain[0]);
+  } catch (e) {
+    errors.push(`replies (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} replies${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }

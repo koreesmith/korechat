@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { MsgActionsContext } from "./components/msgActions.js";
+import { ThreadPanel } from "./components/ThreadPanel.jsx";
+import { indexReplies, quoteText } from "./threads.js";
 import { loadReactions, mine, reactionLine, reactionsFor } from "./reactions.js";
 import { CHAN_KEY, INIT, STATUS_CHAN, isChanName, realMsgId, reducer } from "./state.js";
 import { getNotifPermission } from "./config.js";
@@ -726,7 +728,12 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
   }, [markAllRead]);
 
   // ── command handler ────────────────────────────────────────────────────────
-  const handleSend = useCallback((...a) => handleSendTextImpl({ checkNick, activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory }, ...a), [activeNet, activeChanName, addSys, ensureChan, connectNetwork, reconnectNetwork, disconnectNetwork]);
+  const [replyTo, setReplyTo] = useState(null);   // { netId, chan, msgid, nick, text }
+  const replyRef = useRef(null);
+  replyRef.current = replyTo;
+  const clearReply = useCallback(() => setReplyTo(null), []);
+  const [thread, setThread] = useState(null);     // { netId, msgid }
+  const handleSend = useCallback((...a) => handleSendTextImpl({ replyRef, clearReply, checkNick, activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory }, ...a), [activeNet, activeChanName, addSys, ensureChan, connectNetwork, reconnectNetwork, disconnectNetwork, clearReply]);
   // Note: reads networks/myNick/channels via refs — not in dep array on purpose
 
   const handlePhotoUpload = useCallback((...a) => handlePhotoUploadImpl({ addSys, activeNet, activeChanName, handleSend }, ...a), [activeNet, activeChanName, addSys, handleSend]);
@@ -741,6 +748,24 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
   const currentNick   = activeNet ? (myNick[activeNet]||"") : "";
   const isConnected   = activeNetObj?.status==="connected";
 
+  // A reply or an open thread belongs to the window it was started in.
+  useEffect(() => { setReplyTo(null); setThread(null); }, [activeNet, activeChanName]);
+  const replyIndex = useMemo(() => indexReplies(activeMsgs), [activeMsgs]);
+
+  // Show one message in the chat, loading the part of history around it if needed.
+  const jumpToParent = useCallback(async (msgid) => {
+    let id = msgid;
+    if (!msgsRef.current?.querySelector(`[data-mid="${CSS.escape(id)}"]`)) {
+      suppressBadgeRef.current = true;
+      id = await jumpToMessage(activeNet, activeChanName, { msgid });
+      if (!id) return;
+      shouldPinBottomRef.current = false;
+      isAtBottomRef.current = false;
+    }
+    setHighlightId(id);
+    setTimeout(() => setHighlightId(h => (h === id ? "" : h)), 4000);
+  }, [activeNet, activeChanName, jumpToMessage]);
+
   // What the hover bar on a message can do.
   const msgActions = useMemo(() => ({
     react: (msg, emoji) => {
@@ -749,7 +774,12 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       const remove = mine(reactionsFor(activeNet, msg.msgid), emoji, myNickRef.current[activeNet]);
       conn.send(reactionLine(activeChanName, msg.msgid, emoji, remove));
     },
-  }), [activeNet, activeChanName]);
+    reply: msg => setReplyTo({ netId: activeNet, chan: activeChanName, msgid: msg.msgid, nick: msg.nick, text: quoteText(msg.text, 100) }),
+    findMessage: msgid => replyIndex.byMsgid.get(msgid) || null,
+    replyCount: msgid => replyIndex.replies.get(msgid) || 0,
+    jumpTo: jumpToParent,
+    openThread: msg => setThread({ netId: activeNet, msgid: msg.msgid }),
+  }), [activeNet, activeChanName, replyIndex, jumpToParent]);
 
   // Reactions are kept by the server, so load the ones for the window that is
   // open, again after a reconnect.
@@ -1002,6 +1032,10 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       <MsgActionsContext.Provider value={isStatusChan?null:msgActions}>
       <MessageList unreadCursor={unreadBanner&&unreadBanner.key===activeMsgKey?unreadBanner.cursor:""} highlightId={highlightId} msgsRef={msgsRef} activeMsgs={activeMsgs} activeChanName={activeChanName} isStatusChan={isStatusChan} loadingChans={loadingChans} loadingOlder={!!loadingOlder[activeMsgKey]} reachedStart={!!historyPagesRef.current[activeMsgKey] && !historyPagesRef.current[activeMsgKey].hasOlder} activeMsgKey={activeMsgKey} currentNick={currentNick} setMsgNickMenu={setMsgNickMenu} activeNet={activeNet} onMediaLoad={onMediaLoad} bottomRef={bottomRef}/>
       </MsgActionsContext.Provider>
+          {thread&&thread.netId===activeNet&&!isStatusChan&&(
+            <ThreadPanel netId={thread.netId} msgid={thread.msgid} myNick={currentNick}
+              onClose={()=>setThread(null)} onJump={jumpToParent}/>
+          )}
 
           {unreadBanner&&unreadBanner.key===activeMsgKey&&!state.detached[activeMsgKey]&&(
             <div style={{position:"absolute",top:8,left:"50%",transform:"translateX(-50%)",zIndex:21,
@@ -1065,6 +1099,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
             onPhotoUpload={!isStatusChan ? handlePhotoUpload : undefined}
             onCodeUpload={!isStatusChan ? handleCodeUpload : undefined}
             netId={activeNet} target={activeChanName}
+            replyTo={replyTo&&replyTo.netId===activeNet&&replyTo.chan===activeChanName?replyTo:null} onCancelReply={clearReply}
             label={isStatusChan?activeNetObj?.name||"server":activeChanName}
             nick={currentNick||"…"}
             disabled={!isConnected&&!isStatusChan}
