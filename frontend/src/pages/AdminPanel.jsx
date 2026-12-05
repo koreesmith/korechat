@@ -53,8 +53,8 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
       <div style={{maxWidth:840,margin:"0 auto",padding:"32px 24px"}}>
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:24}}>
           <div>
-            <div style={{fontSize:21,fontWeight:800,color:"#e8f4ff"}}>User Management</div>
-            <div style={{fontSize:13,color:"#ffffff35",marginTop:3}}>{users.length} user{users.length!==1?"s":""}</div>
+            <div style={{fontSize:21,fontWeight:800,color:T.textBright}}>User Management</div>
+            <div style={{fontSize:13,color:T.textFaint,marginTop:3}}>{users.length} user{users.length!==1?"s":""}</div>
           </div>
           <button onClick={()=>setShowAdd(true)}
             style={{...MONO,background:"#7eb8f7",border:"none",borderRadius:7,color:"#0a1628",

@@ -1284,6 +1284,56 @@ for (const on of [false, true]) {
   if (errors.length) failed = true;
 }
 
+// The Sepia theme: listed, previewed in its own colours, applied and remembered.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await page.getByTitle("Settings, admin, sign out").click();
+    await page.getByText("Settings", { exact: true }).click();
+    await page.getByRole("button", { name: "Themes", exact: true }).click();
+
+    step = "listed";
+    const card = page.getByText("Sepia", { exact: true }).first();
+    await card.waitFor({ timeout: 4000 });
+    const cardBg = await card.evaluate(el => {
+      let n = el;
+      while (n && n.parentElement) {
+        const grid = n.parentElement;
+        if (getComputedStyle(grid).display === "grid") {
+          const preview = n.querySelector("div");
+          return preview ? getComputedStyle(preview).backgroundColor : "";
+        }
+        n = n.parentElement;
+      }
+      return "";
+    });
+    if (cardBg !== "rgb(244, 236, 216)") errors.push("the Sepia preview is not drawn in Sepia colours: " + cardBg);
+
+    step = "chosen";
+    const patch = page.waitForRequest(r => r.url().endsWith("/api/v1/profile") && r.method() === "PATCH", { timeout: 4000 });
+    await card.click();
+    const sent = JSON.parse((await patch).postData() || "{}");
+    if (sent.theme !== "sepia") errors.push("the choice was not saved to the profile: " + JSON.stringify(sent));
+    await page.waitForFunction(() => document.body.style.backgroundColor === "rgb(244, 236, 216)", null, { timeout: 4000 });
+    if ((await page.evaluate(() => localStorage.getItem("kc_theme"))) !== "sepia") errors.push("the choice is not remembered in the browser");
+
+    step = "stays after reload";
+    await page.reload();
+    await page.waitForFunction(() => document.body.style.backgroundColor === "rgb(244, 236, 216)", null, { timeout: 8000 });
+  } catch (e) {
+    errors.push(`sepia (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} sepia theme${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {
