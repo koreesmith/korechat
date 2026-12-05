@@ -542,6 +542,8 @@ for (const size of ["medium", "large"]) {
   let step = "";
   try {
     step = "counts from the bouncer";
+    // The page may open on #ameth by itself, and the window on screen counts as read.
+    await page.getByText("korechat", { exact: true }).first().click({ timeout: 8000 });
     await page.getByText("Zed", { exact: true }).first().waitFor({ timeout: 6000 }); // a direct message window made from an unread count
     await page.waitForFunction(() => /\b(1[1-9]|[2-9][0-9])\b/.test(document.body.innerText.slice(0, 80)), null, { timeout: 12000 }); // the unread total in the sidebar header
 
@@ -575,6 +577,28 @@ for (const size of ["medium", "large"]) {
     errors.push(`read markers (${step}): ` + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} read markers${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
+// The interface font is served by the app itself.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  const fontFiles = [];
+  page.on("response", r => { if (/\.woff2(\?|$)/.test(r.url())) fontFiles.push(r.status()); });
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const loaded = await page.evaluate(async () => { await document.fonts.ready; return [...document.fonts].filter(f => f.family.replace(/"/g, "") === "Inter var" && f.status === "loaded").length; });
+    if (!loaded) errors.push("Inter did not load from the app");
+    if (!fontFiles.length || fontFiles.some(s => s !== 200)) errors.push("font file requests: " + JSON.stringify(fontFiles));
+  } catch (e) {
+    errors.push("fonts: " + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} fonts${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }

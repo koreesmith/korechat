@@ -58,7 +58,7 @@ export function Avatar({ nick, size=28, netId }) {
   return (
     <div style={{width:size,height:size,borderRadius:"50%",background:c+"18",border:`1.5px solid ${c}33`,
       display:"flex",alignItems:"center",justifyContent:"center",fontSize:size*0.44,
-      fontWeight:700,color:c,flexShrink:0,fontFamily:"'Inter var','Inter',sans-serif"}}>
+      fontWeight:700,color:c,flexShrink:0,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
       {(nick[0]||"?").toUpperCase()}
     </div>
   );

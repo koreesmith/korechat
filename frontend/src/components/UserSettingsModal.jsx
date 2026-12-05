@@ -8,7 +8,7 @@ import { requestNotifPermission } from "../config.js";
 // ─── Logs Modal ───────────────────────────────────────────────────────────────
 export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPrefs, saveNotifPrefs, compactMode, setCompactMode, msgSize, setMsgSize, currentUser, onUpdated, onLogout, theme, onSelectTheme, initialTab }) {
   const T = useTheme();
-  const MONO = { fontFamily:"'Inter var','Inter',sans-serif" };
+  const MONO = { fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" };
   const IS = {
     width:"100%", padding:"7px 10px", borderRadius:5, fontSize:14,
     border:`1px solid ${T.border}`, background:T.bgInput||T.bg, color:T.text,
@@ -457,7 +457,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                       onMouseLeave={e=>{ e.currentTarget.style.borderColor=active?T.accent:T.borderFaint; }}>
 
                       {/* Mini IRC preview */}
-                      <div style={{display:"flex",height:110,background:P.bg,fontSize:11,fontFamily:"'Inter var','Inter',sans-serif"}}>
+                      <div style={{display:"flex",height:110,background:P.bg,fontSize:11,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
                         <div style={{width:88,background:P.bgSide,borderRight:`1px solid ${P.border}`,padding:"6px 0",flexShrink:0}}>
                           <div style={{padding:"2px 8px",fontSize:10,color:P.textDim,marginBottom:3,letterSpacing:"0.08em"}}>NETWORKS</div>
                           <div style={{padding:"3px 8px",background:P.accent+"22",borderLeft:`2px solid ${P.accent}`,color:P.accent,fontSize:10}}>● Ameth</div>

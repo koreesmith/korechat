@@ -6,10 +6,10 @@ import { Avatar, _avatarCache } from "./Avatar.jsx";
 // ─── Profile modal ────────────────────────────────────────────────────────────
 export function ProfileModal({ currentUser, onClose, onUpdated, onLogout }) {
   const T = useTheme();
-  const MONO = { fontFamily:"'Inter var','Inter',sans-serif" };
+  const MONO = { fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" };
   const IS = { width:"100%", padding:"8px 10px", borderRadius:5, fontSize:14,
     background:T.bgPanel, border:`1px solid ${T.border}`, color:T.text,
-    fontFamily:"'Inter var','Inter',sans-serif", outline:"none", boxSizing:"border-box" };
+    fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif", outline:"none", boxSizing:"border-box" };
   const LS = { display:"block", fontSize:12, color:T.textDim, marginBottom:4,
     ...MONO, textTransform:"uppercase", letterSpacing:"0.05em" };
 

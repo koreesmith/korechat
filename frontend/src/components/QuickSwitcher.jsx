@@ -64,7 +64,7 @@ export function QuickSwitcherModal({ channels, networks, networkOrder, onClose, 
             onKeyDown={onKeyDown}
             placeholder="Jump to channel or DM…"
             style={{flex:1,background:"transparent",border:"none",outline:"none",
-              color:T.text,fontSize:15,fontFamily:"'Inter var','Inter',sans-serif"}}
+              color:T.text,fontSize:15,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}
           />
           <kbd style={{fontSize:11,color:T.textFaint,background:T.bg,border:`1px solid ${T.border}`,
             borderRadius:4,padding:"2px 5px"}}>esc</kbd>
@@ -89,7 +89,7 @@ export function QuickSwitcherModal({ channels, networks, networkOrder, onClose, 
                   {isDM ? "@" : "#"}
                 </span>
                 <span style={{flex:1,fontSize:14,color:T.text,
-                  fontFamily:"'Inter var','Inter',sans-serif",
+                  fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
                   overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
                   {item.chan.replace(/^[#@]/, "")}
                 </span>

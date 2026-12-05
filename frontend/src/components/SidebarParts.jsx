@@ -13,7 +13,7 @@ export function CtxItem({ icon, label, onClick, color, danger }) {
         fontSize:14,cursor:"pointer",borderRadius:4,margin:"1px 4px",
         background:hov?T.border:"transparent",
         color:color||(danger?T.red:T.text),
-        fontFamily:"'Inter var','Inter',sans-serif",
+        fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
         userSelect:"none",WebkitUserSelect:"none"}}>
       <span style={{width:16,textAlign:"center",fontSize:14,flexShrink:0}}>{icon}</span>
       <span>{label}</span>
@@ -68,7 +68,7 @@ export function SidebarItem({ netId, chanName, kind, active, unread, mentions=0,
     </span>
   ) : (
     <span style={{width:18,textAlign:"center",flexShrink:0,fontSize:15,opacity:active?0.8:0.55,
-      fontFamily:"'Inter var','Inter',sans-serif"}}>#</span>
+      fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>#</span>
   );
 
   const color = active ? T.bg
@@ -103,7 +103,7 @@ export function SidebarItem({ netId, chanName, kind, active, unread, mentions=0,
       {badge>0&&(
         <span style={{background:T.accent,color:T.bg,fontSize:11,fontWeight:800,
           borderRadius:10,padding:"1px 6px",minWidth:18,textAlign:"center",
-          fontFamily:"'Inter var','Inter',sans-serif",flexShrink:0,lineHeight:"14px"}}>{badge>99?"99+":badge}</span>
+          fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",flexShrink:0,lineHeight:"14px"}}>{badge>99?"99+":badge}</span>
       )}
     </div>
   );

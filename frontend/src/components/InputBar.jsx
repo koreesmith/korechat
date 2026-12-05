@@ -127,7 +127,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
             <select value={codeLang} onChange={e=>setCodeLang(e.target.value)}
               style={{marginBottom:8,background:T.bgInput,border:`1px solid ${T.border}`,
                 color:T.text,borderRadius:5,padding:"5px 8px",fontSize:14,width:"100%",
-                fontFamily:"'Inter var','Inter',sans-serif"}}>
+                fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
               {SNIPPET_LANGS.map(([v,l])=><option key={v} value={v}>{l}</option>)}
             </select>
             <textarea value={codeText} onChange={e=>setCodeText(e.target.value)}
@@ -136,7 +136,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
               autoFocus
               style={{width:"100%",height:220,background:T.bg,border:`1px solid ${T.border}`,
                 color:T.text,borderRadius:5,padding:"10px 12px",fontSize:14,resize:"vertical",
-                fontFamily:"'Inter var','Inter',sans-serif",lineHeight:1.5,boxSizing:"border-box"}}/>
+                fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",lineHeight:1.5,boxSizing:"border-box"}}/>
             <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:10}}>
               <button onClick={()=>setCodeModal(false)}
                 style={{background:"none",border:`1px solid ${T.border}`,color:T.textDim,
@@ -158,7 +158,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
                 background:i===sugIdx?T.accentBg:"transparent",
                 color:i===sugIdx?T.accent:T.textDim}}
               onMouseEnter={()=>setSugIdx(i)}>
-              <span style={{fontFamily:"'Inter var','Inter',sans-serif",minWidth:130,flexShrink:0}}>{cmd}</span>
+              <span style={{fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",minWidth:130,flexShrink:0}}>{cmd}</span>
               <span style={{fontSize:13,color:T.textFaint,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{CMDS[cmd]}</span>
             </div>
           ))}
@@ -193,7 +193,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
       )}
       <div style={{display:"flex",alignItems:"flex-end",gap:10,background:T.bgInput,
         borderRadius:9,border:`1px solid ${T.borderFaint}`,padding:"9px 14px",opacity:disabled?0.45:1}}>
-        <span style={{fontSize:14,color:T.textMono,fontFamily:"'Inter var','Inter',sans-serif",
+        <span style={{fontSize:14,color:T.textMono,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
           flexShrink:0,userSelect:"none",lineHeight:LINE_H+"px"}}>{label}</span>
         <span style={{color:T.textFaint,flexShrink:0,fontSize:16,lineHeight:LINE_H+"px"}}>›</span>
         <textarea ref={inputRef} value={val} disabled={disabled} rows={1}

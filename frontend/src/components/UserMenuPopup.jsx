@@ -5,7 +5,7 @@ import { Avatar } from "./Avatar.jsx";
 // myPrefix: my own prefix in this channel ("~","&","@","%","+" or "")
 export function UserMenuPopup({ menu, onClose, onSend, onProfile, myPrefix, currentNick }) {
   const T = useTheme();
-  const MONO = { fontFamily:"'Inter var','Inter',sans-serif" };
+  const MONO = { fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" };
   const { nick, pfx, x, y, chan, netId } = menu;
 
   // Prefix rank: higher = more privileged
