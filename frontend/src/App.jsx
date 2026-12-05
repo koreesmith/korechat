@@ -1,10 +1,12 @@
+import React, { useState, useEffect, useRef, useCallback, useReducer } from "react";
+import { createRoot } from "react-dom/client";
+
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 const WS_BASE  = (location.protocol === "https:" ? "wss:" : "ws:") + "//" + location.host;
 const API_BASE = location.protocol + "//" + location.host + "/api/v1";
 
 // React hooks — must be available before any component is defined
-const { useState, useEffect, useRef, useCallback, useReducer } = React;
 
 
 // Safe Notification API wrapper — mobile Safari on HTTP throws SecurityError on access
@@ -1918,7 +1920,7 @@ function ProfileModal({ currentUser, onClose, onUpdated, onLogout }) {
           <div>
             <div style={{fontWeight:700,fontSize:16,color:T.textBright}}>{currentUser.display_name||currentUser.username}</div>
             <div style={{...MONO,fontSize:12,color:T.textFaint}}>@{currentUser.username}</div>
-            <div style={{...MONO,fontSize:11,color:T.textFaint,marginTop:2,
+            <div style={{...MONO,fontSize:11,marginTop:2,
               background:currentUser.role==="admin"?T.amberBg:"transparent",
               border:`1px solid ${currentUser.role==="admin"?T.amber:T.borderFaint}`,
               borderRadius:3,padding:"1px 5px",display:"inline-block",
@@ -6639,6 +6641,6 @@ function App() {
 }
 
 // ─── Mount ────────────────────────────────────────────────────────────────────
-const _kcRoot = ReactDOM.createRoot(document.getElementById("root"));
+const _kcRoot = createRoot(document.getElementById("root"));
 _kcRoot.render(React.createElement(App));
 if (window.__korechatReady) window.__korechatReady();

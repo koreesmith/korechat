@@ -1,4 +1,4 @@
-.PHONY: run build tidy docker up down lint test test-db
+.PHONY: run build tidy docker up down lint test test-db frontend-dev frontend-build frontend-test
 
 run:
 	go run ./cmd/server
@@ -22,6 +22,17 @@ test-db:
 	@sleep 2
 	TEST_DATABASE_URL='postgres://korechat:test@127.0.0.1:54329/postgres?sslmode=disable' \
 	  go test -race -count=1 ./... ; status=$$?; docker rm -f korechat-test-pg >/dev/null; exit $$status
+
+# Frontend (Vite). frontend-dev serves on :5173 and proxies the API to :8080.
+frontend-dev:
+	cd frontend && npm install && npm run dev
+
+frontend-build:
+	cd frontend && npm ci && npm run build
+
+# Lints, builds, and loads the bundle in a headless browser with the API mocked.
+frontend-test:
+	cd frontend && npm ci && npx playwright install chromium && npm run lint && npm test
 
 lint:
 	golangci-lint run ./...

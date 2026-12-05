@@ -18,7 +18,7 @@ A self-hosted IRC bouncer (BNC) with a modern web frontend. Connect to any IRC n
 ## Architecture
 
 ```
-browser (frontend/app.jsx)
+browser (frontend/src)
     └── REST API + WebSocket (/api/v1, /ws)
          └── cmd/server/main.go       — HTTP router, entrypoint
               ├── internal/auth/      — JWT middleware (httpOnly cookie)
@@ -85,12 +85,13 @@ korechat/
 │   └── ws/ws.go                    — WebSocket transport
 ├── pkg/ircv3/message.go            — IRCv3 parser/formatter
 ├── frontend/
-│   ├── app.jsx                     — React single-page app
+│   ├── src/                        : React single-page app (Vite)
 │   ├── index.html
+│   ├── public/                     : service worker, manifest, icons
+│   ├── scripts/smoke.mjs           : headless browser smoke test
 │   ├── nginx.conf                  — frontend nginx config
 │   ├── Dockerfile.frontend
-│   ├── sw.js                       — service worker (PWA)
-│   └── manifest.json
+│   └── package.json                : Vite, React, ESLint, Playwright
 ├── Dockerfile
 ├── docker-compose.yml
 ├── Makefile
@@ -103,7 +104,19 @@ korechat/
 make test
 ```
 
-Runs the suite with `go test -race`; tests that need Postgres are skipped unless `TEST_DATABASE_URL` is set. `make test-db` runs everything, including migrations, logging, replay and the network store, against a throwaway Postgres in Docker. The bouncer tests drive the real connection code against an in-process fake IRC server (`internal/bnc/fakeircd_test.go`) with profiles modelled on Ergo, ircd-seven (Libera) and a bare RFC 1459 server. CI runs the same on pushes to `main` and version branches and on pull requests. The browser app is not covered by automated tests.
+Runs the suite with `go test -race`; tests that need Postgres are skipped unless `TEST_DATABASE_URL` is set. `make test-db` runs everything, including migrations, logging, replay and the network store, against a throwaway Postgres in Docker. The bouncer tests drive the real connection code against an in-process fake IRC server (`internal/bnc/fakeircd_test.go`) with profiles modelled on Ergo, ircd-seven (Libera) and a bare RFC 1459 server. CI runs the same on pushes to `main` and version branches and on pull requests. 
+
+### Frontend
+
+The browser app is a Vite project in `frontend/`. Node 20 or newer is required.
+
+```bash
+make frontend-dev    # dev server on :5173, proxies /api and /ws to the Go server on :8080
+make frontend-build  # production bundle in frontend/dist
+make frontend-test   # lint, build, and load the bundle in headless Chromium with the API mocked
+```
+
+The smoke test checks that the login, setup and chat screens mount without runtime errors. It does not yet exercise IRC traffic. `docker compose build` builds the bundle inside the frontend image, so the host needs no Node.
 
 ## Environment Variables
 
