@@ -229,7 +229,7 @@ function NetworkBlock(p) {
     const dragging = manual && draggingChan?.netId === netId && draggingChan?.name === name;
     const target = manual && dragOverChan?.netId === netId && dragOverChan?.name === name && draggingChan?.name !== name;
     return (
-      <SidebarItem key={name} chanName={name} kind={isChannel ? "channel" : "dm"}
+      <SidebarItem key={name} netId={netId} chanName={name} kind={isChannel ? "channel" : "dm"}
         active={isActiveNet && name === activeName}
         unread={unread[CHAN_KEY(netId, name)] || 0}
         mentions={mentions[CHAN_KEY(netId, name)] || 0}

@@ -139,7 +139,7 @@ export function SearchPanel({ networks, networkOrder, myNick, activeNet, activeC
                     style={{ display: "flex", gap: 12, padding: "8px 18px", cursor: "pointer" }}
                     onMouseEnter={ev => (ev.currentTarget.style.background = T.msgHover || T.border)}
                     onMouseLeave={ev => (ev.currentTarget.style.background = "transparent")}>
-                    <Avatar nick={e.nick || "?"} size={30} />
+                    <Avatar nick={e.nick || "?"} size={30} netId={e.network_id} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
                         <span style={{ fontWeight: 700, fontSize: 14, color: T.textBright }}>{e.nick || "server"}</span>

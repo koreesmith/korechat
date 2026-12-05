@@ -4,6 +4,8 @@ import { STATUS_CHAN, isChanName, realMsgId } from "./state.js";
 import { getNotifPermission } from "./config.js";
 import { nickOf, parseIRC } from "./irc.js";
 import { mentionsNick } from "./mentions.js";
+import { parseMetadataLine, setExternalAvatar, setNetworkAvatars } from "./avatars.js";
+import { API } from "./api.js";
 
 export function handleIrcLine(c, netId, raw) {
   const { isonRef, addSys, myNickRef, networksRef, channelsRef, dispatch, ensureChan, monitorUnsupportedRef, connections, motdBufRef, batchBufRef, defaultChansRef, replayDoneRef, loadChannelHistory, namesBufRef, loadServerHistory, notifPrefsRef, whoisBufRef } = c;
@@ -18,7 +20,14 @@ export function handleIrcLine(c, netId, raw) {
     const chans = channelsRef.current;
 
     switch (command) {
+      case "METADATA":
+      case "761": {
+        const m = parseMetadataLine(raw);
+        if (m) setExternalAvatar(netId, m.nick, m.url);
+        break;
+      }
       case "001": {
+        API.getNetworkAvatars(netId).then(map => setNetworkAvatars(netId, map));
         dispatch({ type:"SET_NICK",   netId, nick:params[0] });
         dispatch({ type:"NET_STATUS", id:netId, status:"connected" });
         dispatch({ type:"REPLAY_START", netId }); // suppress unread during BNC ring buffer replay

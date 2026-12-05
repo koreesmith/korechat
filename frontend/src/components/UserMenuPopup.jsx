@@ -95,7 +95,7 @@ export function UserMenuPopup({ menu, onClose, onSend, myPrefix, currentNick }) 
         {/* Header */}
         <div style={{padding:"8px 12px 6px",borderBottom:`1px solid ${T.borderFaint}`}}>
           <div style={{display:"flex",alignItems:"center",gap:8}}>
-            <Avatar nick={nick} size={26}/>
+            <Avatar nick={nick} size={26} netId={netId}/>
             <div>
               <div style={{fontWeight:700,fontSize:15,color:T.textBright}}>{nick}</div>
               {pfx

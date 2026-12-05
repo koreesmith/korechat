@@ -59,10 +59,17 @@ const ALL_LOGS = [...ARCHIVE.map(e => ({ ...e, channel: "#ameth", target: "" }))
 const history = { "n1|#ameth": ["last thing I typed", "an older line"] };
 export const historyPosts = [];
 
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+
 export async function installFixture(page, { authed = true, theme = "dark" } = {}) {
+  // Pictures other users publish live on their own hosts.
+  await page.route(/^https:\/\/avatars\.test\//, route => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
   await page.route("**/api/v1/**", route => {
     const url = new URL(route.request().url());
     const path = url.pathname.replace("/api/v1", "");
+    if (/^\/networks\/[^/]+\/avatars$/.test(path)) {
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ bob: "https://avatars.test/bob.png" }) });
+    }
     const hm = path.match(/^\/networks\/([^/]+)\/input-history$/);
     if (hm) {
       if (route.request().method() === "POST") {
@@ -135,6 +142,7 @@ export async function installFixture(page, { authed = true, theme = "dark" } = {
     send(`:*bnc* NOTICE * :status:${net.status}`);
     if (net.status === "connected") {
       send(`:irc.test 001 koree :Welcome to ${net.name}`);
+      send(`:irc.test METADATA alice avatar * :https://avatars.test/alice.png`);
       send(`:irc.test 005 koree CHANTYPES=#& PREFIX=(qaohv)~&@%+ NETWORK=${net.name} :are supported`);
       p.channels.forEach((c, i) => {
         send(`:koree!k@h JOIN ${c}`);

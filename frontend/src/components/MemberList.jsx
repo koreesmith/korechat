@@ -36,7 +36,7 @@ return (
                         onClick={e=>setUserMenu({nick,pfx,x:e.clientX,y:e.clientY,chan:activeChanName,netId:activeNet})}
                         onMouseEnter={e=>e.currentTarget.style.background=T.border}
                         onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-                        <Avatar nick={nick} size={22}/>
+                        <Avatar nick={nick} size={22} netId={activeNet}/>
                         <span style={{fontSize:14,color:T.textDim,flex:1,overflow:"hidden",
                           textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nick}</span>
                         {pfx&&<span style={{...MONO,fontSize:12,fontWeight:700,

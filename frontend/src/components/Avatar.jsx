@@ -2,6 +2,7 @@ import React from "react";
 import { API } from "../api.js";
 import { nickColor } from "../helpers.jsx";
 import { useTheme } from "../theme.jsx";
+import { externalAvatar, useAvatarVersion } from "../avatars.js";
 
 // ─── Avatar ───────────────────────────────────────────────────────────────────
 // Avatar cache: nick → {url, ts}
@@ -34,15 +35,23 @@ export function useAvatar(nick) {
   return url;
 }
 
-export function Avatar({ nick, size=28 }) {
+// Picture order: a KoreChat user on this instance, then one the person published
+// with IRCv3 metadata on netId (if the reader allows that), then a generated
+// letter badge.
+export function Avatar({ nick, size=28, netId }) {
   const c = nickColor(nick);
-  const avatarUrl = useAvatar(nick);
+  useAvatarVersion();
+  const [bad, setBad] = React.useState("");
+  const own = useAvatar(nick);
+  const ext = externalAvatar(netId, nick);
+  const avatarUrl = own || (ext && ext !== bad ? ext : null);
   if (avatarUrl) {
     return (
       <img src={avatarUrl} alt={nick}
         style={{width:size,height:size,borderRadius:"50%",objectFit:"cover",flexShrink:0,
           border:`1.5px solid ${c}44`}}
-        onError={e => { _avatarCache[nick] = { url: null, ts: Date.now() }; e.target.style.display="none"; }}
+        referrerPolicy="no-referrer" loading="lazy"
+        onError={() => { if (own) _avatarCache[nick] = { url: null, ts: Date.now() }; else setBad(ext); }}
       />
     );
   }

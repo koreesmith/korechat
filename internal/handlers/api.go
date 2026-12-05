@@ -251,6 +251,20 @@ func (a *API) GetNetwork(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, redactNetwork(n))
 }
 
+// GetNetworkAvatars GET /api/v1/networks/{id}/avatars
+// Returns the avatar URLs other people on the network have published with
+// IRCv3 metadata, keyed by lowercase nick. Empty when the server does not
+// support metadata.
+func (a *API) GetNetworkAvatars(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	id := chi.URLParam(r, "id")
+	if _, err := a.store.GetNetwork(claims.UserID, id); err != nil {
+		writeErr(w, http.StatusNotFound, "network not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, a.bncMgr.Avatars(id))
+}
+
 // GetInputHistory GET /api/v1/networks/{id}/input-history?target=
 // Returns the lines the user sent in one window, newest first.
 func (a *API) GetInputHistory(w http.ResponseWriter, r *http.Request) {

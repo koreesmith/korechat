@@ -68,7 +68,7 @@ return (
                 } else {
                   const prev=i>0?msgs[i-1]:null;
                   rows.push(
-                    <MsgRow key={msg.id||i} msg={msg} prev={prev} myNick={currentNick} highlight={!!highlightId&&msg.id===highlightId}
+                    <MsgRow key={msg.id||i} msg={msg} prev={prev} myNick={currentNick} highlight={!!highlightId&&msg.id===highlightId} netId={activeNet}
                       onNickClick={(nick,e)=>{if(nick!==currentNick)setMsgNickMenu({x:e.clientX,y:e.clientY,netId:activeNet,nick});}}
                       onImgLoad={onMediaLoad}/>
                   );

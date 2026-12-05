@@ -27,7 +27,7 @@ export function CtxItem({ icon, label, onClick, color, danger }) {
 //   unread:   unread line count; mentions: how many of them name the user
 //   Channels show a number badge only for mentions and are otherwise bold when
 //   unread. DMs always show their unread count. Muted rows never badge.
-export function SidebarItem({ chanName, kind, active, unread, mentions=0, onClick, onContextMenu, left, muted,
+export function SidebarItem({ netId, chanName, kind, active, unread, mentions=0, onClick, onContextMenu, left, muted,
     online, compact, mobile, showDragHandle, isDragging, isDragTarget, onDragStart, onDragEnd, onDragOver, onDrop }) {
   const T=useTheme();
   const [hov, setHov] = useState(false);
@@ -60,7 +60,7 @@ export function SidebarItem({ chanName, kind, active, unread, mentions=0, onClic
 
   const icon = isDm ? (
     <span style={{position:"relative",display:"inline-flex",flexShrink:0,width:18,justifyContent:"center"}}>
-      <Avatar nick={chanName} size={18}/>
+      <Avatar nick={chanName} size={18} netId={netId}/>
       {online!==undefined&&(
         <span style={{position:"absolute",bottom:-1,right:-1,width:7,height:7,borderRadius:"50%",
           background:online?T.green:T.textGhost,border:`1.5px solid ${active?T.accent:T.bgSide}`}}/>

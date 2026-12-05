@@ -2,6 +2,7 @@ import React from "react";
 import { THEMES, useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { Avatar, _avatarCache } from "./Avatar.jsx";
+import { externalAvatarsEnabled, setExternalAvatarsEnabled } from "../avatars.js";
 import { requestNotifPermission } from "../config.js";
 
 // ─── Logs Modal ───────────────────────────────────────────────────────────────
@@ -39,6 +40,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
 
   // ── profile tab state ────────────────────────────────────────────────────
   const [profileTab,   setProfileTab]   = React.useState("avatar");
+  const [extAvatars,   setExtAvatars]   = React.useState(externalAvatarsEnabled);
   const [preview,      setPreview]      = React.useState(currentUser?.avatar_url || null);
   const [file,         setFile]         = React.useState(null);
   const [uploading,    setUploading]    = React.useState(false);
@@ -872,6 +874,24 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                             background:msgSize===k?T.accent:T.border,color:msgSize===k?T.bg:T.textDim}}>{k}</button>
                       ))}
                     </div>
+                  </div>
+                </div>
+                <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
+                  <div style={{...MONO,fontSize:14,fontWeight:700,color:T.textBright,marginBottom:4}}>Profile pictures</div>
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:16,marginTop:10}}>
+                    <div>
+                      <div style={{fontSize:14,color:T.text,fontWeight:500}}>Show pictures from other IRC users</div>
+                      <div style={{fontSize:12,color:T.textFaint,marginTop:2,lineHeight:1.5}}>
+                        People using other clients can publish a picture on servers that support it. Showing one
+                        loads it from the address they chose, so that site can see your connection. Turn this off
+                        to see only pictures from this KoreChat instance and the generated letter badges.
+                      </div>
+                    </div>
+                    <button onClick={()=>{ setExternalAvatarsEnabled(!extAvatars); setExtAvatars(!extAvatars); }}
+                      style={{...MONO,flexShrink:0,padding:"4px 14px",borderRadius:20,border:"none",cursor:"pointer",
+                        fontSize:12,fontWeight:700,background:extAvatars?T.green:T.border,color:extAvatars?"#fff":T.textFaint}}>
+                      {extAvatars?"ON":"OFF"}
+                    </button>
                   </div>
                 </div>
               </div>

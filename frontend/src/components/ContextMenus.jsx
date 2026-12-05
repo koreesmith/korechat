@@ -60,7 +60,7 @@ return (
             {/* Header */}
             <div style={{padding:"6px 12px 4px",borderBottom:`1px solid ${T.borderFaint}`,
               marginBottom:2,display:"flex",alignItems:"center",gap:8}}>
-              <Avatar nick={dmCtxMenu.nick} size={20}/>
+              <Avatar nick={dmCtxMenu.nick} size={20} netId={dmCtxMenu.netId}/>
               <span style={{fontSize:14,fontWeight:600,color:T.textBright}}>{dmCtxMenu.nick}</span>
             </div>
             <CtxItem icon={isStarred(dmCtxMenu.netId,dmCtxMenu.nick)?"★":"☆"}
@@ -101,7 +101,7 @@ return (
             {/* Header */}
             <div style={{padding:"6px 12px 5px",borderBottom:`1px solid ${T.borderFaint}`,
               marginBottom:2,display:"flex",alignItems:"center",gap:8}}>
-              <Avatar nick={msgNickMenu.nick} size={22}/>
+              <Avatar nick={msgNickMenu.nick} size={22} netId={msgNickMenu.netId}/>
               <span style={{fontSize:15,fontWeight:700,color:T.textBright}}>{msgNickMenu.nick}</span>
             </div>
             <CtxItem icon="✉" label="Message" onClick={()=>{
