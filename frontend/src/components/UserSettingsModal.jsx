@@ -232,7 +232,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
               border:"none",color:T.textFaint,fontSize:19,cursor:"pointer",padding:"0 4px",lineHeight:1}}>×</button>
           </div>
           <div style={{display:"flex",gap:0}}>
-            {[["profile","Profile"],["themes","Themes"],["browse","Browse"],["logs","Logs"],["notifications","Notifications"],["appearance","Appearance"]].map(([id,label])=>(
+            {[["profile","Profile"],["themes","Themes"],["browse","Log tools"],["logs","Logs"],["notifications","Notifications"],["appearance","Appearance"]].map(([id,label])=>(
               <button key={id} onClick={()=>setTab(id)}
                 style={{...MONO,fontSize:13,padding:"7px 16px",border:"none",cursor:"pointer",
                   borderBottom: tab===id ? `2px solid ${T.accent||T.blue||"#58a6ff"}` : "2px solid transparent",

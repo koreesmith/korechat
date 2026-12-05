@@ -164,3 +164,39 @@ func TestHistoryEmptyPageIsAnEmptyList(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchFiltersMentionsAndChatOnlyAndReturnsCursors(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.l.db.Exec(`INSERT INTO networks (id, user_id, name, host, port, nick) VALUES ($1,$2,'N','h',6667,'koree')`, f.net, f.userID); err != nil {
+		t.Fatal(err)
+	}
+	f.log("koree", "@msgid=a;time=2026-04-18T10:00:00Z :bob!b@h PRIVMSG #c :koree: did that finish?")
+	f.log("koree", "@msgid=b;time=2026-04-18T10:00:01Z :bob!b@h PRIVMSG #c :nothing to see")
+	f.log("koree", "@msgid=c;time=2026-04-18T10:00:02Z :koree!k@h PRIVMSG #c :me talking about koree")
+	f.log("koree", "@msgid=d;time=2026-04-18T10:00:03Z :bob!b@h PRIVMSG #c :KOREE are you there")
+	f.log("koree", "@time=2026-04-18T10:00:04Z :bob!b@h JOIN #c")
+
+	q := func(p QueryParams) []string {
+		res, err := f.l.Query(f.userID, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := []string{}
+		for _, e := range res.Entries {
+			if e.Cursor == "" {
+				t.Errorf("entry %d has no cursor", e.ID)
+			}
+			out = append(out, e.MsgID)
+		}
+		return out
+	}
+	if got := q(QueryParams{Mentions: true, Ascending: true}); fmt.Sprint(got) != "[a d]" {
+		t.Errorf("mentions = %v, want [a d] (not the user's own line, not other text)", got)
+	}
+	if got := q(QueryParams{ChatOnly: true, Ascending: true}); len(got) != 4 {
+		t.Errorf("chat only = %v", got)
+	}
+	if got := q(QueryParams{Ascending: true}); len(got) != 5 {
+		t.Errorf("everything = %v", got)
+	}
+}

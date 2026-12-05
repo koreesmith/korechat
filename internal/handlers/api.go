@@ -967,6 +967,12 @@ func (a *API) QueryLogs(w http.ResponseWriter, r *http.Request) {
 	if q.Get("membership_only") == "true" {
 		p.MembershipOnly = true
 	}
+	if q.Get("chat_only") == "true" {
+		p.ChatOnly = true
+	}
+	if q.Get("mentions") == "true" {
+		p.Mentions = true
+	}
 	result, err := a.logger.Query(claims.UserID, p)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

@@ -45,6 +45,15 @@ const ARCHIVE = Array.from({ length: 350 }, (_, i) => ({
   msgid: `arch${i}`, cursor: String(i),
 }));
 export const historyRequests = [];
+export const logRequests = [];
+const OTHER_LOGS = [
+  { id: 900, type: "PRIVMSG", nick: "Kavey", channel: "#ameth", target: "", text: "koree: did the mastodon update finish cleanly?", timestamp: new Date(Date.now() - 86400000).toISOString(), msgid: "men1", cursor: "900" },
+  { id: 901, type: "PRIVMSG", nick: "bob", channel: "", target: "bob", text: "see you at the mastodon meetup", timestamp: new Date(Date.now() - 2 * 86400000).toISOString(), msgid: "dm1", cursor: "901" },
+  { id: 902, type: "JOIN", nick: "alice", channel: "#ameth", target: "", text: "alice joined #ameth", timestamp: new Date(Date.now() - 3600000).toISOString(), msgid: "", cursor: "902" },
+];
+const ALL_LOGS = [...ARCHIVE.map(e => ({ ...e, channel: "#ameth", target: "" })), ...OTHER_LOGS]
+  .map(e => ({ network_id: "n1", network_name: "Ameth", ...e }))
+  .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
 
 // Input history as the server keeps it, seeded with an earlier session.
 const history = { "n1|#ameth": ["last thing I typed", "an older line"] };
@@ -71,14 +80,31 @@ export async function installFixture(page, { authed = true, theme = "dark" } = {
       const q = url.searchParams;
       historyRequests.push(Object.fromEntries(q));
       const wanted = q.get("network_id") === "n1" && (q.get("channel") || "").toLowerCase() === "#ameth" && q.get("kind") !== "membership";
-      const end = q.get("before") ? Number(q.get("before")) : ARCHIVE.length;
       const limit = Number(q.get("limit") || 100);
-      const start = wanted ? Math.max(0, end - limit) : 0;
+      let start, end;
+      if (q.get("around")) { const c = Number(q.get("around")); start = Math.max(0, c - limit / 2 + 1); end = Math.min(ARCHIVE.length, start + limit); }
+      else if (q.get("after")) { start = Number(q.get("after")) + 1; end = Math.min(ARCHIVE.length, start + limit); }
+      else { end = q.get("before") ? Number(q.get("before")) : ARCHIVE.length; start = Math.max(0, end - limit); }
       const entries = wanted ? ARCHIVE.slice(start, end) : [];
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
-        entries, has_older: wanted && start > 0, has_newer: false,
+        entries, has_older: wanted && start > 0, has_newer: wanted && end < ARCHIVE.length,
         older_cursor: entries.length ? entries[0].cursor : "", newer_cursor: entries.length ? entries[entries.length - 1].cursor : "",
       }) });
+    }
+    if (path === "/logs") {
+      const q = url.searchParams;
+      logRequests.push(Object.fromEntries(q));
+      let rows = ALL_LOGS;
+      if (q.get("search")) rows = rows.filter(e => e.text.toLowerCase().includes(q.get("search").toLowerCase()));
+      if (q.get("nick")) rows = rows.filter(e => e.nick.toLowerCase().startsWith(q.get("nick").toLowerCase()));
+      if (q.get("channel")) rows = rows.filter(e => e.channel.toLowerCase() === q.get("channel").toLowerCase());
+      if (q.get("conversation")) rows = rows.filter(e => e.target === q.get("conversation").toLowerCase());
+      if (q.get("chat_only") === "true") rows = rows.filter(e => e.type === "PRIVMSG" || e.type === "NOTICE");
+      if (q.get("type")) rows = rows.filter(e => e.type === q.get("type"));
+      if (q.get("mentions") === "true") rows = rows.filter(e => /koree/i.test(e.text) && e.nick !== "koree");
+      const offset = Number(q.get("offset") || 0), limit = Number(q.get("limit") || 50);
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+        entries: rows.slice(offset, offset + limit), total: rows.length, limit, offset }) });
     }
     const json = (body, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });

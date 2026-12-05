@@ -213,3 +213,85 @@ export function loadChannelHistory(c, netId, chan, { limit=150, force=false }={}
         .catch(() => {});
     }
 }
+
+// ── Jumping around the history ────────────────────────────────────────────────
+
+function windowParams(netId, chan) {
+  const p = new URLSearchParams({ network_id: netId });
+  if (chan === STATUS_CHAN) p.set("server_only", "true");
+  else if (isChanName(chan)) { p.set("channel", chan); p.set("kind", "all"); }
+  else p.set("conversation", chan);
+  return p;
+}
+const toAny = e => toChat(e) || toMembership(e);
+
+// Show the part of a conversation around one message (a search result). The
+// window is detached from the live end until the user returns to the latest.
+// Resolves with the id of the message to scroll to, or "" if it was not found.
+export function jumpToMessage(c, netId, chan, { cursor, msgid }) {
+  const { historyPagesRef, ensureChan, dispatch } = c;
+  const key = `${netId}::${chan}`;
+  const params = windowParams(netId, chan);
+  params.set("limit", "80");
+  if (cursor) params.set("around", cursor); else params.set("around_msgid", msgid);
+  return fetch(`/api/v1/history?${params}`, { credentials:"include" })
+    .then(r => { if (!r.ok) throw new Error(`history ${r.status}`); return r.json(); })
+    .then(data => {
+      const entries = data.entries || [];
+      const msgs = entries.map(toAny).filter(Boolean);
+      if (!msgs.length) return "";
+      ensureChan(netId, chan);
+      historyPagesRef.current[key] = {
+        cursor: data.older_cursor || "", hasOlder: !!data.has_older, loading: false,
+        newerCursor: data.newer_cursor || "", hasNewer: !!data.has_newer,
+      };
+      dispatch({ type:"REPLACE_MSGS", netId, chan, msgs, detached: !!data.has_newer });
+      const hit = entries.find(e => (cursor && e.cursor === cursor) || (msgid && e.msgid === msgid));
+      return hit ? (hit.msgid || `log-${hit.id}`) : "";
+    })
+    .catch(() => "");
+}
+
+// While viewing older history, load the next newer page. When there is
+// nothing newer the window rejoins the live end.
+export function loadNewerHistory(c, netId, chan, { limit=100 }={}) {
+  const { historyPagesRef, setLoadingNewer, dispatch } = c;
+  const key = `${netId}::${chan}`;
+  const st = historyPagesRef.current[key];
+  if (!st || !st.hasNewer || st.loadingNewer || !st.newerCursor) return Promise.resolve(0);
+  st.loadingNewer = true;
+  setLoadingNewer(prev => ({ ...prev, [key]: true }));
+  const params = windowParams(netId, chan);
+  params.set("limit", String(limit));
+  params.set("after", st.newerCursor);
+  return fetch(`/api/v1/history?${params}`, { credentials:"include" })
+    .then(r => { if (!r.ok) throw new Error(`history ${r.status}`); return r.json(); })
+    .then(data => {
+      const msgs = (data.entries || []).map(toAny).filter(Boolean);
+      st.newerCursor = data.newer_cursor || st.newerCursor;
+      st.hasNewer = !!data.has_newer;
+      st.loadingNewer = false;
+      if (msgs.length) dispatch({ type:"PREPEND_MSGS", netId, chan, msgs });
+      if (!st.hasNewer) dispatch({ type:"SET_DETACHED", netId, chan, value:false });
+      return msgs.length;
+    })
+    .catch(() => { st.loadingNewer = false; return 0; })
+    .finally(() => setLoadingNewer(prev => { const n = { ...prev }; delete n[key]; return n; }));
+}
+
+// Leave a jumped-to position: reload the newest page and rejoin live traffic.
+export function jumpToLatest(c, netId, chan) {
+  const { historyPagesRef, dispatch } = c;
+  const key = `${netId}::${chan}`;
+  const params = windowParams(netId, chan);
+  params.set("limit", "150");
+  return fetch(`/api/v1/history?${params}`, { credentials:"include" })
+    .then(r => { if (!r.ok) throw new Error(`history ${r.status}`); return r.json(); })
+    .then(data => {
+      const msgs = (data.entries || []).map(toAny).filter(Boolean);
+      historyPagesRef.current[key] = { cursor: data.older_cursor || "", hasOlder: !!data.has_older, loading: false };
+      dispatch({ type:"REPLACE_MSGS", netId, chan, msgs, detached:false });
+      return msgs.length;
+    })
+    .catch(() => 0);
+}

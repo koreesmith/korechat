@@ -17,9 +17,10 @@ import { mentionsNick } from "./mentions.js";
 import { MSG_SIZES, MsgSizeCtx } from "./prefs.js";
 import { DaySeparator, MembershipGroup, MsgRow } from "./components/Messages.jsx";
 import { InputBar } from "./components/InputBar.jsx";
+import { SearchPanel } from "./components/SearchPanel.jsx";
 import { loadServerHistory as loadServerHistoryImpl, loadChannelHistory as loadChannelHistoryImpl } from "./chatHistory.js";
 import { queueNickCheck } from "./nickCheck.js";
-import { loadOlderHistory as loadOlderHistoryImpl } from "./chatHistory.js";
+import { loadOlderHistory as loadOlderHistoryImpl, loadNewerHistory as loadNewerHistoryImpl, jumpToMessage as jumpToMessageImpl, jumpToLatest as jumpToLatestImpl } from "./chatHistory.js";
 import { handleIrcLine as handleIrcLineImpl } from "./ircHandler.js";
 import { handleSendText as handleSendTextImpl } from "./sendHandler.js";
 import { handleCodeUpload as handleCodeUploadImpl, handlePhotoUpload as handlePhotoUploadImpl } from "./uploads.js";
@@ -234,6 +235,11 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
   useEffect(() => {
     const handler = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "F" || e.key === "f")) {
+        e.preventDefault();
+        setShowSearch(s => !s);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
         setShowQuickSwitch(s => !s);
@@ -344,6 +350,13 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
   // How far back each window has been loaded (cursor into the server's log).
   const historyPagesRef = useRef({});
   const [loadingOlder, setLoadingOlder] = useState({});
+  const [loadingNewer, setLoadingNewer] = useState({});
+  const loadNewerHistory = useCallback((netId, chan) =>
+    loadNewerHistoryImpl({ historyPagesRef, setLoadingNewer, dispatch }, netId, chan), []);
+  const jumpToLatest = useCallback((netId, chan) =>
+    jumpToLatestImpl({ historyPagesRef, dispatch }, netId, chan), []);
+  const jumpToMessage = useCallback((netId, chan, where) =>
+    jumpToMessageImpl({ historyPagesRef, ensureChan, dispatch }, netId, chan, where), [ensureChan]);
   const loadOlderHistory = useCallback((netId, chan) =>
     loadOlderHistoryImpl({ historyPagesRef, setLoadingOlder, ensureChan, dispatch, messagesRef }, netId, chan),
     [ensureChan]);
@@ -476,6 +489,34 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     return true;
   });
 
+  // ── Search results: open a conversation at a message ───────────────────────
+  const [showSearch, setShowSearch] = useState(false);
+  const [highlightId, setHighlightId] = useState("");
+  const suppressBadgeRef = useRef(false);
+  const goToResult = useCallback(async (e) => {
+    const netId = e.network_id;
+    // Windows are named as the server first showed them; match ignoring case.
+    const want = (e.channel || e.target || STATUS_CHAN);
+    const known = Object.keys(channelsRef.current).map(k => k.split("::")).find(([n, name]) => n === netId && name.toLowerCase() === want.toLowerCase());
+    const chan = known ? known[1] : want;
+    setShowSearch(false);
+    ensureChan(netId, chan);
+    dispatch({ type:"SET_ACTIVE_NET", id:netId });
+    dispatch({ type:"SET_ACTIVE_CHAN", netId, chan });
+    suppressBadgeRef.current = true;
+    const id = await jumpToMessage(netId, chan, { cursor: e.cursor, msgid: e.msgid });
+    shouldPinBottomRef.current = false;
+    isAtBottomRef.current = false;
+    setHighlightId(id);
+    if (id) setTimeout(() => setHighlightId(h => (h === id ? "" : h)), 4000);
+  }, [ensureChan, jumpToMessage]);
+  // Bring the chosen message into view once it is on screen.
+  useEffect(() => {
+    if (!highlightId) return;
+    const el = msgsRef.current?.querySelector(`[data-mid="${CSS.escape(highlightId)}"]`);
+    if (el) el.scrollIntoView({ block:"center" });
+  }, [highlightId, activeMsgs.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── Scroll management ──────────────────────────────────────────────────────
   const [newMsgCount, setNewMsgCount] = useState(0);
   const isAtBottomRef = useRef(true);
@@ -526,6 +567,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     const added = len - prevMsgLenRef.current;
     prevMsgLenRef.current = len;
     if (added <= 0) return; // history prepend — don't badge, scroll handled by channel switch
+    if (suppressBadgeRef.current) { suppressBadgeRef.current = false; return; } // a jump replaced the window
     if (isAtBottomRef.current) {
       scrollToBottom();
     } else {
@@ -536,6 +578,8 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
   // Scrolling up loads older history. The scroll position is held so the
   // message being read stays where it is when the page is added above it.
   const restoreScrollRef = useRef(null);
+  const detachedRef = useRef(false);
+  detachedRef.current = !!state.detached[activeMsgKey];
   const activeMsgsRef = useRef([]);
   activeMsgsRef.current = activeMsgs; // what is on screen, ignored nicks removed
   const requestOlder = useCallback(() => {
@@ -567,6 +611,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     if (!el) return;
     const onScroll = () => {
       if (el.scrollTop < 300) requestOlder();
+      if (detachedRef.current && el.scrollHeight - el.scrollTop - el.clientHeight < 400) loadNewerHistory(activeNet, activeChanName);
       const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
       isAtBottomRef.current = atBottom;
       if (atBottom) setNewMsgCount(0);
@@ -575,7 +620,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
-  }, [activeNet, activeChanName, requestOlder]); // re-attach when channel changes
+  }, [activeNet, activeChanName, requestOlder, loadNewerHistory]); // re-attach when channel changes
   useEffect(() => {
     if (activeNet&&activeChanName)
       dispatch({ type:"CLEAR_UNREAD", netId:activeNet, chan:activeChanName });
@@ -634,6 +679,13 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
             setTimeout(()=>loadChannelHistory(netId,chan),100);
           }}
         />
+      )}
+
+      {showSearch&&(
+        <SearchPanel networks={networks} networkOrder={networkOrder} myNick={myNick}
+          activeNet={activeNet} activeChan={activeChanName}
+          onClose={()=>setShowSearch(false)} onOpen={goToResult}
+          onOpenLogTools={()=>{ setShowSearch(false); setSettingsInitTab("browse"); setShowLogs(true); }}/>
       )}
 
       {showLogs&&(
@@ -811,11 +863,24 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden",minWidth:0}}>
 
 
-      <ChatHeader isMobile={isMobile} setSidebarOpen={setSidebarOpen} setShowLeftSidebar={setShowLeftSidebar} showLeftSidebar={showLeftSidebar} activeChanName={activeChanName} isStatusChan={isStatusChan} activeNetObj={activeNetObj} activeTopic={activeTopic} isConnected={isConnected} setShowUsersMobile={setShowUsersMobile} setShowUsers={setShowUsers} showUsersMobile={showUsersMobile} showUsers={showUsers} activeMembers={activeMembers} networkOrder={networkOrder}/>
+      <ChatHeader onSearch={()=>setShowSearch(true)} isMobile={isMobile} setSidebarOpen={setSidebarOpen} setShowLeftSidebar={setShowLeftSidebar} showLeftSidebar={showLeftSidebar} activeChanName={activeChanName} isStatusChan={isStatusChan} activeNetObj={activeNetObj} activeTopic={activeTopic} isConnected={isConnected} setShowUsersMobile={setShowUsersMobile} setShowUsers={setShowUsers} showUsersMobile={showUsersMobile} showUsers={showUsers} activeMembers={activeMembers} networkOrder={networkOrder}/>
 
         {/* Messages + member list */}
         <div style={{flex:1,display:"flex",overflow:"hidden",position:"relative"}}>
-      <MessageList msgsRef={msgsRef} activeMsgs={activeMsgs} activeChanName={activeChanName} isStatusChan={isStatusChan} loadingChans={loadingChans} loadingOlder={!!loadingOlder[activeMsgKey]} reachedStart={!!historyPagesRef.current[activeMsgKey] && !historyPagesRef.current[activeMsgKey].hasOlder} activeMsgKey={activeMsgKey} currentNick={currentNick} setMsgNickMenu={setMsgNickMenu} activeNet={activeNet} onMediaLoad={onMediaLoad} bottomRef={bottomRef}/>
+      <MessageList highlightId={highlightId} msgsRef={msgsRef} activeMsgs={activeMsgs} activeChanName={activeChanName} isStatusChan={isStatusChan} loadingChans={loadingChans} loadingOlder={!!loadingOlder[activeMsgKey]} reachedStart={!!historyPagesRef.current[activeMsgKey] && !historyPagesRef.current[activeMsgKey].hasOlder} activeMsgKey={activeMsgKey} currentNick={currentNick} setMsgNickMenu={setMsgNickMenu} activeNet={activeNet} onMediaLoad={onMediaLoad} bottomRef={bottomRef}/>
+
+          {state.detached[activeMsgKey]&&(
+            <div style={{position:"absolute",bottom:12,left:"50%",transform:"translateX(-50%)",zIndex:21,
+              background:T.bgPanel,border:`1px solid ${T.accentDim}`,borderRadius:20,padding:"6px 8px 6px 16px",
+              fontSize:14,fontFamily:"'Inter var','Inter',sans-serif",display:"flex",alignItems:"center",gap:10,
+              boxShadow:"0 2px 10px rgba(0,0,0,0.4)",color:T.text,whiteSpace:"nowrap"}}>
+              Viewing older messages{(state.behind[activeMsgKey]||0)>0?` · ${state.behind[activeMsgKey]} new`:""}
+              <button onClick={()=>jumpToLatest(activeNet,activeChanName).then(()=>{ setHighlightId(""); suppressBadgeRef.current=true; isAtBottomRef.current=true; requestAnimationFrame(()=>scrollToBottom()); })}
+                style={{background:T.accent,border:"none",color:"#0a1628",fontWeight:700,borderRadius:14,padding:"4px 12px",cursor:"pointer",fontSize:13}}>
+                Jump to latest
+              </button>
+            </div>
+          )}
 
           {/* New messages badge — floats over message panel when scrolled up */}
           {newMsgCount > 0 && (

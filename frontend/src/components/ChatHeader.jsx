@@ -3,7 +3,7 @@ import { MONO } from "../helpers.jsx";
 
 export function ChatHeader(props) {
   const T = useTheme();
-  const { isMobile, setSidebarOpen, setShowLeftSidebar, showLeftSidebar, activeChanName, isStatusChan, activeNetObj, activeTopic, isConnected, setShowUsersMobile, setShowUsers, showUsersMobile, showUsers, activeMembers, networkOrder } = props;
+  const { onSearch, isMobile, setSidebarOpen, setShowLeftSidebar, showLeftSidebar, activeChanName, isStatusChan, activeNetObj, activeTopic, isConnected, setShowUsersMobile, setShowUsers, showUsersMobile, showUsers, activeMembers, networkOrder } = props;
 return (
     <>
         {/* Header */}
@@ -36,6 +36,11 @@ return (
                   textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{activeTopic}</span>
               )}
               <div style={{display:"flex",gap:6,marginLeft:"auto",flexShrink:0,alignItems:"center"}}>
+                <button onClick={onSearch} title="Search (Ctrl+Shift+F)" aria-label="Search"
+                  style={{...MONO,background:"transparent",border:`1px solid ${T.borderFaint}`,borderRadius:4,
+                    padding:"3px 9px",fontSize:13,color:T.textDim,cursor:"pointer"}}>
+                  🔍{!isMobile&&" Search"}
+                </button>
                 {isConnected&&(
                   <span style={{...MONO,fontSize:12,color:T.green,background:T.greenBg,
                     border:`1px solid ${T.greenBorder}`,borderRadius:4,padding:"2px 7px"}}>

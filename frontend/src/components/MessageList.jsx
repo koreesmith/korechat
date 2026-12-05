@@ -4,7 +4,7 @@ import { MONO } from "../helpers.jsx";
 
 export function MessageList(props) {
   const T = useTheme();
-  const { loadingOlder, reachedStart, msgsRef, activeMsgs, activeChanName, isStatusChan, loadingChans, activeMsgKey, currentNick, setMsgNickMenu, activeNet, onMediaLoad, bottomRef } = props;
+  const { highlightId, loadingOlder, reachedStart, msgsRef, activeMsgs, activeChanName, isStatusChan, loadingChans, activeMsgKey, currentNick, setMsgNickMenu, activeNet, onMediaLoad, bottomRef } = props;
 return (
     <>
           <div ref={msgsRef} style={{flex:1,overflowY:"auto",padding:"8px 0"}}>
@@ -68,7 +68,7 @@ return (
                 } else {
                   const prev=i>0?msgs[i-1]:null;
                   rows.push(
-                    <MsgRow key={msg.id||i} msg={msg} prev={prev} myNick={currentNick}
+                    <MsgRow key={msg.id||i} msg={msg} prev={prev} myNick={currentNick} highlight={!!highlightId&&msg.id===highlightId}
                       onNickClick={(nick,e)=>{if(nick!==currentNick)setMsgNickMenu({x:e.clientX,y:e.clientY,netId:activeNet,nick});}}
                       onImgLoad={onMediaLoad}/>
                   );
