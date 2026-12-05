@@ -3,7 +3,7 @@ import { Avatar } from "./Avatar.jsx";
 
 // ─── User context menu popup ──────────────────────────────────────────────────
 // myPrefix: my own prefix in this channel ("~","&","@","%","+" or "")
-export function UserMenuPopup({ menu, onClose, onSend, myPrefix, currentNick }) {
+export function UserMenuPopup({ menu, onClose, onSend, onProfile, myPrefix, currentNick }) {
   const T = useTheme();
   const MONO = { fontFamily:"'Inter var','Inter',sans-serif" };
   const { nick, pfx, x, y, chan, netId } = menu;
@@ -108,6 +108,7 @@ export function UserMenuPopup({ menu, onClose, onSend, myPrefix, currentNick }) 
 
         <div style={{padding:"4px 0"}}>
           {/* Always-available actions */}
+          <Row icon="👤" label="View profile"       onClick={onProfile} />
           <Row icon="ℹ" label="User Info (WHOIS)"  onClick={()=>send(`/whois ${nick}`)} />
           <Row icon="✉" label="Send Message"        onClick={()=>send(`/msg ${nick}`)} />
 

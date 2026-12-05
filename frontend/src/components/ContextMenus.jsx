@@ -5,7 +5,7 @@ import { MONO } from "../helpers.jsx";
 
 export function ContextMenus(props) {
   const T = useTheme();
-  const { openQuery, chanCtxMenu, setChanCtxMenu, isStarred, toggleStar, isMuted, toggleMute, isDefault, toggleDefault, connections, dispatch, dmCtxMenu, setDmCtxMenu, ensureChan, setIgnoredNicks, monitorUnsupportedRef, msgNickMenu, setMsgNickMenu, channels } = props;
+  const { openProfile, activeMembers, activeNet, openQuery, chanCtxMenu, setChanCtxMenu, isStarred, toggleStar, isMuted, toggleMute, isDefault, toggleDefault, connections, dispatch, dmCtxMenu, setDmCtxMenu, ensureChan, setIgnoredNicks, monitorUnsupportedRef, msgNickMenu, setMsgNickMenu, channels } = props;
 return (
     <>
       {/* ── Channel context menu ── */}
@@ -63,6 +63,10 @@ return (
               <Avatar nick={dmCtxMenu.nick} size={20} netId={dmCtxMenu.netId}/>
               <span style={{fontSize:14,fontWeight:600,color:T.textBright}}>{dmCtxMenu.nick}</span>
             </div>
+            <CtxItem icon="👤" label="View profile" onClick={()=>{
+              openProfile(dmCtxMenu.netId,dmCtxMenu.nick,dmCtxMenu.netId===activeNet?activeMembers?.[dmCtxMenu.nick]:"");
+              setDmCtxMenu(null);
+            }}/>
             <CtxItem icon={isStarred(dmCtxMenu.netId,dmCtxMenu.nick)?"★":"☆"}
               label={isStarred(dmCtxMenu.netId,dmCtxMenu.nick)?"Unstar":"Star"}
               onClick={()=>{toggleStar(dmCtxMenu.netId,dmCtxMenu.nick);setDmCtxMenu(null);}}/>
@@ -104,6 +108,10 @@ return (
               <Avatar nick={msgNickMenu.nick} size={22} netId={msgNickMenu.netId}/>
               <span style={{fontSize:15,fontWeight:700,color:T.textBright}}>{msgNickMenu.nick}</span>
             </div>
+            <CtxItem icon="👤" label="View profile" onClick={()=>{
+              openProfile(msgNickMenu.netId,msgNickMenu.nick,msgNickMenu.netId===activeNet?activeMembers?.[msgNickMenu.nick]:"");
+              setMsgNickMenu(null);
+            }}/>
             <CtxItem icon="✉" label="Message" onClick={()=>{
               openQuery(msgNickMenu.netId,msgNickMenu.nick);
               setMsgNickMenu(null);
