@@ -41,6 +41,8 @@ type API struct {
 	uploadDir  string
 	snippetDir string
 	preview    *preview.Fetcher
+	dir        Directory       // nil unless LDAP sign-in is configured
+	limiter    *attemptLimiter // failed directory sign-ins
 }
 
 func NewAPI(h *hub.Hub, s *store.DB, bm *bnc.Manager, logger *logging.Logger, jwtSecret, serverName, avatarDir, uploadDir, snippetDir string) *API {
@@ -56,6 +58,7 @@ func NewAPI(h *hub.Hub, s *store.DB, bm *bnc.Manager, logger *logging.Logger, jw
 		uploadDir:  uploadDir,
 		snippetDir: snippetDir,
 		preview:    preview.NewFetcher(),
+		limiter:    newAttemptLimiter(8, 10*time.Minute),
 	}
 }
 
@@ -152,7 +155,14 @@ func (a *API) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	u, err := a.store.GetUserByUsername(body.Username)
-	if err != nil || !u.CheckPassword(body.Password) {
+	if err != nil || u.FromDirectory() {
+		// Not a local account: the directory decides (and may create the
+		// account on a first sign-in). Local accounts never reach it, so they
+		// keep working when the directory is down.
+		a.signInDirectory(w, r, body.Username, body.Password)
+		return
+	}
+	if !u.CheckPassword(body.Password) {
 		writeErr(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
@@ -508,6 +518,10 @@ func (a *API) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if body.NewPassword != "" {
+		if u.FromDirectory() {
+			writeErr(w, http.StatusForbidden, "your password is managed by your organisation's directory and cannot be changed here")
+			return
+		}
 		if !u.CheckPassword(body.CurrentPassword) {
 			writeErr(w, http.StatusForbidden, "current password is incorrect")
 			return
@@ -547,8 +561,15 @@ func (a *API) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "user not found")
 		return
 	}
-	if !u.CheckPassword(body.Password) {
-		writeErr(w, http.StatusForbidden, "password is incorrect")
+	if ok, status := a.verifyPassword(r, u, body.Password); !ok {
+		switch status {
+		case http.StatusServiceUnavailable:
+			writeErr(w, status, "the directory is unavailable, so your password cannot be checked right now")
+		case http.StatusTooManyRequests:
+			writeErr(w, status, "too many failed attempts, try again in a few minutes")
+		default:
+			writeErr(w, http.StatusForbidden, "password is incorrect")
+		}
 		return
 	}
 
@@ -860,6 +881,10 @@ func (a *API) AdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		patch.Role = users.Role(body.Role)
 	}
 	if body.Password != "" {
+		if target, err := a.store.GetUserByID(id); err == nil && target.FromDirectory() {
+			writeErr(w, http.StatusConflict, "this account signs in with the directory, so it has no password here")
+			return
+		}
 		if err := patch.SetPassword(body.Password); err != nil {
 			writeErr(w, http.StatusUnprocessableEntity, err.Error())
 			return

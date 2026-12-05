@@ -1216,6 +1216,74 @@ for (const on of [false, true]) {
   await page.close();
 }
 
+// Directory sign-in: the admin card and test, directory people in the list and form,
+// and the password tab for someone who signs in with the directory.
+{
+  const errors = [];
+  let step = "";
+  const open = async page => {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await page.getByTitle("Settings, admin, sign out").click();
+  };
+  const admin = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  admin.on("pageerror", e => errors.push(String(e)));
+  await installFixture(admin);
+  await admin.goto(base);
+  try {
+    await open(admin);
+    step = "admin card";
+    await admin.getByText("Admin panel", { exact: true }).click();
+    const card = admin.getByTestId("directory-card");
+    await card.getByText("ldaps://ldap.example.org:636").waitFor({ timeout: 5000 });
+    for (const t of ["TLS (ldaps)", "cn=reader,dc=example,dc=org", "(memberOf=cn=admins,dc=example,dc=org)", "everyone the search finds"]) {
+      if (!(await card.getByText(t).count())) errors.push(`the card does not show ${t}`);
+    }
+    if (await card.innerText().then(t => /password/i.test(t))) errors.push("the card mentions a password");
+
+    step = "test";
+    await card.getByRole("button", { name: "Test connection" }).click();
+    await admin.getByTestId("directory-result").getByText(/Connected: yes/).waitFor({ timeout: 4000 });
+    await card.getByLabel("Person to look up").fill("carol");
+    await card.getByRole("button", { name: "Test connection" }).click();
+    await admin.getByTestId("directory-result").getByText(/Found uid=carol/).waitFor({ timeout: 4000 });
+    await card.getByLabel("Person to look up").fill("nobody");
+    await card.getByRole("button", { name: "Test connection" }).click();
+    await admin.getByTestId("directory-result").getByText("That person was not found.").waitFor({ timeout: 4000 });
+
+    step = "list and form";
+    await admin.getByText("directory", { exact: true }).waitFor({ timeout: 3000 });
+    await admin.getByText("@carol").locator("xpath=ancestor::div[contains(@style,'padding: 14px')][1]").getByRole("button", { name: "Edit" }).click();
+    await admin.getByText("there is no password to set here").waitFor({ timeout: 3000 });
+    if (await admin.getByText("New Password").count()) errors.push("a password field is offered for a directory person");
+  } catch (e) {
+    errors.push(`directory admin (${step}): ` + e.message.split("\n")[0]);
+  }
+  await admin.close();
+
+  const person = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  person.on("pageerror", e => errors.push(String(e)));
+  await installFixture(person);
+  await person.route("**/api/v1/auth/me", route => route.fulfill({ status: 200, contentType: "application/json",
+    body: JSON.stringify({ id: "u2", username: "carol", display_name: "Carol Jones", role: "user", theme: "dark", auth_source: "ldap" }) }));
+  await person.goto(base);
+  try {
+    step = "directory person";
+    await open(person);
+    await person.getByText("Settings", { exact: true }).click();
+    await person.getByRole("button", { name: "Password", exact: true }).click();
+    await person.getByTestId("directory-password").waitFor({ timeout: 4000 });
+    if (await person.getByText("Current Password").count()) errors.push("a password form is shown to a directory person");
+    await person.getByRole("button", { name: "Account", exact: true }).click();
+    await person.getByRole("button", { name: /Delete/ }).first().click().catch(() => {});
+    await person.getByText("Confirm your directory password").waitFor({ timeout: 3000 });
+  } catch (e) {
+    errors.push(`directory person (${step}): ` + e.message.split("\n")[0]);
+  }
+  await person.close();
+  console.log(`${errors.length ? "FAIL" : "ok  "} directory sign-in screens${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {

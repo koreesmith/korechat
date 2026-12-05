@@ -1,4 +1,4 @@
-.PHONY: run build tidy docker up down lint test test-db frontend-dev frontend-build frontend-test
+.PHONY: run build tidy docker up down lint test test-db test-ldap frontend-dev frontend-build frontend-test
 
 run:
 	go run ./cmd/server
@@ -48,3 +48,15 @@ down:
 
 logs:
 	docker compose logs -f
+
+# test-ldap runs the LDAP tests against a throwaway OpenLDAP in Docker (it
+# listens on 127.0.0.1 only, ports 3389 and 6636) and stops it afterwards.
+# The handler test also needs the Postgres from test-db, so set
+# TEST_DATABASE_URL as test-db does, or those tests are skipped.
+test-ldap:
+	@sh internal/ldapauth/testdata/run-ldap.sh >/dev/null
+	TEST_LDAP_URL=ldap://127.0.0.1:3389 TEST_LDAPS_URL=ldaps://localhost:6636 \
+	  TEST_LDAP_CA=$(CURDIR)/internal/ldapauth/testdata/.work/certs/ca.crt \
+	  go test -count=1 ./internal/ldapauth ./internal/handlers -run 'Real|SignInThrough|Directory'; \
+	  status=$$?; docker rm -f kc-testldap >/dev/null 2>&1; exit $$status
+

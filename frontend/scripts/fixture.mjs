@@ -168,6 +168,18 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
     if (path === "/unread") return json({ enabled: !!unread, windows: unread || [] });
     if (path === "/read-markers" && route.request().method() === "PUT") { markerPuts.push(route.request().postDataJSON()); return route.fulfill({ status: 204 }); }
     if (path === "/read-markers/all") { markAllCalls.push(Date.now()); return route.fulfill({ status: 204 }); }
+    if (path === "/admin/users") return json([
+      { id: "u1", username: "koree", display_name: "Koree A. Smith", role: "admin", auth_source: "local" },
+      { id: "u2", username: "carol", display_name: "Carol Jones", role: "user", auth_source: "ldap" },
+    ]);
+    if (path === "/admin/ldap") return json({ enabled: true, url: "ldaps://ldap.example.org:636", tls: "ldaps", bind_dn: "cn=reader,dc=example,dc=org",
+      user_base: "ou=people,dc=example,dc=org", user_filter: "(uid={username})", username_attr: "uid", allow_filter: "", admin_filter: "(memberOf=cn=admins,dc=example,dc=org)" });
+    if (path === "/admin/ldap/test") {
+      const who = route.request().postDataJSON()?.username;
+      return json(who === "carol"
+        ? { connected: true, bound: true, found: true, dn: "uid=carol,ou=people,dc=example,dc=org", admin: false }
+        : who ? { connected: true, bound: true, found: false } : { connected: true, bound: true });
+    }
     if (path === "/setup") return json({ needed: false });
     if (path === "/auth/me") return authed ? json({ ...user, theme }) : json({ error: "unauthorized" }, 401);
     if (path === "/networks") return json(networks);
