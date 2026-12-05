@@ -3,6 +3,7 @@ import { THEMES, useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { Avatar, _avatarCache } from "./Avatar.jsx";
 import { rememberServices, setRememberServices } from "../history.js";
+import { sendTypingEnabled, setSendTypingEnabled } from "../typing.js";
 import { previewsEnabled, setPreviewsEnabled } from "../linkPreview.js";
 import { pauseNote, pauseUntil } from "../notifyRules.js";
 import { externalAvatarsEnabled, setExternalAvatarsEnabled } from "../avatars.js";
@@ -46,6 +47,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
   const [extAvatars,   setExtAvatars]   = React.useState(externalAvatarsEnabled);
   const [keepSvc,      setKeepSvc]      = React.useState(rememberServices);
   const [previews,     setPreviews]     = React.useState(previewsEnabled);
+  const [sendTyping,   setSendTyping]   = React.useState(sendTypingEnabled);
   const [preview,      setPreview]      = React.useState(currentUser?.avatar_url || null);
   const [file,         setFile]         = React.useState(null);
   const [uploading,    setUploading]    = React.useState(false);
@@ -879,6 +881,22 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                             background:msgSize===k?T.accent:T.border,color:msgSize===k?T.bg:T.textDim}}>{k}</button>
                       ))}
                     </div>
+                  </div>
+                </div>
+                <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
+                  <div style={{...MONO,fontSize:14,fontWeight:700,color:T.textBright,marginBottom:4}}>Typing indicators</div>
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:16,marginTop:10}}>
+                    <div>
+                      <div style={{fontSize:14,color:T.text,fontWeight:500}}>Let others see when I am typing</div>
+                      <div style={{fontSize:12,color:T.textFaint,marginTop:2,lineHeight:1.5}}>
+                        Sent only on servers that support it, never for commands or services. You still see when others type.
+                      </div>
+                    </div>
+                    <button onClick={()=>{ setSendTypingEnabled(!sendTyping); setSendTyping(!sendTyping); }}
+                      style={{...MONO,flexShrink:0,padding:"4px 14px",borderRadius:20,border:"none",cursor:"pointer",
+                        fontSize:12,fontWeight:700,background:sendTyping?T.green:T.border,color:sendTyping?"#fff":T.textFaint}}>
+                      {sendTyping?"ON":"OFF"}
+                    </button>
                   </div>
                 </div>
                 <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>

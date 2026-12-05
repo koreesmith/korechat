@@ -229,3 +229,24 @@ func TestStripTags(t *testing.T) {
 		}
 	}
 }
+
+func TestSend_TypingGoesOnlyToServersThatRelayTags(t *testing.T) {
+	c := makeTestConn("alice", "alice", "u1")
+	got := upstreamLines(t, c)
+	logged, fanned := captureConn(c)
+
+	c.Send("@+typing=active TAGMSG #c") // no message-tags: dropped
+	if len(got()) != 0 {
+		t.Fatalf("typing reached a server without message-tags: %v", got())
+	}
+	c.mu.Lock()
+	c.ackedCaps["message-tags"] = true
+	c.mu.Unlock()
+	c.Send("@+typing=active TAGMSG #c")
+	if lines := got(); len(lines) != 1 || lines[0] != "@+typing=active TAGMSG #c" {
+		t.Fatalf("upstream = %v", lines)
+	}
+	if len(*logged) != 0 || len(*fanned) != 0 {
+		t.Errorf("typing must not be echoed or logged locally: %v %v", *logged, *fanned)
+	}
+}

@@ -243,6 +243,7 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
     }
     if (net.status !== "connected") return;
     send(`:*bnc* NOTICE * :replay-done nick:koree`);
+    if (id === "n1") setTimeout(() => send(`@+typing=active :bob!b@h TAGMSG #ameth`), 1000);
     setTimeout(() => {
       p.live.forEach(([target, from, text], i) => {
         const to = target.startsWith("#") ? target : "koree";

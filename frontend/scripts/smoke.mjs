@@ -1003,6 +1003,59 @@ for (const on of [false, true]) {
   await page.close();
 }
 
+// Typing indicators: others' show in the footer, ours are sent (and can be switched off).
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  tagLines.length = 0;
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    step = "received";
+    await page.getByTestId("typing").getByText("bob is typing…").waitFor({ timeout: 8000 });
+
+    step = "sent";
+    const input = page.getByPlaceholder(/Message #ameth/);
+    await input.focus();
+    await page.keyboard.type("hello th");
+    for (let i = 0; i < 40 && !tagLines.some(l => l === "@+typing=active TAGMSG #ameth"); i++) await page.waitForTimeout(50);
+    if (!tagLines.some(l => l === "@+typing=active TAGMSG #ameth")) errors.push("no typing sent: " + JSON.stringify(tagLines));
+    const activeCount = tagLines.filter(l => /\+typing=active/.test(l)).length;
+    if (activeCount !== 1) errors.push(`expected one active in a burst, saw ${activeCount}`);
+    await input.press("Enter");
+    for (let i = 0; i < 40 && !tagLines.some(l => l === "@+typing=done TAGMSG #ameth"); i++) await page.waitForTimeout(50);
+    if (!tagLines.some(l => l === "@+typing=done TAGMSG #ameth")) errors.push("done not sent on sending");
+
+    step = "commands are not announced";
+    tagLines.length = 0;
+    await page.keyboard.type("/me waves");
+    await page.waitForTimeout(300);
+    if (tagLines.some(l => /typing/.test(l))) errors.push("typing sent for a command: " + JSON.stringify(tagLines));
+    await input.fill("");
+
+    step = "switched off";
+    await page.getByTitle("Settings, admin, sign out").click();
+    await page.getByText("Settings", { exact: true }).click();
+    await page.getByText("Appearance", { exact: true }).click();
+    await page.getByText("Let others see when I am typing").locator("xpath=../..").getByRole("button").click();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    tagLines.length = 0;
+    await input.focus();
+    await page.keyboard.type("quiet now");
+    await page.waitForTimeout(400);
+    if (tagLines.some(l => /typing/.test(l))) errors.push("typing sent with the setting off");
+  } catch (e) {
+    errors.push(`typing (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} typing${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {

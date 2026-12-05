@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CMDS } from "../commands.js";
 import { useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { MAX_DIRECT_LINES, splitLines, commandLines, caretOnFirstLine, caretOnLastLine } from "../composer.js";
+import { createTypingSender, sendTypingEnabled, typingText, useTypers } from "../typing.js";
 import { dragHasFiles, pickAttachment, sizeText } from "../attach.js";
 import { EmojiPicker } from "./EmojiPicker.jsx";
 import { toIrc, toggleMark } from "../ircFormat.js";
@@ -17,7 +18,7 @@ export const SNIPPET_LANGS = [
   ["json","JSON"],["bash","Bash/Shell"],["sql","SQL"],["yaml","YAML"],
 ];
 
-export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, disabled, netId, target, replyTo, onCancelReply }) {
+export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, disabled, netId, target, replyTo, onCancelReply, onTyping }) {
   const [val,        setVal]      = useState("");
   // Sent lines per window, newest first. Loaded from the server the first
   // time a window is shown, so recall survives reloads and restarts.
@@ -56,6 +57,14 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
     setEmojiIdx(0);
   };
   const [sugIdx,     setSugIdx]   = useState(0);
+  // Tells others when this person is typing, if the server allows and they have not turned it off.
+  const typingCb = useRef(null);
+  typingCb.current = onTyping;
+  const typingSender = useMemo(() => createTypingSender({
+    send: s => { if (typingCb.current && sendTypingEnabled()) typingCb.current(s); },
+  }), [winKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => typingSender.stop(), [typingSender]);
+  const typers = useTypers(netId, target).filter(n => n.toLowerCase() !== (nick || "").toLowerCase());
   useEffect(() => { if (replyTo) inputRef.current?.focus(); }, [replyTo]);
   const [uploading,  setUploading]= useState(false);
   const [attachment, setAttachment] = useState(null); // { file, url, extra }
@@ -129,6 +138,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sendLine = v => {
+    typingSender.stop();
     // :tada: written out in full is sent as the emoji, except in commands.
     const plain = !v.startsWith("/") || /^\/me\s/i.test(v);
     onSend(plain ? toIrc(emojiIndex ? replaceShortcodes(v, emojiIndex) : v) : v);
@@ -189,7 +199,12 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
 
   const T=useTheme();
   return (
-    <div style={{padding:"10px 14px 12px",borderTop:`1px solid ${T.borderMid}`,background:T.bgInputWrap,flexShrink:0}}>
+    <div style={{position:"relative",padding:"10px 14px 12px",borderTop:`1px solid ${T.borderMid}`,background:T.bgInputWrap,flexShrink:0}}>
+      {typers.length>0&&(
+        <div aria-live="polite" data-testid="typing" style={{position:"absolute",top:-20,left:18,fontSize:12,color:T.textFaint,fontStyle:"italic",pointerEvents:"none"}}>
+          {typingText(typers)}
+        </div>
+      )}
       {codeModal&&(
         <div style={{position:"fixed",inset:0,background:"#00000088",zIndex:300,display:"flex",
           alignItems:"center",justifyContent:"center"}}
@@ -318,7 +333,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
           flexShrink:0,userSelect:"none",lineHeight:LINE_H+"px"}}>{label}</span>
         <span style={{color:T.textFaint,flexShrink:0,fontSize:16,lineHeight:LINE_H+"px"}}>›</span>
         <textarea ref={inputRef} value={val} disabled={disabled} rows={1}
-          onChange={e=>{setVal(e.target.value);updateSuggest(e.target.value);updateEmojiSug(e.target.value,e.target.selectionStart);if(pending)setPending(null);}}
+          onChange={e=>{setVal(e.target.value);updateSuggest(e.target.value);updateEmojiSug(e.target.value,e.target.selectionStart);typingSender.input(e.target.value);if(pending)setPending(null);}}
           onPaste={e=>{
             const files=Array.from(e.clipboardData?.files||[]);
             if (files.length&&onPhotoUpload) { e.preventDefault(); takeFiles(files); }
