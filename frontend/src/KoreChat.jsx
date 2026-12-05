@@ -18,6 +18,7 @@ import { MSG_SIZES, MsgSizeCtx } from "./prefs.js";
 import { DaySeparator, MembershipGroup, MsgRow } from "./components/Messages.jsx";
 import { InputBar } from "./components/InputBar.jsx";
 import { loadServerHistory as loadServerHistoryImpl, loadChannelHistory as loadChannelHistoryImpl } from "./chatHistory.js";
+import { queueNickCheck } from "./nickCheck.js";
 import { handleIrcLine as handleIrcLineImpl } from "./ircHandler.js";
 import { handleSendText as handleSendTextImpl } from "./sendHandler.js";
 import { handleCodeUpload as handleCodeUploadImpl, handlePhotoUpload as handlePhotoUploadImpl } from "./uploads.js";
@@ -292,6 +293,26 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     }
   }, []);
 
+  // Ask the server whether a nick is online. The answer (303) is handled in
+  // ircHandler and tells the user in that window if they are not.
+  const isonRef = useRef({});
+  const checkNick = useCallback((netId, nick) => {
+    const conn = connections.current[netId];
+    if (!conn?.ready) return;
+    queueNickCheck(isonRef.current, netId, nick);
+    conn.send(`ISON ${nick}`);
+  }, []);
+
+  // Open a conversation with a nick from a menu: show the window with its
+  // history, and say so in it if the nick is not online.
+  const openQuery = (netId, nick) => {
+    ensureChan(netId, nick);
+    dispatch({ type:"SET_ACTIVE_NET", id:netId });
+    dispatch({ type:"SET_ACTIVE_CHAN", netId, chan:nick });
+    loadChannelHistory(netId, nick);
+    checkNick(netId, nick);
+  };
+
   // ── History loading ─────────────────────────────────────────────────────────
   // replayDoneRef: tracks which networks have finished BNC replay so we know
   // it's safe to trigger history fetches on new JOINs without racing the batch.
@@ -329,7 +350,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
   // ── IRC line handler ────────────────────────────────────────────────────────
   // Uses refs so it never needs to be recreated when state changes
-  const handleLine = useCallback((...a) => handleIrcLineImpl({ addSys, myNickRef, networksRef, channelsRef, dispatch, ensureChan, monitorUnsupportedRef, connections, motdBufRef, batchBufRef, defaultChansRef, replayDoneRef, loadChannelHistory, namesBufRef, loadServerHistory, notifPrefsRef, whoisBufRef }, ...a), [addSys, ensureChan]); // stable — reads live data via refs
+  const handleLine = useCallback((...a) => handleIrcLineImpl({ isonRef, addSys, myNickRef, networksRef, channelsRef, dispatch, ensureChan, monitorUnsupportedRef, connections, motdBufRef, batchBufRef, defaultChansRef, replayDoneRef, loadChannelHistory, namesBufRef, loadServerHistory, notifPrefsRef, whoisBufRef }, ...a), [addSys, ensureChan]); // stable — reads live data via refs
 
   // ── connect / disconnect ───────────────────────────────────────────────────
   const connectNetwork = useCallback((net) => {
@@ -525,7 +546,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
   }, [activeNet, activeChanName]);
 
   // ── command handler ────────────────────────────────────────────────────────
-  const handleSend = useCallback((...a) => handleSendTextImpl({ activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory }, ...a), [activeNet, activeChanName, addSys, ensureChan, connectNetwork, reconnectNetwork, disconnectNetwork]);
+  const handleSend = useCallback((...a) => handleSendTextImpl({ checkNick, activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory }, ...a), [activeNet, activeChanName, addSys, ensureChan, connectNetwork, reconnectNetwork, disconnectNetwork]);
   // Note: reads networks/myNick/channels via refs — not in dep array on purpose
 
   const handlePhotoUpload = useCallback((...a) => handlePhotoUploadImpl({ addSys, activeNet, activeChanName, handleSend }, ...a), [activeNet, activeChanName, addSys, handleSend]);
@@ -686,7 +707,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         </div>
       )}
 
-      <ContextMenus chanCtxMenu={chanCtxMenu} setChanCtxMenu={setChanCtxMenu} isStarred={isStarred} toggleStar={toggleStar} isMuted={isMuted} toggleMute={toggleMute} isDefault={isDefault} toggleDefault={toggleDefault} connections={connections} dispatch={dispatch} dmCtxMenu={dmCtxMenu} setDmCtxMenu={setDmCtxMenu} ensureChan={ensureChan} setIgnoredNicks={setIgnoredNicks} monitorUnsupportedRef={monitorUnsupportedRef} msgNickMenu={msgNickMenu} setMsgNickMenu={setMsgNickMenu} channels={channels}/>
+      <ContextMenus openQuery={openQuery} chanCtxMenu={chanCtxMenu} setChanCtxMenu={setChanCtxMenu} isStarred={isStarred} toggleStar={toggleStar} isMuted={isMuted} toggleMute={toggleMute} isDefault={isDefault} toggleDefault={toggleDefault} connections={connections} dispatch={dispatch} dmCtxMenu={dmCtxMenu} setDmCtxMenu={setDmCtxMenu} ensureChan={ensureChan} setIgnoredNicks={setIgnoredNicks} monitorUnsupportedRef={monitorUnsupportedRef} msgNickMenu={msgNickMenu} setMsgNickMenu={setMsgNickMenu} channels={channels}/>
 
       {/* ── Mobile overlay ── */}
       {sidebarOpen&&isMobile&&(

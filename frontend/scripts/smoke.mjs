@@ -262,6 +262,53 @@ for (const size of ["medium", "large"]) {
   await page.close();
 }
 
+// Querying a nick that is not online: the window opens, and says so.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const here = page.getByPlaceholder(/Message #ameth/);
+    await here.waitFor({ timeout: 5000 });
+    await page.waitForTimeout(500);
+
+    step = "query a nick that is not online";
+    await here.fill("/query ghost");
+    await page.keyboard.press("Enter");
+    await page.getByPlaceholder(/Message ghost/).waitFor({ timeout: 3000 });
+    await page.getByText(/ghost is not online right now/).waitFor({ timeout: 3000 });
+
+    step = "message to a nick that left";
+    await page.getByPlaceholder(/Message ghost/).fill("hello?");
+    await page.keyboard.press("Enter");
+    await page.getByText(/ghost is not online, so your message was not delivered/).waitFor({ timeout: 3000 });
+
+    step = "query a nick that is online";
+    await page.getByPlaceholder(/Message ghost/).fill("/query alice");
+    await page.keyboard.press("Enter");
+    await page.getByPlaceholder(/Message alice/).waitFor({ timeout: 3000 });
+    await page.waitForTimeout(600);
+    if (await page.getByText(/alice is not online/).count()) errors.push("said alice was offline");
+
+    step = "from the member list";
+    await page.getByText("ameth", { exact: true }).first().click();
+    await page.getByText(/^Voiced/).locator("xpath=following::span[normalize-space(text())='bob'][1]").click();
+    await page.getByText("Send Message").click();
+    await page.getByPlaceholder(/Message bob/).waitFor({ timeout: 3000 });
+    await page.waitForTimeout(600);
+    if (await page.getByText(/bob is not online/).count()) errors.push("said bob was offline");
+  } catch (e) {
+    errors.push(`not online notice (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} not-online notice${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {

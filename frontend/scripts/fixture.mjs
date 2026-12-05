@@ -73,6 +73,17 @@ export async function installFixture(page, { authed = true, theme = "dark" } = {
     if (!p || !net) return ws.close();
     const t = (m) => new Date(Date.now() - m * 60000).toISOString();
     const send = l => ws.send(l + "\r\n");
+    // Nicks that exist on the fake network. A message to anyone else gets 401.
+    const online = new Set(["alice", "bob", "chanserv", "nickserv", "betamax", "amethbot", "koree"]);
+    ws.onMessage(raw => {
+      for (const line of String(raw).split(/\r?\n/).filter(Boolean)) {
+        const m = line.match(/^(ISON|PRIVMSG) (\S+)/i);
+        if (!m) continue;
+        const nick = m[2], isOn = online.has(nick.toLowerCase());
+        if (m[1].toUpperCase() === "ISON") send(`:irc.test 303 koree :${isOn ? nick : ""}`);
+        else if (!nick.startsWith("#") && !isOn) send(`:irc.test 401 koree ${nick} :No such nick/channel`);
+      }
+    });
     send(`:*bnc* NOTICE * :status:${net.status}`);
     if (net.status === "connected") {
       send(`:irc.test 001 koree :Welcome to ${net.name}`);
