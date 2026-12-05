@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidate(t *testing.T) {
@@ -90,5 +91,35 @@ func TestLDAPSettingsComeFromTheEnvironmentAndAreChecked(t *testing.T) {
 	c.LDAP.UserBase = ""
 	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "LDAP_USER_BASE") {
 		t.Errorf("a missing base was not reported: %v", err)
+	}
+}
+
+func TestLDAPRecheckIntervalIsReadAndChecked(t *testing.T) {
+	t.Setenv("LDAP_URL", "ldaps://ldap.example.org")
+	t.Setenv("LDAP_USER_BASE", "ou=people,dc=example,dc=org")
+	cases := []struct {
+		set     string
+		want    time.Duration
+		invalid bool
+	}{
+		{"", time.Hour, false}, // default
+		{"30m", 30 * time.Minute, false},
+		{"2h", 2 * time.Hour, false},
+		{"0", 0, false},
+		{"off", 0, false},
+		{"never", 0, false},
+		{"30s", 30 * time.Second, true}, // too often for a directory
+		{"soon", -1, true},
+		{"-5m", -1, true},
+	}
+	for _, c := range cases {
+		t.Setenv("LDAP_RECHECK_INTERVAL", c.set)
+		l := Load().LDAP
+		if l.RecheckEvery != c.want {
+			t.Errorf("%q read as %v, want %v", c.set, l.RecheckEvery, c.want)
+		}
+		if err := l.Validate(); (err != nil) != c.invalid {
+			t.Errorf("%q: Validate() = %v, invalid should be %v", c.set, err, c.invalid)
+		}
 	}
 }

@@ -39,7 +39,7 @@ func TestReactionsAreStoredPerWindowAndCanBeTakenBack(t *testing.T) {
 	a := &API{store: db, logger: lg}
 	r := chi.NewRouter()
 	r.Group(func(r chi.Router) {
-		r.Use(auth.Middleware(histSecret))
+		r.Use(auth.Middleware(histSecret, nil))
 		r.Get("/reactions", a.GetReactions)
 	})
 	get := func(query string, c *http.Cookie) (int, []logging.Reaction) {

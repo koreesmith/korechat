@@ -43,6 +43,10 @@ type API struct {
 	preview    *preview.Fetcher
 	dir        Directory       // nil unless LDAP sign-in is configured
 	limiter    *attemptLimiter // failed directory sign-ins
+	sessions   *auth.SessionCache
+	hooks      SessionHooks
+	recheck    recheckState
+	recheckEvery time.Duration
 }
 
 func NewAPI(h *hub.Hub, s *store.DB, bm *bnc.Manager, logger *logging.Logger, jwtSecret, serverName, avatarDir, uploadDir, snippetDir string) *API {
@@ -163,6 +167,10 @@ func (a *API) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !u.CheckPassword(body.Password) {
+		writeErr(w, http.StatusUnauthorized, "invalid username or password")
+		return
+	}
+	if st, err := a.store.SessionState(u.ID); err == nil && st.Disabled {
 		writeErr(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
@@ -816,9 +824,16 @@ func (a *API) AdminListUsers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	states, _ := a.store.UserStates()
 	safe := make([]*users.User, len(us))
 	for i, u := range us {
 		safe[i] = u.Safe()
+		if st, ok := states[u.ID]; ok {
+			safe[i].DisabledAt = st.DisabledAt
+			if u.FromDirectory() {
+				safe[i].DirectoryCheckedAt = st.CheckedAt
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, safe)
 }
@@ -895,6 +910,9 @@ func (a *API) AdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
+	if a.sessions != nil {
+		a.sessions.Forget(id) // a changed role applies to their open session at once
+	}
 	writeJSON(w, http.StatusOK, updated.Safe())
 }
 
@@ -909,9 +927,16 @@ func (a *API) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Prevent deleting the last admin
+	// Stop their IRC connections first (the rows go with the account), then
+	// end their sessions.
+	a.hooks.suspend(id)
 	if err := a.store.DeleteUser(id); err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
+	}
+	a.hooks.revoke(id)
+	if a.sessions != nil {
+		a.sessions.Forget(id)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

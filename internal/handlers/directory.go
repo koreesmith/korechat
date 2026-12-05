@@ -143,6 +143,16 @@ func (a *API) signInDirectory(w http.ResponseWriter, r *http.Request, typed, pas
 			}
 		}
 	default:
+		// Someone switched off because they had left the directory, who now
+		// signs in with a working password, is back (the directory has just
+		// confirmed them, allow filter included).
+		if st, err := a.store.SessionState(u.ID); err == nil && st.Disabled {
+			if err := a.store.EnableUser(u.ID); err == nil {
+				a.hooks.resume(u.ID)
+				log.Printf("ldap: %q signed in again; account switched on", u.Username)
+			}
+		}
+		_ = a.store.MarkDirectoryChecked(u.ID)
 		// Keep the name and, when an admin filter is set, the role in step
 		// with the directory.
 		patch := &users.User{DisplayName: id.DisplayName}
@@ -214,7 +224,11 @@ func (a *API) AdminLDAPStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, ldapauth.Info{Enabled: false})
 		return
 	}
-	writeJSON(w, http.StatusOK, a.dir.Describe())
+	writeJSON(w, http.StatusOK, struct {
+		ldapauth.Info
+		RecheckSeconds int            `json:"recheck_seconds"` // 0 means never
+		LastRecheck    *RecheckReport `json:"last_recheck"`
+	}{a.dir.Describe(), int(a.recheckEvery.Seconds()), a.lastRecheck()})
 }
 
 // AdminLDAPTest POST /api/v1/admin/ldap/test  {username?}

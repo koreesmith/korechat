@@ -29,7 +29,7 @@ func TestSavedItemsAndReminders(t *testing.T) {
 	a := &API{store: db}
 	r := chi.NewRouter()
 	r.Group(func(r chi.Router) {
-		r.Use(auth.Middleware(histSecret))
+		r.Use(auth.Middleware(histSecret, nil))
 		r.Get("/saved", a.GetSaved)
 		r.Post("/saved", a.SaveItem)
 		r.Delete("/saved/{id}", a.DeleteSaved)

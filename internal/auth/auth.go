@@ -118,15 +118,50 @@ func parseToken(r *http.Request, secret string) (*Claims, error) {
 	return claims, nil
 }
 
+// Verify checks the session cookie and, when sess is not nil, that the person
+// still exists, is switched on and that the session was not ended. It returns
+// the claims with the role as it is now (not as it was when the cookie was
+// made) and 0, or a nil claim and the HTTP status to answer with.
+func Verify(r *http.Request, secret string, sess Sessions) (*Claims, int) {
+	claims, err := parseToken(r, secret)
+	if err != nil {
+		return nil, http.StatusUnauthorized
+	}
+	if sess != nil {
+		var issued time.Time
+		if claims.IssuedAt != nil {
+			issued = claims.IssuedAt.Time
+		}
+		role, v := sess.Check(claims.UserID, issued)
+		switch v {
+		case SessionRevoked:
+			return nil, http.StatusUnauthorized
+		case SessionUnknown:
+			return nil, http.StatusServiceUnavailable
+		}
+		claims.Role = role
+	}
+	return claims, 0
+}
+
 // Middleware validates the session cookie on every request and silently
 // refreshes it when it is within refreshWindow of expiry. This keeps
-// active sessions alive indefinitely without requiring re-login.
-func Middleware(secret string) func(http.Handler) http.Handler {
+// active sessions alive indefinitely without requiring re-login. With a
+// non-nil sess it also refuses sessions of people who were removed, switched
+// off or signed out everywhere.
+func Middleware(secret string, sess Sessions) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			claims, err := parseToken(r, secret)
-			if err != nil {
+			claims, status := Verify(r, secret, sess)
+			switch status {
+			case http.StatusUnauthorized:
+				if _, err := r.Cookie(cookieName); err == nil {
+					ClearToken(w, r)
+				}
 				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+				return
+			case http.StatusServiceUnavailable:
+				http.Error(w, `{"error":"temporarily unavailable"}`, http.StatusServiceUnavailable)
 				return
 			}
 			// Refresh token if it expires within the refresh window.

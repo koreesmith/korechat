@@ -65,6 +65,7 @@ export const savedPosts = [];
 const savedList = [];
 export const markerPuts = [];
 export const markAllCalls = [];
+export const recheckCalls = [];
 export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -170,10 +171,18 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
     if (path === "/read-markers/all") { markAllCalls.push(Date.now()); return route.fulfill({ status: 204 }); }
     if (path === "/admin/users") return json([
       { id: "u1", username: "koree", display_name: "Koree A. Smith", role: "admin", auth_source: "local" },
-      { id: "u2", username: "carol", display_name: "Carol Jones", role: "user", auth_source: "ldap" },
+      { id: "u2", username: "carol", display_name: "Carol Jones", role: "user", auth_source: "ldap", directory_checked_at: new Date(Date.now() - 20 * 60e3).toISOString() },
+      { id: "u3", username: "dan", display_name: "Dan Gone", role: "user", auth_source: "ldap", disabled_at: new Date().toISOString() },
     ]);
     if (path === "/admin/ldap") return json({ enabled: true, url: "ldaps://ldap.example.org:636", tls: "ldaps", bind_dn: "cn=reader,dc=example,dc=org",
-      user_base: "ou=people,dc=example,dc=org", user_filter: "(uid={username})", username_attr: "uid", allow_filter: "", admin_filter: "(memberOf=cn=admins,dc=example,dc=org)" });
+      user_base: "ou=people,dc=example,dc=org", user_filter: "(uid={username})", username_attr: "uid", allow_filter: "", admin_filter: "(memberOf=cn=admins,dc=example,dc=org)", recheck_seconds: 3600, last_recheck: null });
+    if (path === "/admin/ldap/recheck") {
+      recheckCalls.push(route.request().url());
+      const force = route.request().url().includes("force=1");
+      return json(force
+        ? { at: new Date().toISOString(), checked: 4, confirmed: 1, disabled: ["ann", "ben", "cat"], enabled: [], would_disable: [], held: false, unavailable: false, unsure: 0 }
+        : { at: new Date().toISOString(), checked: 4, confirmed: 1, disabled: [], enabled: [], would_disable: ["ann", "ben", "cat"], held: true, unavailable: false, unsure: 0 });
+    }
     if (path === "/admin/ldap/test") {
       const who = route.request().postDataJSON()?.username;
       return json(who === "carol"

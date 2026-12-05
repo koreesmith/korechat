@@ -40,6 +40,10 @@ type User struct {
 	AuthSource       string    `json:"auth_source"` // SourceLocal or SourceLDAP
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
+
+	// Filled in for the admin list only.
+	DisabledAt         *time.Time `json:"disabled_at,omitempty"`          // switched off
+	DirectoryCheckedAt *time.Time `json:"directory_checked_at,omitempty"` // last confirmed by the directory
 }
 
 // SetPassword hashes and stores a plaintext password.

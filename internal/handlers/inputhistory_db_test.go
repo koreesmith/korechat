@@ -44,7 +44,7 @@ func TestInputHistoryEndpointsAreScopedToTheOwner(t *testing.T) {
 	a := &API{store: db}
 	r := chi.NewRouter()
 	r.Group(func(r chi.Router) {
-		r.Use(auth.Middleware(histSecret))
+		r.Use(auth.Middleware(histSecret, nil))
 		r.Get("/networks/{id}/input-history", a.GetInputHistory)
 		r.Post("/networks/{id}/input-history", a.AddInputHistory)
 	})
@@ -97,7 +97,7 @@ func TestHistoryEndpointPagesAndIsPrivate(t *testing.T) {
 	a := &API{store: db, logger: lg}
 	r := chi.NewRouter()
 	r.Group(func(r chi.Router) {
-		r.Use(auth.Middleware(histSecret))
+		r.Use(auth.Middleware(histSecret, nil))
 		r.Get("/history", a.GetHistory)
 	})
 	get := func(path string, who *http.Cookie) (int, map[string]interface{}) {

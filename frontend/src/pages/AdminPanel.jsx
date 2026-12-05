@@ -66,7 +66,7 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
         {err && <div style={{background:T.redBg,border:`1px solid ${T.redBorder}`,borderRadius:6,
           padding:"9px 12px",fontSize:15,color:T.red,marginBottom:16}}>{err}</div>}
 
-        {dir&&<DirectoryCard info={dir} T={T} MONO={MONO}/>}
+        {dir&&<DirectoryCard info={dir} T={T} MONO={MONO} onChanged={()=>{reload();AuthAPI.ldapStatus().then(setDir).catch(()=>{});}}/>}
 
         <div style={{background:T.bgPanel,border:`1px solid ${T.borderFaint}`,borderRadius:10,overflow:"hidden"}}>
           {users.map((u,i)=>(
@@ -86,8 +86,13 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
                     background:T.accentBg,border:`1px solid ${T.accentDim}`,borderRadius:3,padding:"1px 5px"}}>you</span>}
                   {u.auth_source==="ldap"&&<span title="Signs in with the directory" style={{...MONO,fontSize:10,color:T.textDim,
                     background:T.bg,border:`1px solid ${T.border}`,borderRadius:3,padding:"1px 5px"}}>directory</span>}
+                  {u.disabled_at&&<span title="Not in the directory any more, or no longer allowed. Signed out and kept disconnected from IRC; history is kept. Signs in again if the directory allows them."
+                    style={{...MONO,fontSize:10,color:T.red,background:T.redBg,border:`1px solid ${T.redBorder}`,borderRadius:3,padding:"1px 5px"}}>switched off</span>}
                 </div>
-                <div style={{fontSize:13,color:T.textFaint,marginTop:1}}>@{u.username}</div>
+                <div style={{fontSize:13,color:T.textFaint,marginTop:1}}>@{u.username}
+                  {u.auth_source==="ldap"&&u.directory_checked_at&&<span title={new Date(u.directory_checked_at).toLocaleString()}> · confirmed by the directory {ago(u.directory_checked_at)}</span>}
+                  {u.auth_source==="ldap"&&!u.directory_checked_at&&<span> · not confirmed yet</span>}
+                </div>
               </div>
               <div style={{display:"flex",alignItems:"center",gap:8,flexShrink:0}}>
                 <span style={{...MONO,fontSize:11,padding:"2px 8px",borderRadius:4,
@@ -144,7 +149,25 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
 
 // Directory sign-in: what is set up (the settings live in the server's
 // environment) and a button that checks it works.
-function DirectoryCard({ info, T, MONO }) {
+// "5 min ago", "3 h ago", "2 days ago".
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 90) return "just now";
+  if (s < 5400) return Math.round(s / 60) + " min ago";
+  if (s < 129600) return Math.round(s / 3600) + " h ago";
+  return Math.round(s / 86400) + " days ago";
+}
+
+function DirectoryCard({ info, T, MONO, onChanged }) {
+  const [rc, setRc] = useState(null);       // result of a re-check run from here
+  const [rcBusy, setRcBusy] = useState(false);
+  const recheck = async (force) => {
+    setRcBusy(true);
+    try { setRc(await AuthAPI.ldapRecheck(force)); onChanged?.(); }
+    catch (e) { setRc({ error: String(e.message || e) }); }
+    finally { setRcBusy(false); }
+  };
+  const report = rc || info.last_recheck;
   const [name, setName] = useState("");
   const [res, setRes] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -190,6 +213,39 @@ function DirectoryCard({ info, T, MONO }) {
           style={{...MONO,background:T.accentBg,border:`1px solid ${T.accentDim}`,borderRadius:6,color:T.accent,padding:"7px 14px",fontSize:13,cursor:"pointer"}}>
           {busy?"Testing…":"Test connection"}
         </button>
+      </div>
+      <div style={{marginTop:16,paddingTop:12,borderTop:`1px solid ${T.border}`}}>
+        <div style={{fontSize:13,color:T.textDim,lineHeight:1.5}}>
+          {info.recheck_seconds>0
+            ? <>Everyone who signs in with the directory is confirmed again every {info.recheck_seconds>=3600?(info.recheck_seconds/3600)+" h":Math.round(info.recheck_seconds/60)+" min"}. Someone who is gone, or no longer allowed, is signed out, disconnected from IRC and switched off (their history stays).</>
+            : <>Automatic re-checks are off (<code>LDAP_RECHECK_INTERVAL</code>). People removed from the directory keep their session until you re-check.</>}
+        </div>
+        <div style={{display:"flex",gap:8,alignItems:"center",marginTop:8,flexWrap:"wrap"}}>
+          <button onClick={()=>recheck(false)} disabled={rcBusy}
+            style={{...MONO,background:T.accentBg,border:`1px solid ${T.accentDim}`,borderRadius:6,color:T.accent,padding:"7px 14px",fontSize:13,cursor:"pointer"}}>
+            {rcBusy?"Checking…":"Re-check everyone now"}
+          </button>
+        </div>
+        {report&&(
+          <div data-testid="recheck-result" style={{marginTop:8,fontSize:13,lineHeight:1.6,color:report.error||report.unavailable?T.red:T.text}}>
+            {report.error?report.error:report.unavailable
+              ? "The directory could not be reached, so nobody was changed."
+              : <>
+                  {report.at&&<span style={{color:T.textFaint}}>{ago(report.at)}: </span>}
+                  {report.confirmed} of {report.checked} confirmed
+                  {report.disabled?.length>0&&<> · switched off: {report.disabled.join(", ")}</>}
+                  {report.enabled?.length>0&&<> · switched back on: {report.enabled.join(", ")}</>}
+                  {report.unsure>0&&<> · {report.unsure} unclear (left as they are)</>}
+                </>}
+            {report.held&&(
+              <div style={{color:T.amber,marginTop:4}}>
+                Held: {report.would_disable.length} of {report.checked} people look removed ({report.would_disable.join(", ")}), which is more likely a settings mistake than a real change. Nobody was switched off.
+                {" "}<button onClick={()=>{ if(window.confirm("Switch off these "+report.would_disable.length+" people and end their sessions?")) recheck(true); }} disabled={rcBusy}
+                  style={{...MONO,background:"transparent",border:`1px solid ${T.amberBorder}`,borderRadius:5,color:T.amber,padding:"2px 10px",fontSize:12,cursor:"pointer"}}>Switch them off anyway</button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
       {res&&(
         <div data-testid="directory-result" style={{marginTop:10,fontSize:13,lineHeight:1.6,color:res.error?T.red:T.text}}>
