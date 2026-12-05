@@ -122,6 +122,7 @@ func main() {
 			r.Delete("/{id}", api.DeleteNetwork)
 			r.Post("/{id}/disconnect", api.DisconnectNetwork)
 			r.Post("/{id}/connect", api.ReconnectNetwork)
+			r.Get("/{id}/avatars", api.GetNetworkAvatars)
 			r.Get("/{id}/input-history", api.GetInputHistory)
 			r.Post("/{id}/input-history", api.AddInputHistory)
 		})

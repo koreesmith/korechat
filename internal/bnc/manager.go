@@ -186,6 +186,24 @@ func (m *Manager) ConnectedNick(networkID string) string {
 	return c.currentNick
 }
 
+// Avatars returns the avatar URLs other users have published through IRCv3
+// metadata on a network, keyed by lowercase nick.
+func (m *Manager) Avatars(networkID string) map[string]string {
+	m.mu.RLock()
+	c, ok := m.conns[networkID]
+	m.mu.RUnlock()
+	out := map[string]string{}
+	if !ok {
+		return out
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, v := range c.avatars {
+		out[k] = v
+	}
+	return out
+}
+
 // Shutdown stops all persistent connections gracefully.
 func (m *Manager) Shutdown() {
 	m.mu.Lock()

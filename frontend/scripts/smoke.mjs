@@ -439,6 +439,39 @@ for (const size of ["medium", "large"]) {
   await page.close();
 }
 
+// Pictures published by other IRC users (IRCv3 metadata) and the privacy switch.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    step = "shown";
+    await page.locator('img[src="https://avatars.test/bob.png"]').first().waitFor({ timeout: 5000 });   // from the bouncer
+    await page.locator('img[src="https://avatars.test/alice.png"]').first().waitFor({ timeout: 5000 }); // from a live line
+    if (await page.locator("img[src^='http://']").count()) errors.push("a non-https picture was loaded");
+
+    step = "switched off";
+    await page.getByTitle("Settings, admin, sign out").click();
+    await page.getByText("Settings", { exact: true }).click();
+    await page.getByText("Appearance", { exact: true }).click();
+    await page.getByText("Show pictures from other IRC users").waitFor({ timeout: 3000 });
+    await page.getByRole("button", { name: "ON" }).last().click();
+    await page.getByRole("button", { name: "OFF" }).last().waitFor({ timeout: 2000 });
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    if (await page.locator('img[src^="https://avatars.test/"]').count()) errors.push("pictures stayed visible with the switch off");
+  } catch (e) {
+    errors.push(`avatars (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} avatars${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {

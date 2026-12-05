@@ -6,6 +6,7 @@ export const API = {
   createNetwork:     (b)    => fetch(`${API_BASE}/networks`, {
     method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(b), credentials:"include"
   }).then(r => r.json()),
+  getNetworkAvatars: (id) => fetch(`${API_BASE}/networks/${id}/avatars`, { credentials:"include" }).then(r => r.ok ? r.json() : {}).catch(() => ({})),
   getInputHistory:   (id,target) => fetch(`${API_BASE}/networks/${id}/input-history?target=${encodeURIComponent(target||"")}`,
     {credentials:"include"}).then(r => r.ok ? r.json() : []),
   addInputHistory:   (id,target,text) => fetch(`${API_BASE}/networks/${id}/input-history`, {

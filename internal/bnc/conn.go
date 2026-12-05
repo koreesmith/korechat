@@ -190,6 +190,8 @@ type Conn struct {
 	ackedCaps   map[string]bool   // caps we successfully negotiated
 	capQueue    []string          // caps waiting to be REQ'd one at a time
 	capInflight bool              // true when a CAP REQ has been sent but not yet ACK/NAK'd
+	avatarSub   bool              // METADATA SUB avatar already sent on this connection
+	avatars     map[string]string // lowercase nick -> avatar URL, from IRCv3 metadata
 	capValues   map[string]string // cap name -> value from CAP LS ("sasl" -> "PLAIN,EXTERNAL")
 	capEnded    bool              // CAP END has been sent (or negotiation is not applicable)
 }
@@ -219,6 +221,7 @@ func newConn(n *networks.Network, store *networks.Store, mgr *Manager, logFn Log
 		lastPong:    time.Now(),
 		serverCaps:  make(map[string]bool),
 		capValues:   make(map[string]string),
+		avatars:     make(map[string]string),
 		ackedCaps:   make(map[string]bool),
 		recentNicks: make(map[string]time.Time),
 	}
@@ -950,6 +953,8 @@ func (c *Conn) dial() {
 	c.capInflight = false
 	c.serverCaps = make(map[string]bool)
 	c.capValues = make(map[string]string)
+	c.avatars = make(map[string]string)
+	c.avatarSub = false
 	c.capEnded = false
 	c.saslMech, c.scram, c.scramStep, c.authBuf = "", nil, 0, ""
 	c.ackedCaps = make(map[string]bool)
@@ -1172,6 +1177,17 @@ func (c *Conn) intercept(line string) {
 		}
 		c.sendRaw("PONG :" + token)
 
+	case "METADATA", "761":
+		if nick, url, ok := parseAvatarMetadata(line); ok {
+			c.mu.Lock()
+			if url == "" {
+				delete(c.avatars, nick)
+			} else {
+				c.avatars[nick] = url
+			}
+			c.mu.Unlock()
+		}
+
 	case "PONG":
 		// Server replied to our keepalive PING — connection is alive
 		c.mu.Lock()
@@ -1252,6 +1268,15 @@ func (c *Conn) intercept(line string) {
 					c.ackedCaps[strings.ToLower(cap)] = true
 				}
 				c.mu.Unlock()
+			}
+			if c.hasAckedCap(metadataCap) {
+				c.mu.Lock()
+				first := !c.avatarSub
+				c.avatarSub = true
+				c.mu.Unlock()
+				if first {
+					c.sendRaw("METADATA * SUB avatar")
+				}
 			}
 			c.mu.Lock()
 			ackedList := make([]string, 0, len(c.ackedCaps))
@@ -1783,6 +1808,7 @@ var desiredCaps = []string{
 	"chghost",
 	"setname",
 	"cap-notify",
+	metadataCap,
 }
 
 // wantedCaps returns the caps from desiredCaps (plus sasl when useSASL) that

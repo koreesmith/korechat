@@ -151,7 +151,7 @@ const shortTime = iso => {
   catch { return ""; }
 };
 
-export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight }) {
+export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, netId }) {
   const T=useTheme();
   const size=useMsgSize();
   const [hov, setHov] = useState(false);
@@ -176,7 +176,7 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight })
         <div style={{width:32,flexShrink:0,paddingTop:cont?0:2,cursor:msg.nick?"pointer":"default",
             textAlign:"right"}}
           onClick={e=>{if(msg.nick&&onNickClick){e.stopPropagation();onNickClick(msg.nick,e);}}}>
-          {!cont&&<Avatar nick={msg.nick} size={32}/>}
+          {!cont&&<Avatar nick={msg.nick} size={32} netId={netId}/>}
           {cont&&hov&&(
             <span title={fmtTime(msg.time)}
               style={{fontSize:Math.max(10,size-6),color:T.textDim,lineHeight:`${Math.round(size*1.6)}px`,
