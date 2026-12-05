@@ -221,6 +221,11 @@ export function handleIrcLine(c, netId, raw) {
             dispatch({ type:"REPLAY_START", netId });
             break;
           }
+          // caps:<cap cap ...>: what the server granted, so only what works is offered
+          if (text.startsWith("caps:")) {
+            dispatch({ type:"SET_CAPS", netId, caps:text.slice(5).split(" ").filter(Boolean) });
+            break;
+          }
           // isupport:<KEY=value ...>: the network 005 values the BNC exposes
           if (text.startsWith("isupport:")) {
             const values={};
@@ -332,6 +337,11 @@ export function handleIrcLine(c, netId, raw) {
         const chan=isServer?STATUS_CHAN:isDM?(from===me?target:from):target;
 
         if (!chan) break;
+        // An edit replaces a message already shown; it is not a new one.
+        if (tags["+draft/edit"]) {
+          dispatch({ type:"MODIFY_MSG", netId, chan, msgid:tags["+draft/edit"], nick:from, text:displayText });
+          break;
+        }
         const msgObj={ type:"message", nick:from, text:displayText, time, id:tags.msgid||Math.random().toString(36), msgid:realMsgId(tags.msgid), replyTo:tags["+draft/reply"]||"" };
         // If this message carries a batch tag, route it into the batch accumulator
         if (tags.batch) {
@@ -366,6 +376,15 @@ export function handleIrcLine(c, netId, raw) {
             } catch(e) { /* the browser refused the notification */ }
           }
         }
+        break;
+      }
+
+      case "REDACT": {
+        // REDACT <target> <msgid> [reason]: the server allowed this deletion.
+        const target=params[0], id=params[1];
+        if (!target||!id) break;
+        const chan=isChanName(target)?target:(from===me?target:from);
+        dispatch({ type:"MODIFY_MSG", netId, chan, msgid:id, redact:true });
         break;
       }
 

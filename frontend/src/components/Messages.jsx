@@ -163,6 +163,8 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
   const [imgModal, setImgModal] = useState(null);
   const [tapped, setTapped] = useState(false); // touch screens have no hover
   const actions = useContext(MsgActionsContext);
+  const [editing, setEditing] = useState(null);   // text being edited, or null
+  const [confirmDel, setConfirmDel] = useState(false);
   if (msg.type==="system") return (
     <div data-mid={msg.id} style={{padding:"2px 16px 2px 58px",userSelect:"text",background:highlight?T.accentBg:"transparent"}}>
       <span style={{fontSize:size-2,color:T.textDim,fontStyle:"italic",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",whiteSpace:"pre-line"}}>{msg.text}</span>
@@ -180,8 +182,16 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
         borderLeft:highlight?`3px solid ${T.accent}`:mentioned?`3px solid ${T.mentionBdr}`:"3px solid transparent"}}
         onMouseEnter={()=>setHov(true)} onMouseLeave={()=>setHov(false)}
         onClick={()=>{ if (actions && msg.msgid && window.matchMedia?.("(hover: none)").matches) setTapped(t=>!t); }}>
-        {actions&&msg.msgid&&(hov||tapped)&&(
+        {actions&&msg.msgid&&!msg.deleted&&editing===null&&(hov||tapped)&&(
           <ActionBar onReact={emoji=>{ actions.react(msg, emoji); setTapped(false); }}>
+            {!msg.deleted&&actions.canEdit(msg)&&(
+              <button title="Edit" aria-label="Edit" onClick={()=>{ setEditing(msg.text); setTapped(false); }}
+                style={{background:"transparent",border:"none",cursor:"pointer",fontSize:15,lineHeight:1,padding:"4px 6px",borderRadius:4,color:T.textDim}}>✎</button>
+            )}
+            {!msg.deleted&&actions.canDelete(msg)&&(
+              <button title="Delete" aria-label="Delete" onClick={()=>{ setConfirmDel(true); setTapped(false); }}
+                style={{background:"transparent",border:"none",cursor:"pointer",fontSize:15,lineHeight:1,padding:"4px 6px",borderRadius:4,color:T.textDim}}>🗑</button>
+            )}
             <button title="Reply" aria-label="Reply" onClick={()=>{ actions.reply(msg); setTapped(false); }}
               style={{background:"transparent",border:"none",cursor:"pointer",fontSize:16,lineHeight:1,padding:"4px 6px",borderRadius:4,color:T.textDim}}>↩</button>
           </ActionBar>
@@ -220,9 +230,36 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
               </button>
             );
           })()}
-          <div style={{fontSize:size,color:T.text,lineHeight:1.6,wordBreak:"break-word"}}>
-            {renderText(msg.text,myNick,T,setPendingLink,onImgLoad,setImgModal)}
-          </div>
+          {msg.deleted?(
+            <div style={{fontSize:size-1,color:T.textFaint,fontStyle:"italic"}}>This message was deleted.</div>
+          ):editing!==null?(
+            <div>
+              <textarea value={editing} autoFocus rows={2} aria-label="Edit message"
+                onChange={e=>setEditing(e.target.value)}
+                onKeyDown={e=>{
+                  if (e.key==="Escape") setEditing(null);
+                  else if (e.key==="Enter"&&!e.shiftKey) { e.preventDefault(); if (editing.trim()&&editing!==msg.text) actions.edit(msg,editing); setEditing(null); }
+                }}
+                style={{width:"100%",boxSizing:"border-box",background:T.bgInput,color:T.text,border:`1px solid ${T.accentDim}`,borderRadius:6,padding:"6px 8px",fontSize:size,fontFamily:"inherit",resize:"vertical"}}/>
+              <div style={{fontSize:12,color:T.textFaint,marginTop:3}}>
+                Enter to save, Escape to cancel. Others on servers without editing will see a new message.
+              </div>
+            </div>
+          ):(
+            <div style={{fontSize:size,color:T.text,lineHeight:1.6,wordBreak:"break-word"}}>
+              {renderText(msg.text,myNick,T,setPendingLink,onImgLoad,setImgModal)}
+              {msg.edited&&<span title="This message was edited" style={{fontSize:size-4,color:T.textFaint,marginLeft:6}}>(edited)</span>}
+            </div>
+          )}
+          {confirmDel&&(
+            <div style={{display:"flex",alignItems:"center",gap:8,marginTop:4,fontSize:13,color:T.textDim}}>
+              <span>Delete this message for everyone?</span>
+              <button onClick={()=>{ actions.remove(msg); setConfirmDel(false); }}
+                style={{background:T.red||"#c33",border:"none",color:"#fff",borderRadius:4,padding:"3px 10px",cursor:"pointer",fontSize:13}}>Delete</button>
+              <button onClick={()=>setConfirmDel(false)}
+                style={{background:"none",border:`1px solid ${T.border}`,color:T.textDim,borderRadius:4,padding:"3px 10px",cursor:"pointer",fontSize:13}}>Cancel</button>
+            </div>
+          )}
           {msg.type!=="system"&&<LinkPreview text={msg.text} onImgLoad={onImgLoad}/>}
           {actions&&msg.msgid&&actions.replyCount(msg.msgid)>0&&(
             <button onClick={()=>actions.openThread(msg)} data-testid="thread-link"

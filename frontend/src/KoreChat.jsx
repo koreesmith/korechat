@@ -36,6 +36,8 @@ import { ChatHeader } from "./components/ChatHeader.jsx";
 import { MessageList } from "./components/MessageList.jsx";
 import { MemberList } from "./components/MemberList.jsx";
 
+const EMPTY_CAPS = [];
+
 export function KoreChat({ currentUser: _currentUser, onLogout, onAdmin, appTheme, appToggleTheme, appSetTheme }) {
   const [isMobile, setIsMobile] = useState(()=>window.innerWidth<=768);
   useEffect(()=>{
@@ -766,6 +768,9 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     setTimeout(() => setHighlightId(h => (h === id ? "" : h)), 4000);
   }, [activeNet, activeChanName, jumpToMessage]);
 
+  const caps = state.caps?.[activeNet] || EMPTY_CAPS;
+  const ownMsg = useCallback(msg => (msg.nick || "").toLowerCase() === (myNickRef.current[activeNet] || "").toLowerCase(), [activeNet]);
+
   // What the hover bar on a message can do.
   const msgActions = useMemo(() => ({
     react: (msg, emoji) => {
@@ -775,11 +780,21 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       conn.send(reactionLine(activeChanName, msg.msgid, emoji, remove));
     },
     reply: msg => setReplyTo({ netId: activeNet, chan: activeChanName, msgid: msg.msgid, nick: msg.nick, text: quoteText(msg.text, 100) }),
+    canEdit: msg => ownMsg(msg) && !!msg.msgid && caps.includes("message-tags") && !msg.text.startsWith(`* ${msg.nick} `),
+    canDelete: msg => ownMsg(msg) && !!msg.msgid && caps.includes("draft/message-redaction"),
+    edit: (msg, text) => {
+      const conn = connections.current[activeNet];
+      if (conn?.ready && msg.msgid && text.trim()) conn.send(`@+draft/edit=${msg.msgid} PRIVMSG ${activeChanName} :${text.trim()}`);
+    },
+    remove: msg => {
+      const conn = connections.current[activeNet];
+      if (conn?.ready && msg.msgid) conn.send(`REDACT ${activeChanName} ${msg.msgid}`);
+    },
     findMessage: msgid => replyIndex.byMsgid.get(msgid) || null,
     replyCount: msgid => replyIndex.replies.get(msgid) || 0,
     jumpTo: jumpToParent,
     openThread: msg => setThread({ netId: activeNet, msgid: msg.msgid }),
-  }), [activeNet, activeChanName, replyIndex, jumpToParent]);
+  }), [activeNet, activeChanName, replyIndex, jumpToParent, caps, ownMsg]);
 
   // Reactions are kept by the server, so load the ones for the window that is
   // open, again after a reconnect.

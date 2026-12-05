@@ -29,6 +29,7 @@ import (
 	"log"
 	"math/rand"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -466,6 +467,12 @@ func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
 		}
 	}
 
+	if n := c.capsNotice(); n != "" {
+		if !replaySend(n) {
+			return
+		}
+	}
+
 	if c.isup.Seen() {
 		if !replaySend(":*bnc* NOTICE * :isupport:" + c.isup.Summary()) {
 			return
@@ -655,6 +662,22 @@ func (c *Conn) Send(line string) {
 	if !c.hasAckedCap("echo-message") {
 		c.selfEcho(bare, clientTags(line))
 	}
+}
+
+// capsNotice tells the page which capabilities the server granted, so it can
+// offer only what will work (editing, deleting). "" when none are known yet.
+func (c *Conn) capsNotice() string {
+	c.mu.Lock()
+	list := make([]string, 0, len(c.ackedCaps))
+	for k := range c.ackedCaps {
+		list = append(list, k)
+	}
+	c.mu.Unlock()
+	if len(list) == 0 {
+		return ""
+	}
+	sort.Strings(list)
+	return ":*bnc* NOTICE * :caps:" + strings.Join(list, " ")
 }
 
 // stripTags removes the leading @tags section of a line.
@@ -1382,6 +1405,7 @@ func (c *Conn) intercept(line string) {
 			queueLen := len(c.capQueue)
 			c.mu.Unlock()
 			log.Printf("bnc[%s]: CAP ACK, now have: %v (queue remaining=%d)", c.net.ID, ackedList, queueLen)
+			c.fanOut(c.capsNotice())
 
 			if nextCap != "" {
 				// More caps to request — send next one
@@ -1896,6 +1920,7 @@ var desiredCaps = []string{
 	"chghost",
 	"setname",
 	"cap-notify",
+	"draft/message-redaction",
 	metadataCap,
 }
 
