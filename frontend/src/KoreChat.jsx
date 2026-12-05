@@ -1114,6 +1114,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
             onPhotoUpload={!isStatusChan ? handlePhotoUpload : undefined}
             onCodeUpload={!isStatusChan ? handleCodeUpload : undefined}
             netId={activeNet} target={activeChanName}
+            onTyping={isConnected&&!isStatusChan&&caps.includes("message-tags")&&!/serv$/i.test(activeChanName||"")?(s=>connections.current[activeNet]?.send(`@+typing=${s} TAGMSG ${activeChanName}`)):undefined}
             replyTo={replyTo&&replyTo.netId===activeNet&&replyTo.chan===activeChanName?replyTo:null} onCancelReply={clearReply}
             label={isStatusChan?activeNetObj?.name||"server":activeChanName}
             nick={currentNick||"…"}

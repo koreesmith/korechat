@@ -1,6 +1,7 @@
 import { offlineNotice, noSuchNickNotice, resolveNickCheck } from "./nickCheck.js";
 import React from "react";
 import { applyReactionTags } from "./reactions.js";
+import { clearTyping, setTyping } from "./typing.js";
 import { STATUS_CHAN, isChanName, realMsgId } from "./state.js";
 import { getNotifPermission } from "./config.js";
 import { nickOf, parseIRC } from "./irc.js";
@@ -337,6 +338,7 @@ export function handleIrcLine(c, netId, raw) {
         const chan=isServer?STATUS_CHAN:isDM?(from===me?target:from):target;
 
         if (!chan) break;
+        clearTyping(netId, chan, from); // a message ends "is typing"
         // An edit replaces a message already shown; it is not a new one.
         if (tags["+draft/edit"]) {
           dispatch({ type:"MODIFY_MSG", netId, chan, msgid:tags["+draft/edit"], nick:from, text:displayText });
@@ -390,6 +392,11 @@ export function handleIrcLine(c, netId, raw) {
 
       case "TAGMSG": {
         // Tag-only messages: reactions now, typing indicators later.
+        if (tags["+typing"]) {
+          const t=params[0]||"";
+          if (from&&from!==me) setTyping(netId, isChanName(t)?t:from, from, tags["+typing"]);
+          break;
+        }
         applyReactionTags(netId, from, tags);
         break;
       }
