@@ -86,6 +86,13 @@ korechat/
 ├── pkg/ircv3/message.go            — IRCv3 parser/formatter
 ├── frontend/
 │   ├── src/                        : React single-page app (Vite)
+│   │   ├── App.jsx, main.jsx       : root component and mount
+│   │   ├── KoreChat.jsx            : the chat screen (sidebar, messages, state wiring)
+│   │   ├── state.js                : reducer and message de-duplication
+│   │   ├── api.js, ws.js, irc.js   : REST client, websocket client, IRC line parser
+│   │   ├── theme.jsx, helpers.jsx  : themes, text rendering helpers
+│   │   ├── components/             : modals, input bar, messages, sidebar parts
+│   │   └── pages/                  : login, setup and admin screens
 │   ├── index.html
 │   ├── public/                     : service worker, manifest, icons
 │   ├── scripts/smoke.mjs           : headless browser smoke test
