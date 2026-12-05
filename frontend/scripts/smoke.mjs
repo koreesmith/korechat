@@ -4,6 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
+import { installFixture } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -31,7 +32,7 @@ function mockApi(page, { setupNeeded, authed }) {
 const scenarios = [
   { name: "login", setupNeeded: false, authed: false, expect: "Sign in to your account" },
   { name: "setup", setupNeeded: true, authed: false, expect: null },
-  { name: "chat", setupNeeded: false, authed: true, expect: "Add Network" },
+  { name: "chat", fixture: true, expect: "houston" },
 ];
 
 const browser = await chromium.launch();
@@ -40,14 +41,19 @@ for (const sc of scenarios) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));
-  await page.routeWebSocket(/\/ws/, ws => ws.close());
-  await mockApi(page, sc);
+  if (!sc.fixture) await page.routeWebSocket(/\/ws/, ws => ws.close());
+  if (sc.fixture) await installFixture(page); else await mockApi(page, sc);
   await page.goto(base);
   try {
     if (sc.expect) await page.getByText(sc.expect).first().waitFor({ timeout: 8000 });
     else await page.waitForFunction(() => document.getElementById("root").innerText.trim().length > 0, null, { timeout: 8000 });
   } catch (e) {
     errors.push(`did not render (${sc.expect || "any content"}): ${e.message.split("\n")[0]}`);
+  }
+  if (sc.fixture) {
+    for (const text of ["Ameth", "Libera.Chat", "korechat", "AmethBot"]) {
+      if (!(await page.getByText(text).first().isVisible().catch(() => false))) errors.push(`sidebar is missing "${text}"`);
+    }
   }
   try {
     await page.waitForSelector("#splash", { state: "detached", timeout: 3000 });
