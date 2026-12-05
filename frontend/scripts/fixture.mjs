@@ -180,6 +180,10 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
           continue;
         }
         if (line.startsWith("@")) tagLines.push(line);
+        const ed = line.match(/^@(\S*\+draft\/edit=\S+) PRIVMSG (\S+) :(.*)$/);
+        if (ed) { send(`@${ed[1]};msgid=edit-${Date.now()};time=${new Date().toISOString()} :koree!k@h PRIVMSG ${ed[2]} :${ed[3]}`); continue; }
+        const rd = line.match(/^REDACT (\S+) (\S+)/);
+        if (rd) { tagLines.push(line); send(`@time=${new Date().toISOString()} :koree!k@h REDACT ${rd[1]} ${rd[2]}`); continue; }
         const tg = line.match(/^@(\S+) TAGMSG (\S+)/i);
         if (tg) {
           // A server that relays tags echoes them back with the sender's name.
@@ -195,6 +199,7 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
     });
     send(`:*bnc* NOTICE * :status:${net.status}`);
     if (net.status === "connected") {
+      send(`:*bnc* NOTICE * :caps:echo-message message-tags draft/message-redaction`);
       send(`:irc.test 001 koree :Welcome to ${net.name}`);
       send(`:irc.test METADATA alice avatar * :https://avatars.test/alice.png`);
       send(`:irc.test 005 koree CHANTYPES=#& PREFIX=(qaohv)~&@%+ NETWORK=${net.name} :are supported`);
@@ -229,6 +234,8 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
         M(day(1, 9, 5), "bob", "formatting: \x02bold words\x02 and \x1Ditalic words\x1D and \x034red words\x03 done");
         send(`@time=${day(1, 9, 8)};msgid=story1 :kavey!u@h PRIVMSG #ameth :worth a read https://news.test/story/42`);
         send(`@time=${day(1, 9, 9)};msgid=story2;+draft/reply=story1 :bob!u@h PRIVMSG #ameth :agreed, good read`);
+        send(`@time=${day(1, 9, 10)};msgid=own1 :koree!k@h PRIVMSG #ameth :a typo hear`);
+        send(`@time=${day(1, 9, 11)};msgid=own2 :koree!k@h PRIVMSG #ameth :please remove me`);
       }
       p.dms.forEach((d, i) => {
         send(`@time=${t(90 - i)} :${d}!d@h PRIVMSG koree :hello from ${d}`);

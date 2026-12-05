@@ -43,6 +43,7 @@ export const INIT = {
   activeNet:null, activeChan:{}, myNick:{},
   seenMsgIds:{}, // msgid→true for dedup of server history replay
   seenCount:0,   // approximate size of seenMsgIds, drives pruning
+  caps:{},       // { [netId]: ["message-tags", "draft/message-redaction", ...] } the server granted
   isupport:{},   // { [netId]: { CHANTYPES, CASEMAPPING, PREFIX, NETWORK, ... } } from the BNC
   replaying:new Set(), // netIds currently in BNC ring buffer replay — suppress unread
   presence:{}, // { [netId]: { [nick]: "online"|"offline" } }
@@ -258,6 +259,21 @@ export function reducer(s, a) {
         seenMsgIds: pruned.seen,
         seenCount:  pruned.count,
       };
+    }
+    case "SET_CAPS": {
+      return { ...s, caps:{...s.caps, [a.netId]:a.caps} };
+    }
+    // An edit or deletion of a message already shown. Only the author may edit.
+    case "MODIFY_MSG": {
+      const k=CHAN_KEY(a.netId,a.chan);
+      const list=s.messages[k];
+      const i=list?list.findIndex(m=>m.msgid&&m.msgid===a.msgid):-1;
+      if (i<0) return s;
+      const cur=list[i];
+      if (!a.redact && (a.nick||"").toLowerCase()!==(cur.nick||"").toLowerCase()) return s;
+      const next=list.slice();
+      next[i]=a.redact?{...cur,text:"",deleted:true}:{...cur,text:a.text,edited:true};
+      return { ...s, messages:{...s.messages,[k]:next} };
     }
     case "SET_ISUPPORT": {
       return { ...s, isupport:{...s.isupport, [a.netId]:a.values} };

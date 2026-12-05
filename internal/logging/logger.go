@@ -27,6 +27,8 @@ type Entry struct {
 	Timestamp   time.Time `json:"timestamp"`
 	MsgID       string    `json:"msgid"` // server-assigned IRCv3 msgid, "" when the server sent none
 	ReplyTo     string    `json:"reply_to,omitempty"` // msgid of the message this replies to (+draft/reply)
+	Edited      bool      `json:"edited,omitempty"`   // the text was replaced by a later edit
+	Redacted    bool      `json:"redacted,omitempty"` // deleted; Text is empty
 	// Target is the lowercased conversation partner for direct messages (the
 	// other party, whether we sent or received), "" for channel and server
 	// traffic. It lets DM history be queried by exact conversation.
@@ -121,7 +123,11 @@ func (l *Logger) Log(userID, networkID, networkName, ownNick, rawLine string) {
 		l.LogReaction(userID, networkID, ownNick, rawLine, looksLikeChannel)
 		return // a TAGMSG carries no text to log
 	}
-	e := parseIRCLine(rawLine, networkID, networkName)
+	if (strings.Contains(rawLine, "+draft/edit=") || strings.Contains(rawLine, " REDACT ")) &&
+		l.LogModification(userID, networkID, rawLine) {
+		return // an edit or deletion changes a saved message, it is not a new one
+	}
+		e := parseIRCLine(rawLine, networkID, networkName)
 	if e == nil {
 		return
 	}
@@ -243,7 +249,7 @@ func (l *Logger) Query(userID string, p QueryParams) (*QueryResult, error) {
 		orderDir = "ASC"
 	}
 	q := fmt.Sprintf(`
-		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target, reply_to
+		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target, reply_to, edited, redacted
 		FROM message_logs WHERE %s
 		ORDER BY timestamp %s
 		LIMIT $%d OFFSET $%d`, where, orderDir, len(args)-1, len(args))
@@ -258,7 +264,7 @@ func (l *Logger) Query(userID string, p QueryParams) (*QueryResult, error) {
 	for rows.Next() {
 		e := &Entry{}
 		if err := rows.Scan(&e.ID, &e.UserID, &e.NetworkID, &e.NetworkName,
-			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target, &e.ReplyTo); err != nil {
+			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target, &e.ReplyTo, &e.Edited, &e.Redacted); err != nil {
 			return nil, err
 		}
 		e.Cursor = MakeCursor(e.Timestamp, e.ID)
@@ -277,7 +283,7 @@ func (l *Logger) QueryAll(userID string, p QueryParams) ([]*Entry, error) {
 	where, args := l.buildWhere(userID, p)
 	args = append(args, p.Limit, p.Offset)
 	q := fmt.Sprintf(`
-		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target, reply_to
+		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target, reply_to, edited, redacted
 		FROM message_logs WHERE %s
 		ORDER BY timestamp ASC
 		LIMIT $%d OFFSET $%d`, where, len(args)-1, len(args))
@@ -292,7 +298,7 @@ func (l *Logger) QueryAll(userID string, p QueryParams) ([]*Entry, error) {
 	for rows.Next() {
 		e := &Entry{}
 		if err := rows.Scan(&e.ID, &e.UserID, &e.NetworkID, &e.NetworkName,
-			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target, &e.ReplyTo); err != nil {
+			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target, &e.ReplyTo, &e.Edited, &e.Redacted); err != nil {
 			return nil, err
 		}
 		entries = append(entries, e)

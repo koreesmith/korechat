@@ -952,6 +952,57 @@ for (const on of [false, true]) {
   await page.close();
 }
 
+// Editing and deleting one's own messages, where the server allows it.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  tagLines.length = 0;
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+
+    step = "not offered on others";
+    await page.locator('[data-mid="story1"]').hover();
+    await page.getByRole("toolbar", { name: "Message actions" }).waitFor({ timeout: 5000 });
+    if (await page.getByRole("button", { name: "Edit" }).count() || await page.getByRole("button", { name: "Delete" }).count()) errors.push("edit or delete offered on someone else's message");
+
+    step = "edit";
+    await page.locator('[data-mid="own1"]').hover();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const box = page.getByLabel("Edit message");
+    await box.fill("a typo here");
+    await box.press("Enter");
+    await page.getByText("a typo here").waitFor({ timeout: 5000 });
+    await page.locator('[data-mid="own1"]').getByText("(edited)").waitFor({ timeout: 5000 });
+    if (await page.getByText("a typo hear").count()) errors.push("the old text is still shown");
+    if (!tagLines.some(l => l === "@+draft/edit=own1 PRIVMSG #ameth :a typo here")) errors.push("edit line: " + JSON.stringify(tagLines));
+
+    step = "escape keeps the text";
+    await page.locator('[data-mid="own1"]').hover();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByLabel("Edit message").fill("nope");
+    await page.getByLabel("Edit message").press("Escape");
+    if (await page.getByText("nope").count()) errors.push("Escape saved the edit");
+
+    step = "delete";
+    await page.locator('[data-mid="own2"]').hover();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByText("Delete this message for everyone?").waitFor({ timeout: 3000 });
+    await page.getByRole("button", { name: "Delete", exact: true }).last().click();
+    await page.locator('[data-mid="own2"]').getByText("This message was deleted.").waitFor({ timeout: 5000 });
+    if (await page.getByText("please remove me").count()) errors.push("the deleted text is still shown");
+    if (!tagLines.includes("REDACT #ameth own2")) errors.push("redact line: " + JSON.stringify(tagLines));
+  } catch (e) {
+    errors.push(`edit/delete (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} edit and delete${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {

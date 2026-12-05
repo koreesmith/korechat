@@ -403,6 +403,15 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v22 (reply_to): %w", err)
 	}
 
+	// v23: edited and deleted messages (+draft/edit, REDACT). An edit replaces
+	// the saved text; a deletion clears it and leaves a marker.
+	if _, err := s.db.Exec(`
+		ALTER TABLE message_logs ADD COLUMN IF NOT EXISTS edited   BOOLEAN NOT NULL DEFAULT false;
+		ALTER TABLE message_logs ADD COLUMN IF NOT EXISTS redacted BOOLEAN NOT NULL DEFAULT false;
+	`); err != nil {
+		return fmt.Errorf("migrate v23 (edited, redacted): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
