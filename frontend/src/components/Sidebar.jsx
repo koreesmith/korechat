@@ -19,7 +19,7 @@ function Badge({ n, T }) {
   return (
     <span style={{background:T.accent,color:T.bg,fontSize:11,fontWeight:800,borderRadius:10,
       padding:"1px 6px",minWidth:18,textAlign:"center",flexShrink:0,lineHeight:"14px",
-      fontFamily:"'Inter var','Inter',sans-serif"}}>{n>99?"99+":n}</span>
+      fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>{n>99?"99+":n}</span>
   );
 }
 

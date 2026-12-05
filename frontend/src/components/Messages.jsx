@@ -13,7 +13,7 @@ export function DaySeparator({ label }) {
   return (
     <div style={{display:"flex",alignItems:"center",gap:10,padding:"10px 16px 6px",userSelect:"none"}}>
       <div style={{flex:1,height:1,background:T.border}}/>
-      <span style={{fontSize:12,color:T.textDim,fontFamily:"'Inter var','Inter',sans-serif",
+      <span style={{fontSize:12,color:T.textDim,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
         fontWeight:600,letterSpacing:"0.05em",whiteSpace:"nowrap"}}>{label}</span>
       <div style={{flex:1,height:1,background:T.border}}/>
     </div>
@@ -32,9 +32,9 @@ export function MembershipGroup({ msgs }) {
     return (
       <div style={{padding:"1px 16px 1px 58px",userSelect:"text"}}>
         <span style={{fontSize:13,color:T.textDim,fontStyle:"italic",
-          fontFamily:"'Inter var','Inter',sans-serif"}}>{msgs[0].text}</span>
+          fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>{msgs[0].text}</span>
         {msgs[0].time&&<span style={{fontSize:11,color:T.textDim,marginLeft:6,
-          fontFamily:"'Inter var','Inter',sans-serif"}}>{fmtTime(msgs[0].time)}</span>}
+          fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>{fmtTime(msgs[0].time)}</span>}
       </div>
     );
   }
@@ -65,10 +65,10 @@ export function MembershipGroup({ msgs }) {
         onMouseEnter={e=>e.currentTarget.style.opacity="1"}
         onMouseLeave={e=>e.currentTarget.style.opacity="0.85"}>
         <span style={{fontSize:12,color:T.textDim,fontStyle:"italic",
-          fontFamily:"'Inter var','Inter',sans-serif"}}>{label}</span>
+          fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>{label}</span>
         {msgs[msgs.length-1].time&&<span style={{fontSize:11,color:T.textDim,
-          fontFamily:"'Inter var','Inter',sans-serif",opacity:0.7}}>{fmtTime(msgs[msgs.length-1].time)}</span>}
-        <span style={{fontSize:11,color:T.textDim,fontFamily:"'Inter var','Inter',sans-serif",
+          fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",opacity:0.7}}>{fmtTime(msgs[msgs.length-1].time)}</span>}
+        <span style={{fontSize:11,color:T.textDim,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
           opacity:0.7}}>{open?"▼":"▶"}</span>
       </div>
       {/* Expanded detail */}
@@ -77,9 +77,9 @@ export function MembershipGroup({ msgs }) {
           {msgs.map((m,i)=>(
             <div key={i} style={{display:"flex",alignItems:"baseline",gap:8,padding:"1px 0"}}>
               <span style={{fontSize:13,color:T.textDim,fontStyle:"italic",
-                fontFamily:"'Inter var','Inter',sans-serif",userSelect:"text"}}>{m.text}</span>
+                fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",userSelect:"text"}}>{m.text}</span>
               {m.time&&<span style={{fontSize:11,color:T.textDim,
-                fontFamily:"'Inter var','Inter',sans-serif"}}>{fmtTime(m.time)}</span>}
+                fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>{fmtTime(m.time)}</span>}
             </div>
           ))}
         </div>
@@ -129,16 +129,16 @@ export function SnippetBlock({ url, lang }) {
     <div style={{marginTop:6,borderRadius:6,overflow:"hidden",border:`1px solid ${T.border}`,maxWidth:560}}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",
         padding:"3px 10px",background:T.bgPanel,borderBottom:`1px solid ${T.border}`}}>
-        <span style={{fontSize:12,color:T.textFaint,fontFamily:"'Inter var','Inter',sans-serif"}}>{label}</span>
+        <span style={{fontSize:12,color:T.textFaint,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>{label}</span>
         <button onClick={copy} style={{background:"none",border:"none",cursor:"pointer",
-          fontSize:12,color:copied?T.green:T.textDim,fontFamily:"'Inter var','Inter',sans-serif",padding:"1px 4px"}}>
+          fontSize:12,color:copied?T.green:T.textDim,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",padding:"1px 4px"}}>
           {copied ? "copied!" : "copy"}
         </button>
       </div>
       {code === null
-        ? <div style={{padding:"10px 14px",fontSize:13,color:T.textFaint,fontFamily:"'Inter var','Inter',sans-serif"}}>Loading…</div>
+        ? <div style={{padding:"10px 14px",fontSize:13,color:T.textFaint,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>Loading…</div>
         : <pre style={{margin:0,padding:"10px 14px",overflowX:"auto",background:T.bg,
-            fontSize:14,fontFamily:"'Inter var','Inter',sans-serif",color:T.text,lineHeight:1.5,
+            fontSize:14,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",color:T.text,lineHeight:1.5,
             maxHeight:320,overflowY:"auto"}}><code>{code}</code></pre>
       }
     </div>
@@ -159,8 +159,8 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
   const [imgModal, setImgModal] = useState(null);
   if (msg.type==="system") return (
     <div data-mid={msg.id} style={{padding:"2px 16px 2px 58px",userSelect:"text",background:highlight?T.accentBg:"transparent"}}>
-      <span style={{fontSize:size-2,color:T.textDim,fontStyle:"italic",fontFamily:"'Inter var','Inter',sans-serif",whiteSpace:"pre-line"}}>{msg.text}</span>
-      {msg.time&&<span style={{fontSize:size-4,color:T.textDim,marginLeft:6,fontFamily:"'Inter var','Inter',sans-serif",verticalAlign:"top"}}>{fmtTime(msg.time)}</span>}
+      <span style={{fontSize:size-2,color:T.textDim,fontStyle:"italic",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",whiteSpace:"pre-line"}}>{msg.text}</span>
+      {msg.time&&<span style={{fontSize:size-4,color:T.textDim,marginLeft:6,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",verticalAlign:"top"}}>{fmtTime(msg.time)}</span>}
     </div>
   );
   const cont=prev?.type==="message"&&prev.nick===msg.nick&&(new Date(msg.time)-new Date(prev.time))<300000;
@@ -180,18 +180,18 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
           {cont&&hov&&(
             <span title={fmtTime(msg.time)}
               style={{fontSize:Math.max(10,size-6),color:T.textDim,lineHeight:`${Math.round(size*1.6)}px`,
-                fontFamily:"'Inter var','Inter',sans-serif",whiteSpace:"nowrap"}}>{shortTime(msg.time)}</span>
+                fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",whiteSpace:"nowrap"}}>{shortTime(msg.time)}</span>
           )}
         </div>
         <div style={{flex:1,minWidth:0,userSelect:"text"}}>
           {!cont&&(
             <div style={{display:"flex",alignItems:"baseline",gap:8,marginBottom:2}}>
-              <span style={{fontWeight:700,fontSize:size-1,color:nickColor(msg.nick),fontFamily:"'Inter var','Inter',sans-serif",
+              <span style={{fontWeight:700,fontSize:size-1,color:nickColor(msg.nick),fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
                 cursor:"pointer"}}
                 onClick={e=>{if(onNickClick){e.stopPropagation();onNickClick(msg.nick,e);}}}
                 onContextMenu={e=>{if(onNickClick){e.preventDefault();onNickClick(msg.nick,e);}}}
               >{msg.nick}</span>
-              <span style={{fontSize:size-4,color:T.textDim,fontFamily:"'Inter var','Inter',sans-serif"}}>{fmtTime(msg.time)}</span>
+              <span style={{fontSize:size-4,color:T.textDim,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>{fmtTime(msg.time)}</span>
             </div>
           )}
           <div style={{fontSize:size,color:T.text,lineHeight:1.6,wordBreak:"break-word"}}>

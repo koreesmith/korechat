@@ -13,7 +13,7 @@ export function SetupPage({ onDone }) {
   const IS = {background:T.bg,border:`1px solid ${T.border}`,borderRadius:6,
     color:T.text,padding:"10px 12px",fontSize:16,outline:"none",width:"100%",boxSizing:"border-box"};
   const LS = {display:"block",fontSize:12,color:T.textMono,marginBottom:6,
-    fontFamily:"'Inter var','Inter',sans-serif",textTransform:"uppercase",letterSpacing:"0.07em"};
+    fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",textTransform:"uppercase",letterSpacing:"0.07em"};
 
   const submit = async () => {
     setErr("");
@@ -39,8 +39,8 @@ export function SetupPage({ onDone }) {
         <div style={{textAlign:"center",marginBottom:32}}>
           <div style={{width:56,height:56,borderRadius:16,background:"linear-gradient(135deg,#7eb8f7,#7ef7d0)",
             display:"flex",alignItems:"center",justifyContent:"center",fontSize:29,fontWeight:900,
-            color:"#0a1628",margin:"0 auto 16px",fontFamily:"'Inter var','Inter',sans-serif"}}>K</div>
-          <div style={{fontSize:23,fontWeight:800,color:T.textBright,fontFamily:"'Inter var','Inter',sans-serif"}}>Welcome to KoreChat</div>
+            color:"#0a1628",margin:"0 auto 16px",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>K</div>
+          <div style={{fontSize:23,fontWeight:800,color:T.textBright,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>Welcome to KoreChat</div>
           <div style={{fontSize:14,color:T.textFaint,marginTop:6}}>Create the first admin account to get started</div>
         </div>
 
@@ -73,7 +73,7 @@ export function SetupPage({ onDone }) {
           <button onClick={submit} disabled={busy}
             style={{width:"100%",marginTop:24,padding:"12px 0",background:"linear-gradient(135deg,#7eb8f7,#7ef7d0)",
               border:"none",borderRadius:8,color:"#0a1628",fontWeight:800,fontSize:16,cursor:busy?"wait":"pointer",
-              fontFamily:"'Inter var','Inter',sans-serif",opacity:busy?0.7:1}}>
+              fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",opacity:busy?0.7:1}}>
             {busy?"Creating…":"Create Admin Account"}
           </button>
         </div>
@@ -93,7 +93,7 @@ export function LoginPage({ onLogin }) {
   const IS = {background:T.bg,border:`1px solid ${T.border}`,borderRadius:6,
     color:T.text,padding:"10px 12px",fontSize:16,outline:"none",width:"100%",boxSizing:"border-box"};
   const LS = {display:"block",fontSize:12,color:T.textMono,marginBottom:6,
-    fontFamily:"'Inter var','Inter',sans-serif",textTransform:"uppercase",letterSpacing:"0.07em"};
+    fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",textTransform:"uppercase",letterSpacing:"0.07em"};
 
   const submit = async () => {
     setErr("");
@@ -113,8 +113,8 @@ export function LoginPage({ onLogin }) {
         <div style={{textAlign:"center",marginBottom:32}}>
           <div style={{width:56,height:56,borderRadius:16,background:"linear-gradient(135deg,#7eb8f7,#7ef7d0)",
             display:"flex",alignItems:"center",justifyContent:"center",fontSize:29,fontWeight:900,
-            color:"#0a1628",margin:"0 auto 16px",fontFamily:"'Inter var','Inter',sans-serif"}}>K</div>
-          <div style={{fontSize:23,fontWeight:800,color:T.textBright,fontFamily:"'Inter var','Inter',sans-serif"}}>KoreChat</div>
+            color:"#0a1628",margin:"0 auto 16px",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>K</div>
+          <div style={{fontSize:23,fontWeight:800,color:T.textBright,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>KoreChat</div>
           <div style={{fontSize:14,color:T.textFaint,marginTop:6}}>Sign in to your account</div>
         </div>
 
@@ -139,7 +139,7 @@ export function LoginPage({ onLogin }) {
           <button onClick={submit} disabled={busy}
             style={{width:"100%",marginTop:24,padding:"12px 0",background:"linear-gradient(135deg,#7eb8f7,#7ef7d0)",
               border:"none",borderRadius:8,color:"#0a1628",fontWeight:800,fontSize:16,cursor:busy?"wait":"pointer",
-              fontFamily:"'Inter var','Inter',sans-serif",opacity:busy?0.7:1}}>
+              fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",opacity:busy?0.7:1}}>
             {busy?"Signing in…":"Sign In"}
           </button>
         </div>

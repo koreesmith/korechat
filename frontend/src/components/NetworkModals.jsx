@@ -11,7 +11,7 @@ export function AuthFields({ form, set, setForm, IS, LS, T, hasCert, onEnter }) 
   const needsLogin = mech === "PLAIN" || mech === "SCRAM-SHA-256";
   const check = (k, label, hint) => (
     <label style={{display:"flex",alignItems:"flex-start",gap:8,fontSize:14,color:T.text,cursor:"pointer",
-      fontFamily:"'Inter var','Inter',sans-serif"}}>
+      fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
       <input type="checkbox" checked={!!form[k]} onChange={e=>setForm(f=>({...f,[k]:e.target.checked}))}
         style={{marginTop:3}} />
       <span>{label}{hint&&<span style={{display:"block",fontSize:12,color:T.textFaint}}>{hint}</span>}</span>
@@ -44,7 +44,7 @@ export function AuthFields({ form, set, setForm, IS, LS, T, hasCert, onEnter }) 
           </div>
         </>)}
         {mech==="EXTERNAL"&&(
-          <div style={{gridColumn:"1/-1",fontSize:13,color:T.textDim,fontFamily:"'Inter var','Inter',sans-serif"}}>
+          <div style={{gridColumn:"1/-1",fontSize:13,color:T.textDim,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
             The server identifies you by the client certificate below. TLS must be on.
           </div>
         )}
@@ -77,7 +77,7 @@ export function AuthFields({ form, set, setForm, IS, LS, T, hasCert, onEnter }) 
 
 export function NetworkSettingsModal({ net, onClose, onSaved, onDelete }) {
   const T = useTheme();
-  const MONO = { fontFamily:"'Inter var','Inter',sans-serif" };
+  const MONO = { fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" };
   const [form, setForm] = useState({
     name:           net.name       || "",
     host:           net.host       || "",
@@ -108,9 +108,9 @@ export function NetworkSettingsModal({ net, onClose, onSaved, onDelete }) {
 
   const IS = { width:"100%", padding:"8px 10px", borderRadius:5, fontSize:14,
     background:T.bgPanel, border:`1px solid ${T.border}`, color:T.text,
-    fontFamily:"'Inter var','Inter',sans-serif", outline:"none", boxSizing:"border-box" };
+    fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif", outline:"none", boxSizing:"border-box" };
   const LS = { display:"block", fontSize:12, color:T.textDim, marginBottom:4,
-    fontFamily:"'Inter var','Inter',sans-serif", textTransform:"uppercase", letterSpacing:"0.05em" };
+    fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif", textTransform:"uppercase", letterSpacing:"0.05em" };
 
   const save = async () => {
     setErr(""); setSaving(true);
@@ -409,7 +409,7 @@ export function AddNetworkModal({ onClose, onAdded }) {
     color:T.text,padding:"9px 12px",fontSize:15,outline:"none",
     width:"100%",boxSizing:"border-box",fontFamily:"inherit"};
   const LS = {fontSize:12,color:T.textMono,display:"block",marginBottom:5,
-    fontFamily:"'Inter var','Inter',sans-serif",textTransform:"uppercase",letterSpacing:"0.07em"};
+    fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",textTransform:"uppercase",letterSpacing:"0.07em"};
 
   return (
     <div style={{position:"fixed",inset:0,background:"#000000cc",zIndex:300,
@@ -420,7 +420,7 @@ export function AddNetworkModal({ onClose, onAdded }) {
 
         <div style={{padding:"18px 20px 14px",borderBottom:`1px solid ${T.borderFaint}`,
           display:"flex",alignItems:"center",justifyContent:"space-between"}}>
-          <span style={{fontSize:16,fontWeight:800,color:T.textBright,fontFamily:"'Inter var','Inter',sans-serif"}}>Add IRC Network</span>
+          <span style={{fontSize:16,fontWeight:800,color:T.textBright,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>Add IRC Network</span>
           <button onClick={onClose} style={{background:"none",border:"none",color:T.textFaint,fontSize:23,cursor:"pointer"}}>×</button>
         </div>
 
@@ -433,7 +433,7 @@ export function AddNetworkModal({ onClose, onAdded }) {
                   style={{background:form.host===p.host&&p.host?T.accentBg:T.border,
                     border:`1px solid ${form.host===p.host&&p.host?T.accentDim:T.borderFaint}`,
                     borderRadius:5,color:form.host===p.host&&p.host?T.accent:T.textDim,
-                    padding:"5px 11px",fontSize:14,cursor:"pointer",fontFamily:"'Inter var','Inter',sans-serif"}}>
+                    padding:"5px 11px",fontSize:14,cursor:"pointer",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
                   {p.label}
                 </button>
               ))}
@@ -501,13 +501,13 @@ export function AddNetworkModal({ onClose, onAdded }) {
         <div style={{padding:"14px 20px",borderTop:`1px solid ${T.borderFaint}`,display:"flex",gap:8,justifyContent:"flex-end"}}>
           <button onClick={onClose}
             style={{background:"transparent",border:`1px solid ${T.border}`,borderRadius:6,
-              color:T.textDim,padding:"9px 18px",fontSize:15,cursor:"pointer",fontFamily:"'Inter var','Inter',sans-serif"}}>
+              color:T.textDim,padding:"9px 18px",fontSize:15,cursor:"pointer",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
             Cancel
           </button>
           <button onClick={submit} disabled={busy}
             style={{background:T.accent,border:"none",borderRadius:6,color:T.bg,
               fontWeight:700,padding:"9px 20px",fontSize:15,cursor:busy?"wait":"pointer",
-              fontFamily:"'Inter var','Inter',sans-serif",opacity:busy?0.6:1}}>
+              fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",opacity:busy?0.6:1}}>
             {busy?"Saving…":"Add & Connect"}
           </button>
         </div>

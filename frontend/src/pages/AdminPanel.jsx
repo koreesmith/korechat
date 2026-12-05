@@ -12,7 +12,7 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
   const [editUser,  setEditUser]  = useState(null);
   const [busy,      setBusy]      = useState(false);
 
-  const MONO = {fontFamily:"'Inter var','Inter',sans-serif"};
+  const MONO = {fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"};
 
   useEffect(() => {
     AuthAPI.listUsers().then(setUsers).catch(e=>setErr(e.message));
@@ -27,13 +27,13 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
   };
 
   return (
-    <div style={{minHeight:"100dvh",background:T.bg,color:T.text,fontFamily:"'Inter var','Inter',sans-serif"}}>
+    <div style={{minHeight:"100dvh",background:T.bg,color:T.text,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
       {/* Header */}
       <div style={{background:T.bgSide,borderBottom:`1px solid ${T.borderFaint}`,padding:"12px 24px",
         display:"flex",alignItems:"center",gap:16}}>
         <div style={{width:32,height:32,borderRadius:9,background:"linear-gradient(135deg,#7eb8f7,#7ef7d0)",
           display:"flex",alignItems:"center",justifyContent:"center",fontSize:17,fontWeight:900,
-          color:"#0a1628",fontFamily:"'Inter var','Inter',sans-serif",flexShrink:0}}>K</div>
+          color:"#0a1628",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",flexShrink:0}}>K</div>
         <span style={{...MONO,fontWeight:800,fontSize:16,color:T.textBright}}>KoreChat Admin</span>
         <div style={{flex:1}}/>
         {toggleTheme&&<button onClick={toggleTheme} title="Toggle theme"
@@ -72,7 +72,7 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
               <div style={{width:36,height:36,borderRadius:"50%",background:nickColor(u.username)+"18",
                 border:`1.5px solid ${nickColor(u.username)}33`,display:"flex",alignItems:"center",
                 justifyContent:"center",fontSize:16,fontWeight:700,color:nickColor(u.username),
-                fontFamily:"'Inter var','Inter',sans-serif",flexShrink:0}}>
+                fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",flexShrink:0}}>
                 {(u.username[0]||"?").toUpperCase()}
               </div>
               <div style={{flex:1,minWidth:0}}>
@@ -152,7 +152,7 @@ export function UserFormModal({ user, onClose, onSave, busy }) {
   const IS = {background:T.bg,border:`1px solid ${T.border}`,borderRadius:6,
     color:T.text,padding:"9px 11px",fontSize:15,outline:"none",width:"100%",boxSizing:"border-box"};
   const LS = {display:"block",fontSize:11,color:T.textMono,marginBottom:5,
-    fontFamily:"'Inter var','Inter',sans-serif",textTransform:"uppercase",letterSpacing:"0.07em"};
+    fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",textTransform:"uppercase",letterSpacing:"0.07em"};
 
   const submit = async () => {
     setErr("");
@@ -172,7 +172,7 @@ export function UserFormModal({ user, onClose, onSave, busy }) {
         boxShadow:"0 32px 96px #000e",overflow:"hidden"}}>
         <div style={{padding:"16px 20px 12px",borderBottom:`1px solid ${T.borderFaint}`,display:"flex",
           alignItems:"center",justifyContent:"space-between"}}>
-          <span style={{fontSize:15,fontWeight:800,color:T.textBright,fontFamily:"'Inter var','Inter',sans-serif"}}>
+          <span style={{fontSize:15,fontWeight:800,color:T.textBright,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
             {isEdit?"Edit User":"Add User"}
           </span>
           <button onClick={onClose} style={{background:"none",border:"none",color:T.textFaint,fontSize:21,cursor:"pointer"}}>×</button>
@@ -196,12 +196,12 @@ export function UserFormModal({ user, onClose, onSave, busy }) {
         </div>
         <div style={{padding:"12px 20px 16px",borderTop:`1px solid ${T.borderFaint}`,display:"flex",gap:8,justifyContent:"flex-end"}}>
           <button onClick={onClose} style={{background:"transparent",border:`1px solid ${T.border}`,borderRadius:6,
-            color:T.textDim,padding:"8px 16px",fontSize:15,cursor:"pointer",fontFamily:"'Inter var','Inter',sans-serif"}}>
+            color:T.textDim,padding:"8px 16px",fontSize:15,cursor:"pointer",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
             Cancel
           </button>
           <button onClick={submit} disabled={busy} style={{background:T.accent,border:"none",borderRadius:6,
             color:T.bg,fontWeight:700,padding:"8px 18px",fontSize:15,cursor:busy?"wait":"pointer",
-            fontFamily:"'Inter var','Inter',sans-serif",opacity:busy?0.6:1}}>
+            fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",opacity:busy?0.6:1}}>
             {busy?"Saving…":isEdit?"Save Changes":"Add User"}
           </button>
         </div>

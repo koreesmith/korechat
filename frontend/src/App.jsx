@@ -73,7 +73,7 @@ export default function App() {
         <button onClick={toggleTheme} title={`Switch to ${theme==="dark"?"light":"dark"} theme`}
           style={{position:"fixed",top:14,right:14,background:T.accentBg,border:`1px solid ${T.accentDim}`,
             borderRadius:6,color:T.accent,fontSize:16,cursor:"pointer",padding:"5px 9px",
-            fontFamily:"'Inter var','Inter',sans-serif",zIndex:10}}>
+            fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",zIndex:10}}>
           {T.label}
         </button>
         {children}

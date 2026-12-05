@@ -67,4 +67,4 @@ export function renderText(text, myNick, T, onLinkClick, onImgLoad, onImgClick) 
   return parts.length ? parts : text;
 }
 
-export const MONO = { fontFamily:"'Inter var','Inter',sans-serif" };
+export const MONO = { fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" };

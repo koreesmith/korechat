@@ -39,25 +39,25 @@ export function LinkSafetyModal({ url, onConfirm, onCancel, T }) {
     <div style={overlay} onClick={e=>e.target===e.currentTarget&&onCancel()}>
       <div style={box}>
         <div style={{fontWeight:700,fontSize:16,color:T.textBright,marginBottom:12,
-          fontFamily:"'Inter var','Inter',sans-serif"}}>
+          fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
           Open external link?
         </div>
         <div style={{fontSize:13,color:T.textDim,marginBottom:8,
-          fontFamily:"'Inter var','Inter',sans-serif"}}>You are about to open:</div>
+          fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>You are about to open:</div>
         <div style={{background:T.bg,border:`1px solid ${T.border}`,borderRadius:6,
           padding:"8px 12px",marginBottom:20,wordBreak:"break-all",
-          fontSize:14,color:T.accent||T.textBright,fontFamily:"'Inter var','Inter',sans-serif"}}>
+          fontSize:14,color:T.accent||T.textBright,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
           {truncated}
         </div>
         <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
           <button onClick={onCancel} style={{background:"none",border:`1px solid ${T.border}`,
             borderRadius:6,padding:"6px 16px",color:T.textDim,fontSize:14,cursor:"pointer",
-            fontFamily:"'Inter var','Inter',sans-serif"}}>
+            fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
             Cancel
           </button>
           <button onClick={onConfirm} style={{background:T.accent||"#7eb8f7",border:"none",
             borderRadius:6,padding:"6px 16px",color:T.bg||"#080f1e",fontSize:14,
-            fontWeight:700,cursor:"pointer",fontFamily:"'Inter var','Inter',sans-serif"}}>
+            fontWeight:700,cursor:"pointer",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
             Open
           </button>
         </div>

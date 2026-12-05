@@ -295,7 +295,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     return () => clearTimeout(t);
   }, [networkOrder]);
 
-  const MONO = { fontFamily:"'Inter var','Inter',sans-serif" };
+  const MONO = { fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" };
 
   // ── helpers ────────────────────────────────────────────────────────────────
   const addSys = useCallback((netId, chan, text, subtype, t) => {
@@ -703,9 +703,10 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     return () => { document.removeEventListener("visibilitychange", onVis); clearInterval(t); };
   }, [activeNet, activeChanName, saveMarker, refreshUnread]);
 
-  // Counts are fetched once the bouncer has replayed what it buffered.
+  // Counts come from the bouncer, so they are fetched again whenever a window
+  // appears or a replay finishes; the requests are merged into one.
   useEffect(() => {
-    if (state.replaying.size === 0 && networkOrder.length > 0) refreshUnread();
+    if (networkOrder.length > 0) refreshUnread();
   }, [state.replaying, networkOrder.length, Object.keys(channels).length, refreshUnread]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const markAllRead = useCallback(() => {
@@ -762,7 +763,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     <ThemeCtx.Provider value={T}>
     <MsgSizeCtx.Provider value={MSG_SIZES[msgSize]}>
     <div style={{display:"flex",height:"100%",width:"100%",background:T.bg,
-      overflow:"hidden",color:T.text,fontFamily:"'Inter var','Inter',sans-serif"}}>
+      overflow:"hidden",color:T.text,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
 
 
       {showQuickSwitch&&(
@@ -883,7 +884,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
                 <StatusDot status={ctxMenu.net.status||"disconnected"}/>
                 <span style={{fontSize:14,fontWeight:700,color:T.textBright}}>{ctxMenu.net.name}</span>
               </div>
-              <span style={{fontSize:12,color:T.textFaint,fontFamily:"'Inter var','Inter',sans-serif"}}>
+              <span style={{fontSize:12,color:T.textFaint,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
                 {ctxMenu.net.host}:{ctxMenu.net.port}
               </span>
             </div>
@@ -895,7 +896,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
               <CtxItem icon="✕" label="Disconnect from IRC" color={T.red} onClick={()=>{disconnectNetwork(ctxMenu.net.id);setCtxMenu(null);}}/>
             )}
             <div style={{borderTop:`1px solid ${T.borderFaint}`,margin:"4px 0 2px",padding:"4px 12px 2px"}}>
-              <span style={{fontSize:11,color:T.textFaint,fontFamily:"'Inter var','Inter',sans-serif",userSelect:"none"}}>Sort Channels</span>
+              <span style={{fontSize:11,color:T.textFaint,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",userSelect:"none"}}>Sort Channels</span>
             </div>
             {[["alpha","⇅","Alphabetical"],["recent","🕐","Recent Activity"],["manual","⠿","Manual Order"]].map(([mode,icon,label])=>(
               <CtxItem key={mode} icon={(chanSortMode[ctxMenu.net.id]||"alpha")===mode?"✓":icon} label={label}
@@ -983,7 +984,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           {unreadBanner&&unreadBanner.key===activeMsgKey&&!state.detached[activeMsgKey]&&(
             <div style={{position:"absolute",top:8,left:"50%",transform:"translateX(-50%)",zIndex:21,
               background:T.bgPanel,border:`1px solid ${T.red||"#f66"}`,borderRadius:20,padding:"6px 8px 6px 16px",
-              fontSize:14,fontFamily:"'Inter var','Inter',sans-serif",display:"flex",alignItems:"center",gap:10,
+              fontSize:14,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",display:"flex",alignItems:"center",gap:10,
               boxShadow:"0 2px 10px rgba(0,0,0,0.4)",color:T.text,whiteSpace:"nowrap",maxWidth:"94%"}}>
               <span>{unreadSummary(unreadBanner.count,new Date(Number(String(unreadBanner.cursor).split(".")[0])/1000).toISOString())}</span>
               <button onClick={()=>{
@@ -1001,7 +1002,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           {state.detached[activeMsgKey]&&(
             <div style={{position:"absolute",bottom:12,left:"50%",transform:"translateX(-50%)",zIndex:21,
               background:T.bgPanel,border:`1px solid ${T.accentDim}`,borderRadius:20,padding:"6px 8px 6px 16px",
-              fontSize:14,fontFamily:"'Inter var','Inter',sans-serif",display:"flex",alignItems:"center",gap:10,
+              fontSize:14,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",display:"flex",alignItems:"center",gap:10,
               boxShadow:"0 2px 10px rgba(0,0,0,0.4)",color:T.text,whiteSpace:"nowrap"}}>
               Viewing older messages{(state.behind[activeMsgKey]||0)>0?` · ${state.behind[activeMsgKey]} new`:""}
               <button onClick={()=>jumpToLatest(activeNet,activeChanName).then(()=>{ setHighlightId(""); suppressBadgeRef.current=true; isAtBottomRef.current=true; requestAnimationFrame(()=>scrollToBottom()); })}
@@ -1018,7 +1019,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
                 zIndex:20,cursor:"pointer",
                 background:T.accent,color:"#fff",
                 borderRadius:20,padding:"5px 16px",
-                fontSize:14,fontFamily:"'Inter var','Inter',sans-serif",fontWeight:600,
+                fontSize:14,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",fontWeight:600,
                 boxShadow:"0 2px 8px rgba(0,0,0,0.3)",
                 display:"flex",alignItems:"center",gap:6,userSelect:"none",
                 whiteSpace:"nowrap"}}>

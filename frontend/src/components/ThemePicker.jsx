@@ -21,7 +21,7 @@ export function ThemePicker({ T, theme, onSelect }) {
         title="Switch theme"
         style={{background:T.accentBg,border:`1px solid ${T.accentDim}`,borderRadius:6,
           color:T.accent,fontSize:14,cursor:"pointer",padding:"4px 7px",lineHeight:1,
-          fontFamily:"'Inter var','Inter',sans-serif",flexShrink:0}}
+          fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",flexShrink:0}}
         onMouseEnter={e=>e.currentTarget.style.background=T.accentBg2}
         onMouseLeave={e=>e.currentTarget.style.background=T.accentBg}>
         🎨
@@ -63,7 +63,7 @@ export function ThemePicker({ T, theme, onSelect }) {
                     onMouseLeave={e=>{ e.currentTarget.style.borderColor=active?T.accent:T.borderFaint; }}>
 
                     {/* Mini IRC preview */}
-                    <div style={{display:"flex",height:110,background:P.bg,fontSize:11,fontFamily:"'Inter var','Inter',sans-serif"}}>
+                    <div style={{display:"flex",height:110,background:P.bg,fontSize:11,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
                       {/* Sidebar */}
                       <div style={{width:88,background:P.bgSide,borderRight:`1px solid ${P.border}`,padding:"6px 0",flexShrink:0}}>
                         <div style={{padding:"2px 8px",fontSize:10,color:P.textDim,marginBottom:3,letterSpacing:"0.08em"}}>NETWORKS</div>
