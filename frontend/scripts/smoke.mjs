@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, recheckCalls, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -1250,8 +1250,26 @@ for (const on of [false, true]) {
     await card.getByRole("button", { name: "Test connection" }).click();
     await admin.getByTestId("directory-result").getByText("That person was not found.").waitFor({ timeout: 4000 });
 
+    step = "re-check";
+    recheckCalls.length = 0;
+    await card.getByText(/confirmed again every 1 h/).waitFor({ timeout: 3000 });
+    await card.getByRole("button", { name: "Re-check everyone now" }).click();
+    const held = admin.getByTestId("recheck-result");
+    await held.getByText(/Held: 3 of 4 people look removed \(ann, ben, cat\)/).waitFor({ timeout: 4000 });
+    if (recheckCalls.length !== 1 || recheckCalls[0].includes("force")) errors.push("the first re-check should not be forced");
+    admin.once("dialog", d => d.dismiss());
+    await held.getByRole("button", { name: "Switch them off anyway" }).click();
+    await admin.waitForTimeout(300);
+    if (recheckCalls.length !== 1) errors.push("declining the confirmation still forced a re-check");
+    admin.once("dialog", d => d.accept());
+    await held.getByRole("button", { name: "Switch them off anyway" }).click();
+    await held.getByText(/switched off: ann, ben, cat/).waitFor({ timeout: 4000 });
+    if (recheckCalls.length !== 2 || !recheckCalls[1].includes("force=1")) errors.push("accepting did not force the re-check");
+
     step = "list and form";
-    await admin.getByText("directory", { exact: true }).waitFor({ timeout: 3000 });
+    await admin.getByText("switched off", { exact: true }).waitFor({ timeout: 3000 });
+    await admin.getByText(/confirmed by the directory 20 min ago/).waitFor({ timeout: 3000 });
+    await admin.getByText("directory", { exact: true }).first().waitFor({ timeout: 3000 });
     await admin.getByText("@carol").locator("xpath=ancestor::div[contains(@style,'padding: 14px')][1]").getByRole("button", { name: "Edit" }).click();
     await admin.getByText("there is no password to set here").waitFor({ timeout: 3000 });
     if (await admin.getByText("New Password").count()) errors.push("a password field is offered for a directory person");

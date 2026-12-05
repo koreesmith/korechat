@@ -440,6 +440,20 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v25 (users.auth_source): %w", err)
 	}
 
+	// v26: ending sessions. disabled_at switches an account off (sign-in and
+	// every session refused) without deleting it; sessions_valid_from rejects
+	// any session issued at or before that moment; directory_checked_at is
+	// when the directory last confirmed a directory account.
+	for _, q := range []string{
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS sessions_valid_from TIMESTAMPTZ`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS directory_checked_at TIMESTAMPTZ`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			return fmt.Errorf("migrate v26 (session columns): %w", err)
+		}
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }

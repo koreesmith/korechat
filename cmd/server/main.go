@@ -64,6 +64,17 @@ func main() {
 	if err != nil {
 		log.Fatalf("could not load networks: %v", err)
 	}
+	// People switched off (removed from the directory) keep their account and
+	// history but do not stay connected to IRC.
+	if states, err := db.UserStates(); err == nil {
+		kept := allNets[:0]
+		for _, n := range allNets {
+			if states[n.UserID].DisabledAt == nil {
+				kept = append(kept, n)
+			}
+		}
+		allNets = kept
+	}
 
 	// ── Message logger ────────────────────────────────────────────────────────
 	msgLogger := logging.New(db.RawDB())
@@ -87,6 +98,36 @@ func main() {
 		}
 		api.SetDirectory(dir)
 		log.Printf("LDAP sign-in enabled (%s, %s)", cfg.LDAP.URL, dir.Describe().TLS)
+	}
+
+	// Sessions are signed cookies; this is what lets a removal or a switch-off
+	// end them. Answers are kept for a few seconds, and dropped at once when
+	// this process changes someone.
+	sessions := auth.NewSessionCache(db.SessionState, 10*time.Second)
+	api.SetSessions(sessions)
+	api.SetSessionHooks(handlers.SessionHooks{
+		Revoke: func(userID string) {
+			sessions.Forget(userID)
+			wsServer.CloseUser(userID)
+		},
+		Suspend: func(userID string) {
+			nets, _ := db.ListNetworks(userID)
+			for _, n := range nets {
+				bm.DisconnectNetwork(n.ID)
+			}
+		},
+		Resume: func(userID string) {
+			nets, _ := db.ListNetworks(userID)
+			for _, listed := range nets {
+				if n, err := db.GetNetwork(userID, listed.ID); err == nil {
+					bm.ReconnectNetwork(n)
+				}
+			}
+		},
+	})
+	if cfg.LDAP.Enabled() {
+		api.SetRecheckInterval(cfg.LDAP.RecheckEvery)
+		go api.RunRecheck(context.Background(), cfg.LDAP.RecheckEvery)
 	}
 
 	// Reminders set on saved messages are delivered to open browser sessions.
@@ -116,7 +157,7 @@ func main() {
 
 	// ── Authenticated routes ──────────────────────────────────────────────────
 	r.Group(func(r chi.Router) {
-		r.Use(auth.Middleware(cfg.JWTSecret))
+		r.Use(auth.Middleware(cfg.JWTSecret, sessions))
 
 		r.Post("/api/v1/auth/logout", api.Logout)
 		r.Get("/api/v1/auth/me", api.Me)
@@ -181,13 +222,14 @@ func main() {
 			r.Delete("/api/v1/admin/users/{id}", api.AdminDeleteUser)
 			r.Get("/api/v1/admin/ldap", api.AdminLDAPStatus)
 			r.Post("/api/v1/admin/ldap/test", api.AdminLDAPTest)
+			r.Post("/api/v1/admin/ldap/recheck", api.AdminLDAPRecheck)
 		})
 	})
 
 	// ── WebSocket (auth read from cookie before upgrade) ─────────────────────
 	// The gate also checks that a network named in the request is the
 	// caller's own; ids are sequential so they cannot be treated as secret.
-	r.Get(cfg.WSPath, ws.Gate(cfg.JWTSecret, func(userID, networkID string) bool {
+	r.Get(cfg.WSPath, ws.Gate(cfg.JWTSecret, sessions, func(userID, networkID string) bool {
 		_, err := db.GetNetwork(userID, networkID)
 		return err == nil
 	}, wsServer).ServeHTTP)

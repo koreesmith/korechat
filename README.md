@@ -166,6 +166,7 @@ It loads your `pg_dump` into a throwaway Postgres, upgrades it with the current 
 | `LDAP_GROUP_BASE` | `LDAP_USER_BASE` | Where `LDAP_ALLOW_FILTER` and `LDAP_ADMIN_FILTER` search |
 | `LDAP_STARTTLS` | `true` | Upgrade an `ldap://` connection to TLS before any password is sent |
 | `LDAP_CA_FILE` | none | PEM file with an extra certificate authority to trust for the directory |
+| `LDAP_RECHECK_INTERVAL` | `1h` | How often people who sign in with the directory are confirmed again (`30m`, `2h`; `0` turns it off). See [Sign in with LDAP](#sign-in-with-ldap) |
 | `LDAP_ALLOW_PLAINTEXT` | `false` | Allow `ldap://` with no TLS at all. For testing on a trusted network only |
 
 ## Sign in with LDAP
@@ -196,7 +197,10 @@ How it behaves:
 - **Display names** follow `LDAP_DISPLAY_NAME_ATTR` at every sign-in.
 - **Safety.** The name typed is escaped before it goes into a filter. An empty password is refused. A search that matches more than one entry is refused. Certificates are always checked (use `LDAP_CA_FILE` for a private authority). After 8 failed attempts for a name from one address, further attempts are refused for 10 minutes without asking the directory. Passwords are never logged.
 - **Outages.** If the directory cannot be reached, directory people see "directory sign-in is unavailable" and local accounts are unaffected.
-- **Sessions.** Someone removed from the directory, or from `LDAP_ALLOW_FILTER`, cannot sign in again but stays signed in until their session ends.
+- **People who leave.** Every `LDAP_RECHECK_INTERVAL` (and when an admin presses "Re-check everyone now") each directory account is looked up again. Someone who is no longer found, or no longer passes `LDAP_ALLOW_FILTER`, is switched off: their sessions end at once, their open browser connections close, their IRC connections stop, and they cannot sign in. The account, networks and history stay. If they are found and allowed again, or sign in successfully, they are switched back on (sessions that were ended stay ended, they sign in again). Roles follow `LDAP_ADMIN_FILTER` at each re-check, not only at sign-in.
+- **Outages never sign anyone out.** If the directory cannot be reached, a re-check changes nothing. A person whose answer is unclear (for example two entries match) is left as they are.
+- **Safety stop.** If a re-check would switch off at least three people and more than half of everyone it checked, it holds and changes nothing, because that is far more likely a mistake in the settings than a real change. The admin panel lists who it would have switched off and offers "Switch them off anyway".
+- **The search must find a person by their KoreChat username.** The re-check looks each person up with `LDAP_USER_FILTER` and their stored username.
 
 The admin panel shows the current settings (never the password) and has a "Test connection" button. Give it a username to see whether that person is found, allowed and an admin.
 
@@ -224,6 +228,7 @@ To try this against a throwaway directory, run `make test-ldap`.
 | `PUT` | `/api/v1/read-markers` | Mark a window read up to a time |
 | `POST` | `/api/v1/read-markers/all` | Mark every window read |
 | `GET` | `/api/v1/admin/ldap` | Directory sign-in settings, without secrets (admin) |
+| `POST` | `/api/v1/admin/ldap/recheck` | Confirm every directory account now; `?force=1` skips the safety stop (admin) |
 | `POST` | `/api/v1/admin/ldap/test` | Check the directory connection, and optionally look up a username (admin) |
 | `GET` `POST` `DELETE` | `/api/v1/saved` | Saved messages and their reminders (`POST` saves or changes a reminder, `DELETE /saved/{id}` removes) |
 | `GET` | `/api/v1/reactions?network_id=&target=` | Emoji reactions in one window, as `{msgid, nick, emoji}` |

@@ -40,7 +40,7 @@ func TestReadMarkersCountUnreadAndNeverMoveBack(t *testing.T) {
 	a := &API{store: db, logger: lg}
 	r := chi.NewRouter()
 	r.Group(func(r chi.Router) {
-		r.Use(auth.Middleware(histSecret))
+		r.Use(auth.Middleware(histSecret, nil))
 		r.Get("/unread", a.GetUnread)
 		r.Put("/read-markers", a.SetReadMarker)
 		r.Post("/read-markers/all", a.MarkAllRead)

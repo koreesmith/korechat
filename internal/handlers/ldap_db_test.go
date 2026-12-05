@@ -31,10 +31,15 @@ type fakeDir struct {
 	roles bool // an admin filter is set
 	pw    map[string]string
 	ident map[string]*ldapauth.Identity
+
+	gone       map[string]bool // removed from the directory
+	notAllowed map[string]bool // still there, but the allow filter now refuses them
+	unsure     map[string]bool // the lookup gives no clear answer
 }
 
 func newFakeDir() *fakeDir {
 	return &fakeDir{
+		gone: map[string]bool{}, notAllowed: map[string]bool{}, unsure: map[string]bool{},
 		pw: map[string]string{"carol": "carol-pass", "dave": "dave-pass", "robert": "robert-pass"},
 		ident: map[string]*ldapauth.Identity{
 			"carol":  {Username: "carol", DisplayName: "Carol Jones"},
@@ -60,7 +65,34 @@ func (f *fakeDir) Authenticate(_ context.Context, name, pass string) (*ldapauth.
 	return &id, nil
 }
 func (f *fakeDir) Test(_ context.Context, name string) *ldapauth.TestResult {
-	return &ldapauth.TestResult{Connected: true, Bound: true}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return &ldapauth.TestResult{Error: "could not connect: connection refused"}
+	}
+	r := &ldapauth.TestResult{Connected: true, Bound: true}
+	if name == "" {
+		return r
+	}
+	key := strings.ToLower(name)
+	yes, no := true, false
+	if f.gone[key] || f.ident[key] == nil {
+		r.Found = &no
+		return r
+	}
+	if f.unsure[key] {
+		r.Error = "more than one entry matches"
+		return r
+	}
+	r.Found = &yes
+	if f.notAllowed[key] {
+		r.Allowed = &no
+	}
+	if f.roles {
+		admin := f.ident[key].Admin
+		r.Admin = &admin
+	}
+	return r
 }
 func (f *fakeDir) Describe() ldapauth.Info { return ldapauth.Info{Enabled: true, URL: "ldaps://fake"} }
 
@@ -258,7 +290,7 @@ func TestDirectoryPeopleAndTheirPasswords(t *testing.T) {
 
 	r := chi.NewRouter()
 	r.Group(func(r chi.Router) {
-		r.Use(auth.Middleware(histSecret))
+		r.Use(auth.Middleware(histSecret, nil))
 		r.Patch("/profile", a.UpdateProfile)
 		r.Delete("/profile", a.DeleteAccount)
 		r.Patch("/admin/users/{id}", a.AdminUpdateUser)

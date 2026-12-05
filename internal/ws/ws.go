@@ -98,12 +98,13 @@ type Server struct {
 	mu         sync.Mutex
 	sessionSeq uint64
 	upgrader   websocket.Upgrader
+	byUser     map[string]map[*websocket.Conn]struct{} // open sockets by person
 }
 
 // NewServer builds the websocket server. allowedOrigins lists origins (or bare
 // hosts) permitted to connect in addition to the host being served.
 func NewServer(h *hub.Hub, bm *bnc.Manager, serverName string, allowedOrigins []string) *Server {
-	s := &Server{hub: h, bncMgr: bm, serverName: serverName}
+	s := &Server{hub: h, bncMgr: bm, serverName: serverName, byUser: map[string]map[*websocket.Conn]struct{}{}}
 	s.upgrader = websocket.Upgrader{
 		ReadBufferSize:  4096,
 		WriteBufferSize: 4096,
@@ -130,12 +131,54 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sessionID := fmt.Sprintf("sess-%d", s.sessionSeq)
 	s.mu.Unlock()
 
+	user, _ := r.Context().Value(userKey{}).(string)
+	s.track(user, conn)
+
 	networkID := r.URL.Query().Get("network")
 	if networkID != "" {
-		go s.runBNCSession(conn, sessionID, networkID, r)
+		go func() { defer s.untrack(user, conn); s.runBNCSession(conn, sessionID, networkID, r) }()
 	} else {
-		go s.runHubSession(conn, sessionID, r)
+		go func() { defer s.untrack(user, conn); s.runHubSession(conn, sessionID, r) }()
 	}
+}
+
+func (s *Server) track(user string, conn *websocket.Conn) {
+	if user == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.byUser[user] == nil {
+		s.byUser[user] = map[*websocket.Conn]struct{}{}
+	}
+	s.byUser[user][conn] = struct{}{}
+}
+
+func (s *Server) untrack(user string, conn *websocket.Conn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.byUser[user], conn)
+	if len(s.byUser[user]) == 0 {
+		delete(s.byUser, user)
+	}
+}
+
+// CloseUser closes every open websocket the person has, as when they are
+// removed or switched off. Their IRC connections are not touched here.
+func (s *Server) CloseUser(user string) int {
+	s.mu.Lock()
+	conns := make([]*websocket.Conn, 0, len(s.byUser[user]))
+	for c := range s.byUser[user] {
+		conns = append(conns, c)
+	}
+	delete(s.byUser, user) // closed below; do not wait for each session to notice
+	s.mu.Unlock()
+	for _, c := range conns {
+		_ = c.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "session ended"), time.Now().Add(time.Second))
+		_ = c.Close()
+	}
+	return len(conns)
 }
 
 // ─── Hub session ─────────────────────────────────────────────────────────────

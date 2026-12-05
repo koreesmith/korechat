@@ -15,6 +15,10 @@ if [ ! -f server.crt ] || ! openssl x509 -checkend 86400 -noout -in server.crt >
   openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile san.cnf -out server.crt 2>/dev/null
   chmod 644 *.crt *.key
 fi
+# The image makes its own Diffie-Hellman parameters when none are given, which
+# can take minutes. A standard named group is valid and instant.
+[ -f dhparam.pem ] || openssl genpkey -genparam -algorithm DH -pkeyopt group:ffdhe2048 -out dhparam.pem 2>/dev/null
+chmod 644 dhparam.pem
 cp "$here/people.ldif" "$work/people.ldif"
 docker rm -f kc-testldap >/dev/null 2>&1 || true
 docker run -d --name kc-testldap \
@@ -25,7 +29,7 @@ docker run -d --name kc-testldap \
   -v "$work/certs:/container/service/slapd/assets/certs" \
   -v "$work/people.ldif:/container/service/slapd/assets/config/bootstrap/ldif/custom/people.ldif" \
   osixia/openldap:1.5.0 --copy-service >/dev/null
-for i in $(seq 1 60); do
+for i in $(seq 1 120); do
   # The server first starts briefly without TLS to load the data, then starts
   # for good. Wait for the final one: it answers over TLS.
   if docker exec -e LDAPTLS_REQCERT=never kc-testldap ldapsearch -x -H ldaps://localhost:636 -b dc=example,dc=org -D cn=admin,dc=example,dc=org -w admin-pass "(uid=alice)" dn 2>/dev/null | grep -q "^dn: uid=alice"; then

@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -46,16 +47,17 @@ type LDAP struct {
 	URL            string // ldaps://host:636 or ldap://host:389
 	BindDN         string // account used to search; empty searches anonymously
 	BindPassword   string
-	UserBase       string // where people are searched for
-	UserFilter     string // must contain {username}
-	UsernameAttr   string // becomes the KoreChat username
-	DisplayAttr    string // becomes the display name
-	AllowFilter    string // optional: only people matching this may sign in
-	AdminFilter    string // optional: people matching this are admins
-	GroupBase      string // where AllowFilter and AdminFilter search; default UserBase
-	StartTLS       bool   // upgrade ldap:// connections to TLS
-	AllowPlaintext bool   // permit ldap:// without TLS (testing only)
-	CAFile         string // extra trusted certificate authority (PEM)
+	UserBase       string        // where people are searched for
+	UserFilter     string        // must contain {username}
+	UsernameAttr   string        // becomes the KoreChat username
+	DisplayAttr    string        // becomes the display name
+	AllowFilter    string        // optional: only people matching this may sign in
+	AdminFilter    string        // optional: people matching this are admins
+	GroupBase      string        // where AllowFilter and AdminFilter search; default UserBase
+	StartTLS       bool          // upgrade ldap:// connections to TLS
+	AllowPlaintext bool          // permit ldap:// without TLS (testing only)
+	RecheckEvery   time.Duration // how often directory accounts are confirmed; 0 turns it off
+	CAFile         string        // extra trusted certificate authority (PEM)
 }
 
 // Enabled reports whether directory sign-in is configured.
@@ -88,6 +90,7 @@ func Load() *Config {
 			GroupBase:      getEnv("LDAP_GROUP_BASE", ""),
 			StartTLS:       getEnvBool("LDAP_STARTTLS", true),
 			AllowPlaintext: getEnvBool("LDAP_ALLOW_PLAINTEXT", false),
+			RecheckEvery:   getEnvDuration("LDAP_RECHECK_INTERVAL", time.Hour),
 			CAFile:         getEnv("LDAP_CA_FILE", ""),
 		},
 	}
@@ -131,6 +134,24 @@ func splitList(v string) []string {
 		}
 	}
 	return out
+}
+
+// getEnvDuration reads a Go duration such as "30m" or "2h". "0" or "off"
+// means zero. Something unreadable is reported at start by Validate, so it
+// is kept as -1 here rather than quietly replaced by the default.
+func getEnvDuration(key string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	switch strings.ToLower(v) {
+	case "":
+		return def
+	case "0", "off", "never":
+		return 0
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return -1
+	}
+	return d
 }
 
 func getEnv(key, def string) string {
@@ -189,6 +210,12 @@ func (l LDAP) Validate() error {
 		if f != "" && !balancedFilter(f) {
 			return fmt.Errorf("%s is not a valid filter (it must be wrapped in parentheses, like (uid={username})): %q", name, f)
 		}
+	}
+	if l.RecheckEvery < 0 {
+		return fmt.Errorf("LDAP_RECHECK_INTERVAL must be a duration such as 30m or 2h (or 0 to turn it off)")
+	}
+	if l.RecheckEvery > 0 && l.RecheckEvery < time.Minute {
+		return fmt.Errorf("LDAP_RECHECK_INTERVAL must be at least 1m")
 	}
 	if l.CAFile != "" {
 		if _, err := os.Stat(l.CAFile); err != nil {
