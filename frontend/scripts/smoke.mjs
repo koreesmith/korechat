@@ -1164,7 +1164,7 @@ for (const on of [false, true]) {
   await page.close();
 }
 
-// Settings: Log tools is for export and clearing; browsing lives in Search.
+// Settings: one Logs tab holds search, export, clear and the logging settings; browsing lives in Search.
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const errors = [];
@@ -1180,13 +1180,16 @@ for (const on of [false, true]) {
     step = "opens on profile";
     await page.getByRole("button", { name: "Save Avatar" }).waitFor({ timeout: 4000 });
 
-    step = "log tools";
-    await page.getByRole("button", { name: "Log tools" }).click();
+    step = "one logs tab";
+    if (await page.getByRole("button", { name: "Log tools" }).count()) errors.push("the separate Log tools tab is still there");
+    await page.getByRole("button", { name: "Logs", exact: true }).click();
+    await page.getByText("Enable Logging").waitFor({ timeout: 4000 });
+    await page.getByText("Log Retention").waitFor({ timeout: 4000 });
     await page.getByText("Find something in your logs").waitFor({ timeout: 4000 });
     const kept = page.getByTestId("kept-count");
     await kept.getByText(/messages? will be exported/).waitFor({ timeout: 4000 });
-    for (const raw of ["PRIVMSG", "Timestamp", "SEARCH TEXT"]) {
-      if (await page.getByText(raw, { exact: true }).count()) errors.push(`raw "${raw}" is still on the Log tools page`);
+    for (const raw of ["Timestamp", "SEARCH TEXT"]) {
+      if (await page.getByText(raw, { exact: true }).count()) errors.push(`raw "${raw}" is still on the Logs page`);
     }
     if (await page.locator("table").count()) errors.push("the old results table is back");
 
@@ -1206,9 +1209,9 @@ for (const on of [false, true]) {
     await page.getByRole("dialog", { name: "Search" }).waitFor({ timeout: 4000 });
     if (await page.getByText("Find something in your logs").count()) errors.push("settings stayed open behind search");
   } catch (e) {
-    errors.push(`log tools (${step}): ` + e.message.split("\n")[0]);
+    errors.push(`logs tab (${step}): ` + e.message.split("\n")[0]);
   }
-  console.log(`${errors.length ? "FAIL" : "ok  "} log tools${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  console.log(`${errors.length ? "FAIL" : "ok  "} logs tab${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }

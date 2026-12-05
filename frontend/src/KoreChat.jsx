@@ -874,7 +874,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         <SearchPanel key={searchPreset} preset={searchPreset} networks={networks} networkOrder={networkOrder} myNick={myNick}
           activeNet={activeNet} activeChan={activeChanName}
           onClose={()=>setShowSearch(false)} onOpen={goToResult}
-          onOpenLogTools={()=>{ setShowSearch(false); setSettingsInitTab("browse"); setShowLogs(true); }}/>
+          onOpenLogTools={()=>{ setShowSearch(false); setSettingsInitTab("logs"); setShowLogs(true); }}/>
       )}
 
       {showLogs&&(

@@ -204,7 +204,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
               border:"none",color:T.textFaint,fontSize:19,cursor:"pointer",padding:"0 4px",lineHeight:1}}>×</button>
           </div>
           <div style={{display:"flex",gap:0}}>
-            {[["profile","Profile"],["themes","Themes"],["browse","Log tools"],["logs","Logs"],["notifications","Notifications"],["appearance","Appearance"]].map(([id,label])=>(
+            {[["profile","Profile"],["themes","Themes"],["logs","Logs"],["notifications","Notifications"],["appearance","Appearance"]].map(([id,label])=>(
               <button key={id} onClick={()=>setTab(id)}
                 style={{...MONO,fontSize:13,padding:"7px 16px",border:"none",cursor:"pointer",
                   borderBottom: tab===id ? `2px solid ${T.accent||T.blue||"#58a6ff"}` : "2px solid transparent",
@@ -480,10 +480,10 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
             </div>
           )}
 
-          {/* ── Browse tab ── */}
-          {tab==="browse"&&(
+          {/* ── Logs tab ── */}
+          {tab==="logs"&&(
             <div style={{flex:1,overflowY:"auto",padding:"24px 28px"}}>
-              <div style={{maxWidth:520,display:"flex",flexDirection:"column",gap:18}}>
+              <div style={{maxWidth:520,display:"flex",flexDirection:"column",gap:20}}>
 
                 <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
                   <div style={{...MONO,fontSize:14,fontWeight:700,color:T.textBright,marginBottom:4}}>Find something in your logs</div>
@@ -552,17 +552,12 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                   )}
                 </div>
 
-              </div>
-            </div>
-          )}
-
-          {/* ── Logs tab ── */}
-          {tab==="logs"&&(
-            <div style={{flex:1,overflowY:"auto",padding:"24px 28px"}}>
+              <div style={{...MONO,fontSize:12,color:T.textFaint,textTransform:"uppercase",letterSpacing:"0.05em",
+                borderTop:`1px solid ${T.border}`,paddingTop:16}}>Logging settings</div>
               {!settings ? (
                 <div style={{color:T.textFaint,...MONO,fontSize:14}}>Loading…</div>
               ) : (
-                <div style={{maxWidth:440,display:"flex",flexDirection:"column",gap:20}}>
+                <div style={{display:"flex",flexDirection:"column",gap:20}}>
 
                   {/* Enable/disable toggle */}
                   <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,
@@ -662,6 +657,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                   </div>
                 </div>
               )}
+              </div>
             </div>
           )}
 
