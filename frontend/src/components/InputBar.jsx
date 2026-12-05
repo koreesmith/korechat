@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { CMDS } from "../commands.js";
 import { useTheme } from "../theme.jsx";
+import { API } from "../api.js";
+import { navigate, pushEntry, mergeEntries, isSensitiveInput } from "../history.js";
 
 // ─── Input bar ────────────────────────────────────────────────────────────────
 export const SNIPPET_LANGS = [
@@ -10,10 +12,14 @@ export const SNIPPET_LANGS = [
   ["json","JSON"],["bash","Bash/Shell"],["sql","SQL"],["yaml","YAML"],
 ];
 
-export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, disabled }) {
+export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, disabled, netId, target }) {
   const [val,        setVal]      = useState("");
-  const [hist,       setHist]     = useState([]);
-  const [histIdx,    setHistIdx]  = useState(-1);
+  // Sent lines per window, newest first. Loaded from the server the first
+  // time a window is shown, so recall survives reloads and restarts.
+  const histRef   = useRef({});
+  const loadedRef = useRef({});
+  const navRef    = useRef({ idx:-1, draft:"" });
+  const winKey    = netId ? netId+"::"+(target||"").toLowerCase() : "";
   const [suggest,    setSuggest]  = useState([]);
   const [sugIdx,     setSugIdx]   = useState(0);
   const [uploading,  setUploading]= useState(false);
@@ -24,6 +30,16 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
   const photoRef  = useRef(null);
 
   useEffect(() => { inputRef.current?.focus(); }, [label]);
+
+  useEffect(() => {
+    navRef.current = { idx:-1, draft:"" };
+    if (!winKey || loadedRef.current[winKey]) return;
+    API.getInputHistory(netId, target).then(list => {
+      if (!Array.isArray(list)) return;
+      loadedRef.current[winKey] = true;
+      histRef.current[winKey] = mergeEntries(histRef.current[winKey] || [], list);
+    }).catch(() => {});
+  }, [winKey]);
 
   const updateSuggest = v => {
     if (v.startsWith("/")) {
@@ -39,8 +55,12 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
     const v = val.trim();
     if (!v || disabled) return;
     onSend(v);
-    setHist(h => [v,...h.slice(0,99)]);
-    setHistIdx(-1); setVal(""); setSuggest([]);
+    if (winKey && !isSensitiveInput(target, v)) {
+      histRef.current[winKey] = pushEntry(histRef.current[winKey] || [], v);
+      API.addInputHistory(netId, target, v).catch(() => {});
+    }
+    navRef.current = { idx:-1, draft:"" };
+    setVal(""); setSuggest([]);
   };
 
   const handlePhoto = async (e) => {
@@ -125,11 +145,13 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
             } else if (e.key==="ArrowUp") {
               e.preventDefault();
               if (suggest.length>0) { setSugIdx(i=>Math.max(0,i-1)); return; }
-              const ni=Math.min(histIdx+1,hist.length-1); setHistIdx(ni); setVal(hist[ni]||"");
+              const r=navigate(histRef.current[winKey]||[], navRef.current, "up", val);
+              navRef.current=r.state; if (r.value!==null) setVal(r.value);
             } else if (e.key==="ArrowDown") {
               e.preventDefault();
               if (suggest.length>0) { setSugIdx(i=>Math.min(suggest.length-1,i+1)); return; }
-              const ni=Math.max(histIdx-1,-1); setHistIdx(ni); setVal(ni===-1?"":hist[ni]||"");
+              const r=navigate(histRef.current[winKey]||[], navRef.current, "down", val);
+              navRef.current=r.state; if (r.value!==null) setVal(r.value);
             } else if (e.key==="Tab") {
               e.preventDefault();
               if (suggest.length>0) { setVal(suggest[sugIdx]+" "); setSuggest([]); }

@@ -6,6 +6,11 @@ export const API = {
   createNetwork:     (b)    => fetch(`${API_BASE}/networks`, {
     method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(b), credentials:"include"
   }).then(r => r.json()),
+  getInputHistory:   (id,target) => fetch(`${API_BASE}/networks/${id}/input-history?target=${encodeURIComponent(target||"")}`,
+    {credentials:"include"}).then(r => r.ok ? r.json() : []),
+  addInputHistory:   (id,target,text) => fetch(`${API_BASE}/networks/${id}/input-history`, {
+    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({target,text}), credentials:"include"
+  }),
   deleteNetwork:     (id)   => fetch(`${API_BASE}/networks/${id}`, { method:"DELETE", credentials:"include" }),
   updateNetwork:     (id,b) => fetch(`${API_BASE}/networks/${id}`, {
     method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify(b), credentials:"include"

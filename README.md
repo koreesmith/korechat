@@ -157,6 +157,8 @@ The smoke test checks that the login, setup and chat screens mount without runti
 | `GET/POST` | `/api/v1/networks` | List / add IRC networks |
 | `PATCH/DELETE` | `/api/v1/networks/:id` | Update / remove network |
 | `POST` | `/api/v1/networks/:id/connect` | Connect bouncer to network |
+| `GET` | `/api/v1/networks/:id/input-history?target=` | Lines you sent in one window, newest first |
+| `POST` | `/api/v1/networks/:id/input-history` | Remember a sent line (`{target, text}`); credentials such as `/msg NickServ identify` are never stored |
 | `POST` | `/api/v1/networks/:id/disconnect` | Disconnect bouncer from network |
 | `GET` | `/api/v1/logs` | Search message logs |
 | `DELETE` | `/api/v1/logs` | Clear logs |

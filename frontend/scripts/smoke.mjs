@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture } from "./fixture.mjs";
+import { installFixture, historyPosts } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -122,6 +122,79 @@ for (const size of ["medium", "large"]) {
     errors.push("message area: " + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} messages (${size})${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
+// Input history: arrow keys recall what was sent in this window, per window,
+// from the server, so it survives a reload.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  const box = name => page.getByPlaceholder(new RegExp("Message " + name));
+  let step = "";
+  const val = async name => { return box(name).inputValue({ timeout: 3000 }); };
+  const expectVal = async (name, want, why) => {
+    step = why;
+    const got = await val(name);
+    if (got !== want) errors.push(`${why}: got "${got}", want "${want}"`);
+  };
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await box("#ameth").waitFor({ timeout: 5000 });
+    await page.waitForTimeout(400); // the server list arrives after the window opens
+    await box("#ameth").click();
+    await page.keyboard.press("ArrowUp");
+    await expectVal("#ameth", "last thing I typed", "up from the server history");
+    await page.keyboard.press("ArrowUp");
+    await expectVal("#ameth", "an older line", "up again");
+    await page.keyboard.press("ArrowUp");
+    await expectVal("#ameth", "an older line", "up at the oldest stays put");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expectVal("#ameth", "", "down past the newest");
+
+    await page.keyboard.type("half typed");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowDown");
+    await expectVal("#ameth", "half typed", "the line being typed comes back");
+    await box("#ameth").fill("");
+
+    // Another window has its own history.
+    await page.getByText("botworks", { exact: true }).first().click();
+    await box("#botworks").click();
+    await page.keyboard.press("ArrowUp");
+    await expectVal("#botworks", "", "a window with no history");
+
+    // Sending adds to history; credentials are not remembered.
+    await page.getByText("ameth", { exact: true }).first().click();
+    await box("#ameth").fill("brand new line");
+    await page.keyboard.press("Enter");
+    await box("#ameth").fill("/msg NickServ identify hunter2");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    // The command opened a NickServ window; go back to the channel.
+    await page.getByText("ameth", { exact: true }).first().click();
+    await box("#ameth").click();
+    await page.keyboard.press("ArrowUp");
+    await expectVal("#ameth", "brand new line", "newest sent line, skipping the credential");
+    if (historyPosts.some(p => /hunter2/.test(p.text))) errors.push("a credential was sent to the history API");
+
+    // A reload (a new session) still has it.
+    await page.reload();
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await box("#ameth").waitFor({ timeout: 5000 });
+    await page.waitForTimeout(400);
+    await box("#ameth").click();
+    await page.keyboard.press("ArrowUp");
+    await expectVal("#ameth", "brand new line", "history after a reload");
+  } catch (e) {
+    errors.push(`input history (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} input history${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }

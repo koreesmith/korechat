@@ -2178,6 +2178,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
             onSend={handleSend}
             onPhotoUpload={!isStatusChan ? handlePhotoUpload : undefined}
             onCodeUpload={!isStatusChan ? handleCodeUpload : undefined}
+            netId={activeNet} target={activeChanName}
             label={isStatusChan?activeNetObj?.name||"server":activeChanName}
             nick={currentNick||"…"}
             disabled={!isConnected&&!isStatusChan}
