@@ -412,6 +412,28 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v23 (edited, redacted): %w", err)
 	}
 
+	// v24: messages saved for later, optionally with a reminder.
+	if _, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS saved_items (
+			id          BIGSERIAL PRIMARY KEY,
+			user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			network_id  TEXT NOT NULL,
+			target      TEXT NOT NULL,
+			msgid       TEXT NOT NULL,
+			nick        TEXT NOT NULL DEFAULT '',
+			text        TEXT NOT NULL DEFAULT '',
+			msg_time    TIMESTAMPTZ,
+			remind_at   TIMESTAMPTZ,
+			reminded_at TIMESTAMPTZ,
+			created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			UNIQUE (user_id, network_id, msgid)
+		);
+		CREATE INDEX IF NOT EXISTS saved_items_due
+		  ON saved_items(remind_at) WHERE remind_at IS NOT NULL AND reminded_at IS NULL;
+	`); err != nil {
+		return fmt.Errorf("migrate v24 (saved_items): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
@@ -800,6 +822,9 @@ func (s *DB) DeleteNetwork(userID, networkID string) error {
 		log.Printf("store: delete input history for network %s: %v", networkID, err)
 	}
 	if _, err := s.db.Exec(`DELETE FROM reactions WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM saved_items WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(`DELETE FROM read_markers WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {

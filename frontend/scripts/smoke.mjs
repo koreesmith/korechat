@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, historyRequests, logRequests, markerPuts, markAllCalls, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -1052,6 +1052,62 @@ for (const on of [false, true]) {
     errors.push(`typing (${step}): ` + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} typing${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
+// Saved items and reminders.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  savedPosts.length = 0;
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+
+    step = "save";
+    await page.locator('[data-mid="story1"]').hover();
+    await page.getByRole("button", { name: "Save for later" }).click();
+    await page.locator('[data-mid="story1"]').hover();
+    await page.getByRole("button", { name: "Remove from saved" }).waitFor({ timeout: 5000 });
+    if (savedPosts.length !== 1 || savedPosts[0].msgid !== "story1" || savedPosts[0].target !== "#ameth") errors.push("save body: " + JSON.stringify(savedPosts));
+
+    step = "remind";
+    await page.getByRole("button", { name: "Remind me" }).click();
+    await page.getByRole("menuitem", { name: "In 1 hour" }).click();
+    for (let i = 0; i < 40 && savedPosts.length < 2; i++) await page.waitForTimeout(50);
+    const at = savedPosts[1] && new Date(savedPosts[1].remind_at) - Date.now();
+    if (!(at > 3500000 && at < 3700000)) errors.push("reminder time off: " + at);
+
+    step = "panel";
+    await page.getByRole("button", { name: "Saved", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Saved items" });
+    const item = panel.getByTestId("saved-item");
+    await item.waitFor({ timeout: 5000 });
+    const text = await item.innerText();
+    if (!/worth a read/.test(text) || !/Reminder/.test(text)) errors.push("panel item: " + text);
+    await item.getByRole("button", { name: "Cancel reminder" }).click();
+    await item.getByText(/Reminder/).waitFor({ state: "detached", timeout: 5000 });
+
+    step = "remove";
+    await item.getByRole("button", { name: "Remove" }).click();
+    await panel.getByText("Nothing saved yet").waitFor({ timeout: 5000 });
+    await panel.getByRole("button", { name: "Close saved" }).click();
+
+    step = "a due reminder arrives";
+    const input = page.getByPlaceholder(/Message #ameth/);
+    await input.fill("/query kc-reminder-test");
+    await input.press("Enter");
+    await page.waitForTimeout(500);
+    await page.getByText("ameth", { exact: true }).first().click();
+    await page.getByText("⏰ Reminder: kavey: worth a read").waitFor({ timeout: 5000 });
+  } catch (e) {
+    errors.push(`saved (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} saved and reminders${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }

@@ -8,6 +8,7 @@ import { LinkPreview } from "./LinkPreview.jsx";
 import { ActionBar, ReactionChips } from "./MessageActions.jsx";
 import { MsgActionsContext } from "./msgActions.js";
 import { quoteText, repliesLabel } from "../threads.js";
+import { reminderOptions, useSaved } from "../saved.js";
 import { ImageModal, LinkSafetyModal } from "./Overlays.jsx";
 
 // ─── Message row ──────────────────────────────────────────────────────────────
@@ -165,6 +166,8 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
   const actions = useContext(MsgActionsContext);
   const [editing, setEditing] = useState(null);   // text being edited, or null
   const [confirmDel, setConfirmDel] = useState(false);
+  const [remindMenu, setRemindMenu] = useState(false);
+  useSaved(); // keeps the bookmark in step with the saved list
   if (msg.type==="system") return (
     <div data-mid={msg.id} style={{padding:"2px 16px 2px 58px",userSelect:"text",background:highlight?T.accentBg:"transparent"}}>
       <span style={{fontSize:size-2,color:T.textDim,fontStyle:"italic",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",whiteSpace:"pre-line"}}>{msg.text}</span>
@@ -192,6 +195,22 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
               <button title="Delete" aria-label="Delete" onClick={()=>{ setConfirmDel(true); setTapped(false); }}
                 style={{background:"transparent",border:"none",cursor:"pointer",fontSize:15,lineHeight:1,padding:"4px 6px",borderRadius:4,color:T.textDim}}>🗑</button>
             )}
+            <button title={actions.isSaved(msg)?"Remove from saved":"Save for later"} aria-label={actions.isSaved(msg)?"Remove from saved":"Save for later"}
+              onClick={()=>{ actions.toggleSave(msg); setTapped(false); }}
+              style={{background:"transparent",border:"none",cursor:"pointer",fontSize:15,lineHeight:1,padding:"4px 6px",borderRadius:4,color:actions.isSaved(msg)?T.accent:T.textDim}}>{actions.isSaved(msg)?"★":"☆"}</button>
+            <span style={{position:"relative"}}>
+              <button title="Remind me" aria-label="Remind me" onClick={()=>setRemindMenu(o=>!o)}
+                style={{background:"transparent",border:"none",cursor:"pointer",fontSize:15,lineHeight:1,padding:"4px 6px",borderRadius:4,color:T.textDim}}>⏰</button>
+              {remindMenu&&(
+                <div role="menu" style={{position:"absolute",right:0,top:"100%",marginTop:4,background:T.bgPanel,border:`1px solid ${T.border}`,borderRadius:6,
+                  padding:4,minWidth:160,zIndex:20,boxShadow:"0 4px 14px #0006"}}>
+                  {reminderOptions().map(o=>(
+                    <button key={o.label} role="menuitem" onClick={()=>{ actions.remind(msg,o.at); setRemindMenu(false); setTapped(false); }}
+                      style={{display:"block",width:"100%",textAlign:"left",background:"transparent",border:"none",color:T.text,cursor:"pointer",padding:"6px 10px",fontSize:13,borderRadius:4}}>{o.label}</button>
+                  ))}
+                </div>
+              )}
+            </span>
             <button title="Reply" aria-label="Reply" onClick={()=>{ actions.reply(msg); setTapped(false); }}
               style={{background:"transparent",border:"none",cursor:"pointer",fontSize:16,lineHeight:1,padding:"4px 6px",borderRadius:4,color:T.textDim}}>↩</button>
           </ActionBar>

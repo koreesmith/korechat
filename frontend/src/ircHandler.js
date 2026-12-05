@@ -2,6 +2,7 @@ import { offlineNotice, noSuchNickNotice, resolveNickCheck } from "./nickCheck.j
 import React from "react";
 import { applyReactionTags } from "./reactions.js";
 import { clearTyping, setTyping } from "./typing.js";
+import { loadSaved, parseReminder } from "./saved.js";
 import { STATUS_CHAN, isChanName, realMsgId } from "./state.js";
 import { getNotifPermission } from "./config.js";
 import { nickOf, parseIRC } from "./irc.js";
@@ -220,6 +221,20 @@ export function handleIrcLine(c, netId, raw) {
             // REPLAY_DONE fires later on "replay-done" (sent by Subscribe when IRC
             // is already up, or fanOut'd by the 001 handler when IRC connects).
             dispatch({ type:"REPLAY_START", netId });
+            break;
+          }
+          // reminder:{...}: a reminder set on a saved message has come due
+          if (text.startsWith("reminder:")) {
+            const r=parseReminder(text);
+            if (r) {
+              const where=r.target||STATUS_CHAN;
+              ensureChan(netId, where);
+              sys(where, `⏰ Reminder: ${r.nick?r.nick+": ":""}${r.text}`);
+              if (getNotifPermission()==="granted") {
+                try { const n=new Notification("Reminder",{ body:`${r.nick?r.nick+": ":""}${(r.text||"").slice(0,120)}`, icon:"/icons/icon-192.png", tag:`kc-reminder-${r.id}` }); n.onclick=()=>{ window.focus(); n.close(); }; } catch(e) { /* the browser refused the notification */ }
+              }
+              loadSaved();
+            }
             break;
           }
           // caps:<cap cap ...>: what the server granted, so only what works is offered

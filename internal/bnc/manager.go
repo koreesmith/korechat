@@ -162,6 +162,18 @@ func (m *Manager) Send(networkID, line string) {
 	}
 }
 
+// Notify sends a line to every browser session attached to a network and
+// returns how many received it. Zero means nobody is connected right now.
+func (m *Manager) Notify(networkID, line string) int {
+	m.mu.RLock()
+	c, ok := m.conns[networkID]
+	m.mu.RUnlock()
+	if !ok {
+		return 0
+	}
+	return c.fanOutCount(line)
+}
+
 // NetworkStatus returns the current connection status of a network.
 func (m *Manager) NetworkStatus(networkID string) networks.Status {
 	m.mu.RLock()
