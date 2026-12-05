@@ -279,6 +279,41 @@ func TestSelfEcho_ReactionIsLoggedAndShownButNotBuffered(t *testing.T) {
 	}
 }
 
+// A server that echoes messages but not tag-only lines must still show the
+// person their own reaction.
+func TestSend_ReactionIsShownEvenWhenEchoMessageIsAcked(t *testing.T) {
+	for _, tags := range []bool{true, false} {
+		c := makeTestConn("Alice", "alice", "uid-1")
+		logged, fanned := captureConn(c)
+		pipeConn(t, c)
+		c.mu.Lock()
+		c.ackedCaps["echo-message"] = true
+		c.ackedCaps["message-tags"] = tags
+		c.mu.Unlock()
+
+		c.Send("@+draft/react=🎉;+draft/reply=abc123 TAGMSG #general")
+
+		if len(*logged) != 1 || len(*fanned) != 1 {
+			t.Errorf("message-tags=%v: logged %d, fanned %d, want 1 each", tags, len(*logged), len(*fanned))
+		}
+	}
+}
+
+// Typing is not a reaction: it is never echoed back to the person.
+func TestSend_TypingIsNotShownBack(t *testing.T) {
+	c := makeTestConn("Alice", "alice", "uid-1")
+	logged, fanned := captureConn(c)
+	pipeConn(t, c)
+	c.mu.Lock()
+	c.ackedCaps["echo-message"] = true
+	c.ackedCaps["message-tags"] = true
+	c.mu.Unlock()
+	c.Send("@+typing=active TAGMSG #general")
+	if len(*logged) != 0 || len(*fanned) != 0 {
+		t.Errorf("typing came back: logged %d fanned %d", len(*logged), len(*fanned))
+	}
+}
+
 func TestSelfEcho_ReplyTagIsKeptOnPrivmsg(t *testing.T) {
 	c := makeTestConn("Alice", "alice", "uid-1")
 	logged, _ := captureConn(c)

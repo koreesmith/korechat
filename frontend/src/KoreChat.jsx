@@ -4,7 +4,7 @@ import { SavedPanel } from "./components/SavedPanel.jsx";
 import { findSaved, loadSaved, saveMessage, unsave } from "./saved.js";
 import { ThreadPanel } from "./components/ThreadPanel.jsx";
 import { indexReplies, quoteText } from "./threads.js";
-import { loadReactions, mine, reactionLine, reactionsFor } from "./reactions.js";
+import { addReaction, loadReactions, mine, reactionLine, reactionsFor, removeReaction } from "./reactions.js";
 import { CHAN_KEY, INIT, STATUS_CHAN, isChanName, realMsgId, reducer } from "./state.js";
 import { getNotifPermission } from "./config.js";
 import { nickOf, parseIRC } from "./irc.js";
@@ -780,8 +780,11 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     react: (msg, emoji) => {
       const conn = connections.current[activeNet];
       if (!conn?.ready || !msg.msgid || !activeChanName) return;
-      const remove = mine(reactionsFor(activeNet, msg.msgid), emoji, myNickRef.current[activeNet]);
+      const me = myNickRef.current[activeNet];
+      const remove = mine(reactionsFor(activeNet, msg.msgid), emoji, me);
       conn.send(reactionLine(activeChanName, msg.msgid, emoji, remove));
+      // Shown at once. A server that echoes it back changes nothing.
+      if (remove) removeReaction(activeNet, msg.msgid, me, emoji); else addReaction(activeNet, msg.msgid, me, emoji);
     },
     reply: msg => setReplyTo({ netId: activeNet, chan: activeChanName, msgid: msg.msgid, nick: msg.nick, text: quoteText(msg.text, 100) }),
     canEdit: msg => ownMsg(msg) && !!msg.msgid && caps.includes("message-tags") && !msg.text.startsWith(`* ${msg.nick} `),
