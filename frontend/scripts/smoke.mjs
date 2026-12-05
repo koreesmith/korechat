@@ -396,6 +396,16 @@ for (const size of ["medium", "large"]) {
     await box.fill("mastodon on:nowhere");
     await page.getByText(/No network matches/).waitFor({ timeout: 3000 });
 
+    step = "mentions view";
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+Shift+M");
+    await page.getByText("Mentions of you, newest first").waitFor({ timeout: 3000 });
+    await page.getByText("1 result", { exact: true }).waitFor({ timeout: 3000 });
+    if (!(await page.getByText(/did the mastodon update finish/).count())) errors.push("the mention is not listed");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+Shift+F");
+    await box.waitFor({ timeout: 3000 });
+
     step = "mentions and activity";
     await box.fill("");
     await page.getByLabel("Mentions of me").waitFor().catch(() => {});

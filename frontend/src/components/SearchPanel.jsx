@@ -11,14 +11,14 @@ const TYPES = ["", "PRIVMSG", "NOTICE", "JOIN", "PART", "QUIT", "KICK", "MODE", 
 
 // Search across everything the bouncer has saved. Normal mode speaks in
 // people and conversations; Advanced shows the raw log rows.
-export function SearchPanel({ networks, networkOrder, myNick, activeNet, activeChan, onClose, onOpen, onOpenLogTools }) {
+export function SearchPanel({ preset, networks, networkOrder, myNick, activeNet, activeChan, onClose, onOpen, onOpenLogTools }) {
   const T = useTheme();
   const [query, setQuery] = useState("");
   const [advanced, setAdvanced] = useState(() => localStorage.getItem("kc_search_advanced") === "1");
   const [here, setHere] = useState(false);          // only this conversation
   const [networkId, setNetworkId] = useState("");
   const [range, setRange] = useState("");
-  const [mentions, setMentions] = useState(false);
+  const [mentions, setMentions] = useState(preset === "mentions");
   const [activity, setActivity] = useState(false);
   const [type, setType] = useState("");
   const [state, setState] = useState({ entries: [], total: 0, loading: false, error: "", searched: false });
@@ -75,9 +75,9 @@ export function SearchPanel({ networks, networkOrder, myNick, activeNet, activeC
 
         <div style={{ padding: "14px 16px 10px", borderBottom: `1px solid ${T.borderFaint}`, flexShrink: 0 }}>
           <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-            <span style={{ fontSize: 18, color: T.textFaint }}>🔍</span>
+            <span style={{ fontSize: 18, color: T.textFaint }}>{preset === "mentions" ? "@" : "🔍"}</span>
             <input ref={inputRef} value={query} onChange={e => setQuery(e.target.value)}
-              placeholder="Search your conversations. Try  from:alice  in:#dev  after:2026-01-01"
+              placeholder={preset === "mentions" ? "Everything that mentions you. Add words to narrow it" : "Search your conversations. Try  from:alice  in:#dev  after:2026-01-01"}
               style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: T.text, fontSize: 17, fontFamily: "inherit", caretColor: T.accent }} />
             <button onClick={onClose} aria-label="Close search" style={{ background: "transparent", border: "none", color: T.textFaint, fontSize: 22, cursor: "pointer", lineHeight: 1 }}>×</button>
           </div>
@@ -109,6 +109,7 @@ export function SearchPanel({ networks, networkOrder, myNick, activeNet, activeC
         </div>
 
         <div style={{ overflowY: "auto", flex: 1, minHeight: 160 }}>
+          {preset === "mentions" && <div style={{ ...MONO, padding: "10px 18px 0", fontSize: 13, fontWeight: 700, color: T.textDim }}>Mentions of you, newest first</div>}
           {!state.searched && !state.loading && (
             <div style={{ ...MONO, padding: "40px 24px", color: T.textFaint, fontSize: 14, lineHeight: 1.7 }}>
               Type to search everything saved from your conversations.<br />
