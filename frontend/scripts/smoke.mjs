@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, historyRequests, logRequests, markerPuts, markAllCalls, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, historyRequests, logRequests, markerPuts, markAllCalls, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -758,6 +758,55 @@ for (const on of [false, true]) {
     errors.push(`formatting (${step}): ` + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} formatting${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
+// Pasting a picture: it waits for a look, then uploads on Send. Other files are explained.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  photoUploads.length = 0;
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const input = page.getByPlaceholder(/Message #ameth/);
+    await input.waitFor();
+    const paste = (name, type) => input.evaluate((el, [n, t]) => {
+      const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), c => c.charCodeAt(0));
+      const dt = new DataTransfer();
+      dt.items.add(new File([bytes], n, { type: t }));
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, [name, type]);
+
+    step = "not a picture";
+    await paste("notes.pdf", "application/pdf");
+    await page.getByText(/Only pictures can be sent/).waitFor({ timeout: 5000 });
+    if (photoUploads.length) errors.push("a pdf was uploaded");
+
+    step = "preview";
+    await paste("shot.png", "image/png");
+    await page.getByText("shot.png").waitFor({ timeout: 5000 });
+    if (photoUploads.length) errors.push("the picture was uploaded before Send");
+
+    step = "cancel";
+    await page.getByRole("button", { name: "Cancel" }).click();
+    if (await page.getByText("shot.png").count()) errors.push("preview stayed after Cancel");
+
+    step = "send";
+    await paste("shot.png", "image/png");
+    await page.getByText("shot.png").waitFor({ timeout: 5000 });
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    for (let i = 0; i < 60 && !photoUploads.length; i++) await page.waitForTimeout(50);
+    if (photoUploads.length !== 1) errors.push(`expected one upload, saw ${photoUploads.length}`);
+    else if (!/multipart\/form-data/.test(photoUploads[0])) errors.push("upload was not multipart: " + photoUploads[0]);
+  } catch (e) {
+    errors.push(`paste upload (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} paste upload${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }

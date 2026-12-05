@@ -58,6 +58,7 @@ const ALL_LOGS = [...ARCHIVE.map(e => ({ ...e, channel: "#ameth", target: "" }))
 // Input history as the server keeps it, seeded with an earlier session.
 const history = { "n1|#ameth": ["last thing I typed", "an older line"] };
 export const historyPosts = [];
+export const photoUploads = [];
 export const markerPuts = [];
 export const markAllCalls = [];
 export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
@@ -72,6 +73,10 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
     const path = url.pathname.replace("/api/v1", "");
     if (/^\/networks\/[^/]+\/avatars$/.test(path)) {
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ bob: "https://avatars.test/bob.png" }) });
+    }
+    if (path === "/upload/photo" && route.request().method() === "POST") {
+      photoUploads.push(route.request().headers()["content-type"] || "");
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ url: "/uploads/test.png" }) });
     }
     const hm = path.match(/^\/networks\/([^/]+)\/input-history$/);
     if (hm) {
