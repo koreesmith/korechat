@@ -1112,6 +1112,55 @@ for (const on of [false, true]) {
   await page.close();
 }
 
+// Settings: Log tools is for export and clearing; browsing lives in Search.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await page.getByTitle("Settings, admin, sign out").click();
+    await page.getByText("Settings", { exact: true }).click();
+
+    step = "opens on profile";
+    await page.getByRole("button", { name: "Save Avatar" }).waitFor({ timeout: 4000 });
+
+    step = "log tools";
+    await page.getByRole("button", { name: "Log tools" }).click();
+    await page.getByText("Find something in your logs").waitFor({ timeout: 4000 });
+    const kept = page.getByTestId("kept-count");
+    await kept.getByText(/messages? will be exported/).waitFor({ timeout: 4000 });
+    for (const raw of ["PRIVMSG", "Timestamp", "SEARCH TEXT"]) {
+      if (await page.getByText(raw, { exact: true }).count()) errors.push(`raw "${raw}" is still on the Log tools page`);
+    }
+    if (await page.locator("table").count()) errors.push("the old results table is back");
+
+    step = "scope";
+    logRequests.length = 0;
+    await page.getByLabel("FROM").fill("2020-01-01");
+    for (let i = 0; i < 40 && !logRequests.length; i++) await page.waitForTimeout(50);
+    if (logRequests.at(-1)?.date_from !== "2020-01-01") errors.push("the count ignored the date: " + JSON.stringify(logRequests.at(-1)));
+
+    step = "clear needs confirmation";
+    await page.getByRole("button", { name: /Clear all logs/ }).click();
+    await page.getByText("Delete all logs?").waitFor({ timeout: 2000 });
+    await page.getByRole("button", { name: "Cancel" }).click();
+
+    step = "open search";
+    await page.getByRole("button", { name: /Open search/ }).click();
+    await page.getByRole("dialog", { name: "Search" }).waitFor({ timeout: 4000 });
+    if (await page.getByText("Find something in your logs").count()) errors.push("settings stayed open behind search");
+  } catch (e) {
+    errors.push(`log tools (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} log tools${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {

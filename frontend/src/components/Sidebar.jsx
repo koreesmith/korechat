@@ -125,7 +125,7 @@ export function Sidebar(props) {
               boxShadow:"0 6px 24px #00000070"}}>
               <MenuRow T={T} label="Mentions" onClick={()=>{setMenuOpen(false);onMentions();}}/>
               <MenuRow T={T} label="Mark everything as read" onClick={()=>{setMenuOpen(false);onMarkAllRead();}}/>
-              <MenuRow T={T} label="Settings" onClick={()=>openSettings("browse")}/>
+              <MenuRow T={T} label="Settings" onClick={()=>openSettings("profile")}/>
               {me?.role==="admin"&&<MenuRow T={T} label="Admin panel" onClick={()=>{setMenuOpen(false);onAdmin();}}/>}
               <MenuRow T={T} label="Sign out" danger onClick={()=>{setMenuOpen(false);onLogout();}}/>
             </div>
