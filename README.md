@@ -38,9 +38,9 @@ browser (frontend/app.jsx)
 
 ## Getting the Code
 
-**Stable (v1.0.0)**
+**Stable (v1.2.0)**
 ```bash
-git clone --branch v1.0.0 https://github.com/koreesmith/korechat.git
+git clone --branch v1.2.0 https://github.com/koreesmith/korechat.git
 ```
 
 **Latest development (main)**
