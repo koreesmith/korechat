@@ -13,7 +13,7 @@ export const user = {
 const networks = [
   { id: "n1", name: "Ameth", host: "irc.ameth.org", port: 6697, tls: true, nick: "koree", status: "connected" },
   { id: "n2", name: "Libera.Chat", host: "irc.libera.chat", port: 6697, tls: true, nick: "koree", status: "connected" },
-  { id: "n3", name: "Undernet", host: "irc.undernet.org", port: 6667, tls: false, nick: "koree", status: "connecting" },
+  { id: "n3", name: "Undernet", host: "irc.undernet.org", port: 6667, tls: false, nick: "koree", status: "disconnected" },
 ];
 
 const plan = {
@@ -37,13 +37,13 @@ const plan = {
   n3: { channels: [], dms: [], live: [] },
 };
 
-export async function installFixture(page, { authed = true } = {}) {
+export async function installFixture(page, { authed = true, theme = "dark" } = {}) {
   await page.route("**/api/v1/**", route => {
     const path = new URL(route.request().url()).pathname.replace("/api/v1", "");
     const json = (body, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     if (path === "/setup") return json({ needed: false });
-    if (path === "/auth/me") return authed ? json(user) : json({ error: "unauthorized" }, 401);
+    if (path === "/auth/me") return authed ? json({ ...user, theme }) : json({ error: "unauthorized" }, 401);
     if (path === "/networks") return json(networks);
     return json([]);
   });
@@ -70,6 +70,7 @@ export async function installFixture(page, { authed = true } = {}) {
         send(`@time=${t(90 - i)} :${d}!d@h PRIVMSG koree :hello from ${d}`);
       });
     }
+    if (net.status !== "connected") return;
     send(`:*bnc* NOTICE * :replay-done nick:koree`);
     setTimeout(() => {
       p.live.forEach(([target, from, text], i) => {

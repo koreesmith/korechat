@@ -11,8 +11,9 @@ import { UserSettingsModal } from "./components/UserSettingsModal.jsx";
 import { Avatar, StatusDot, _avatarCache } from "./components/Avatar.jsx";
 import { AddNetworkModal, NetworkSettingsModal } from "./components/NetworkModals.jsx";
 import { UserMenuPopup } from "./components/UserMenuPopup.jsx";
-import { CtxItem, SectionHeader, SidebarItem } from "./components/SidebarParts.jsx";
+import { CtxItem, SidebarItem } from "./components/SidebarParts.jsx";
 import { Sidebar } from "./components/Sidebar.jsx";
+import { mentionsNick } from "./mentions.js";
 import { DaySeparator, MembershipGroup, MsgRow } from "./components/Messages.jsx";
 import { InputBar } from "./components/InputBar.jsx";
 
@@ -239,7 +240,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
   const bottomRef    = useRef(null);
   const msgsRef      = useRef(null);
 
-  const { networks, networkOrder, channels, messages, unread,
+  const { networks, networkOrder, channels, messages, unread, mentions,
           activeNet, activeChan, myNick, presence } = state;
 
   // Keep refs in sync with state so callbacks never close over stale values
@@ -809,7 +810,8 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
           }
         }
         ensureChan(netId, chan);
-        dispatch({ type:"ADD_MSG", netId, chan, msg:msgObj });
+        const mention = !isDM && !isServer && from!==me && mentionsNick(displayText, me);
+        dispatch({ type:"ADD_MSG", netId, chan, msg:msgObj, mention });
         // History for DMs is loaded when the user navigates to the window (goTo)
         // or opens it via /msg. Loading here would race with incoming messages.
 
@@ -1932,6 +1934,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         networks={networks}
         channels={channels}
         unread={unread}
+        mentions={mentions}
         isMuted={isMuted}
         collapsed={collapsed}
         setCollapsed={setCollapsed}

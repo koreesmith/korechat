@@ -55,6 +55,27 @@ for (const sc of scenarios) {
       if (!(await page.getByText(text).first().isVisible().catch(() => false))) errors.push(`sidebar is missing "${text}"`);
     }
   }
+  if (sc.fixture) {
+    const vis = async (t) => page.getByText(t, { exact: true }).first().isVisible().catch(() => false);
+    if (await vis("All Unreads")) errors.push("the All Unreads block is back");
+    for (const t of ["STARRED", "CHANNELS", "MESSAGES"]) {
+      if (await vis(t)) errors.push(`section heading ${t} is back`);
+    }
+    // The fixture delivers live messages shortly after replay; wait for the count.
+    await page.getByTitle(/Show only windows with unread/).filter({ hasText: /\d/ }).waitFor({ timeout: 5000 })
+      .catch(() => errors.push("unread count never appeared"));
+    // Unread filter keeps unread windows and hides the rest.
+    await page.getByTitle(/Show only windows with unread/).click();
+    if (!(await vis("opers"))) errors.push("unread filter hid an unread channel (opers)");
+    if (await vis("lobby")) errors.push("unread filter kept a read channel (lobby)");
+    await page.getByTitle(/Showing unread only/).click();
+    if (!(await vis("lobby"))) errors.push("turning the unread filter off did not restore lobby");
+    // One footer menu holds settings, admin and sign out.
+    await page.getByTitle("Settings, admin, sign out").click();
+    for (const t of ["Settings", "Admin panel", "Sign out"]) {
+      if (!(await vis(t))) errors.push(`footer menu is missing ${t}`);
+    }
+  }
   try {
     await page.waitForSelector("#splash", { state: "detached", timeout: 3000 });
   } catch {
@@ -64,6 +85,27 @@ for (const sc of scenarios) {
   if (overlay) errors.push("error overlay: " + (await overlay.innerText()).slice(0, 300));
   if (shots) await page.screenshot({ path: `${shots}/${sc.name}.png` });
   console.log(`${errors.length ? "FAIL" : "ok  "} ${sc.name}${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+// Phone-sized window: the sidebar is a drawer that opens from the menu button
+// and closes when a window is picked.
+{
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  try {
+    await page.getByText("☰").first().click({ timeout: 8000 });
+    await page.getByText("Add network").waitFor({ timeout: 3000 });
+    await page.getByText("houston", { exact: true }).first().click();
+    await page.getByText("Add network").waitFor({ state: "hidden", timeout: 3000 });
+  } catch (e) {
+    errors.push("mobile drawer: " + e.message.split("\n")[0]);
+  }
+  if (shots) await page.screenshot({ path: `${shots}/mobile.png` });
+  console.log(`${errors.length ? "FAIL" : "ok  "} mobile drawer${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }
