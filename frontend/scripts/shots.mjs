@@ -17,7 +17,7 @@ for (const [name, vp] of [["desktop", { width: 1280, height: 900 }], ["mobile", 
     await page.goto("http://localhost:4174");
     await page.getByText("#ameth").first().waitFor({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(1200);
-    await page.getByText("houston").first().click({ timeout: 3000 }).catch(() => {});
+    await page.getByText(process.env.OPEN || "houston", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
     await page.waitForTimeout(300);
     if (name === "desktop") {
       await page.getByText("Libera.Chat").first().hover().catch(() => {});

@@ -88,6 +88,44 @@ for (const sc of scenarios) {
   if (errors.length) failed = true;
   await page.close();
 }
+// Message area: mentions are highlighted, continuation lines show their time
+// on hover, and the text size setting changes the message font.
+for (const size of ["medium", "large"]) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await page.addInitScript(v => localStorage.setItem("kc_msg_size", v), size);
+  await installFixture(page);
+  await page.goto(base);
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const line = page.getByText("did the mastodon update finish cleanly?");
+    await line.waitFor({ timeout: 5000 });
+    const px = await line.evaluate(el => getComputedStyle(el.closest("div[style*='line-height']") || el).fontSize);
+    const want = size === "large" ? "18px" : "16px";
+    if (px !== want) errors.push(`${size}: message font is ${px}, want ${want}`);
+    if (size === "medium") {
+      const border = await line.evaluate(el => {
+        let n = el; while (n && getComputedStyle(n).borderLeftWidth !== "3px") n = n.parentElement;
+        return n ? getComputedStyle(n).borderLeftColor : "none";
+      });
+      if (border === "none" || /rgba\(0, 0, 0, 0\)|transparent/.test(border)) errors.push("a line naming you is not highlighted");
+      const quiet = page.getByText("waves at the room");
+      await quiet.hover();
+      await page.getByText("08:57", { exact: true }).first().waitFor({ timeout: 1500 })
+        .catch(() => errors.push("hover did not show a time on a continuation line"));
+      await page.getByText("yep, all good here").hover();
+      if (await page.getByText("08:57", { exact: true }).first().isVisible().catch(() => false))
+        errors.push("hover time is still showing after leaving the line");
+    }
+  } catch (e) {
+    errors.push("message area: " + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} messages (${size})${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // Phone-sized window: the sidebar is a drawer that opens from the menu button
 // and closes when a window is picked.
 {

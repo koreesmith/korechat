@@ -66,6 +66,28 @@ export async function installFixture(page, { authed = true, theme = "dark" } = {
         send(`:irc.test 366 koree ${c} :End of /NAMES list.`);
         send(`@time=${t(120 - i)} :bob!b@h PRIVMSG ${c} :earlier message in ${c}`);
       });
+      if (id === "n1") {
+        const day = (d, h, m) => { const x = new Date(); x.setDate(x.getDate() - d); x.setHours(h, m, 0, 0); return x.toISOString(); };
+        const M = (when, nick, text) => send(`@time=${when} :${nick}!u@h PRIVMSG #ameth :${text}`);
+        const E = (when, line) => send(`@time=${when} ${line}`);
+        M(day(3, 9, 41), "koree", "@kavey They released v5.0.0 of Mastodon today, so I updated to that.");
+        M(day(3, 9, 42), "koree", "Let me know if anything is broken.");
+        M(day(3, 11, 46), "baka", "If you never encrypt anything you won't have to move to post quantum cryptography *taps forehead*");
+        M(day(3, 13, 12), "koree", "yeah, fuck it");
+        E(day(2, 20, 35), ":koree!k@h QUIT :Connection closed");
+        E(day(2, 20, 35), ":koree!k@h JOIN #ameth");
+        E(day(2, 20, 35), ":ChanServ!c@h MODE #ameth +qo koree koree");
+        M(day(2, 22, 3), "koree", "feh");
+        M(day(2, 22, 3), "koree", "stayed at the ER with Xavier all day");
+        M(day(2, 22, 3), "koree", "he couldn't keep any food or water down, all good now. All ulcerative colitis related, so we are adjusting his meds again and hoping for the best this time around");
+        E(day(1, 7, 57), ":koree!k@h QUIT :Connection closed");
+        E(day(1, 7, 57), ":koree!k@h JOIN #ameth");
+        E(day(1, 7, 57), ":ChanServ!c@h MODE #ameth +qo koree koree");
+        M(day(1, 8, 55), "Kavey", "koree: did the mastodon update finish cleanly?");
+        M(day(1, 8, 56), "koree", "yep, all good here");
+        send(`@time=${day(1, 8, 57)} :koree!k@h PRIVMSG #ameth :\x01ACTION waves at the room\x01`);
+        M(day(1, 8, 58), "sig11", "see https://example.org/a/very/long/link/that/should/not/break/the/layout/of/the/message/area/on/a/small/phone/screen?with=query&and=more");
+      }
       p.dms.forEach((d, i) => {
         send(`@time=${t(90 - i)} :${d}!d@h PRIVMSG koree :hello from ${d}`);
       });

@@ -5,7 +5,7 @@ import { Avatar, _avatarCache } from "./Avatar.jsx";
 import { requestNotifPermission } from "../config.js";
 
 // ─── Logs Modal ───────────────────────────────────────────────────────────────
-export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPrefs, saveNotifPrefs, compactMode, setCompactMode, currentUser, onUpdated, onLogout, theme, onSelectTheme, initialTab }) {
+export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPrefs, saveNotifPrefs, compactMode, setCompactMode, msgSize, setMsgSize, currentUser, onUpdated, onLogout, theme, onSelectTheme, initialTab }) {
   const T = useTheme();
   const MONO = { fontFamily:"'Inter var','Inter',sans-serif" };
   const IS = {
@@ -856,6 +856,22 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                         color:compactMode?"#fff":T.textFaint}}>
                       {compactMode?"ON":"OFF"}
                     </button>
+                  </div>
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginTop:14}}>
+                    <div>
+                      <div style={{fontSize:14,color:T.text,fontWeight:500}}>Message text size</div>
+                      <div style={{fontSize:12,color:T.textDim,marginTop:2}}>
+                        Size of chat text in channels and direct messages
+                      </div>
+                    </div>
+                    <div style={{display:"flex",gap:4,flexShrink:0,marginLeft:16}}>
+                      {["small","medium","large"].map(k=>(
+                        <button key={k} onClick={()=>setMsgSize(k)}
+                          style={{...MONO,padding:"4px 12px",borderRadius:16,border:"none",cursor:"pointer",
+                            fontSize:12,fontWeight:700,textTransform:"capitalize",
+                            background:msgSize===k?T.accent:T.border,color:msgSize===k?T.bg:T.textDim}}>{k}</button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
