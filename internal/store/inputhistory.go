@@ -59,16 +59,71 @@ func normalizeService(nick string) string {
 	return nick
 }
 
+// secretVerbs are the words after which the rest of a line is a secret: a
+// password, a verification code or a key.
+var secretVerbs = map[string]bool{
+	"identify": true, "id": true, "login": true, "auth": true, "authenticate": true,
+	"register": true, "password": true, "pass": true, "oper": true, "ghost": true,
+	"recover": true, "release": true, "group": true, "verify": true, "confirm": true,
+	"drop": true, "sasl": true, "regain": true,
+}
+
+// RedactInput returns a line that is safe to remember when the person has
+// chosen to keep their history with services. Everything after the command
+// word that takes a secret is replaced with [hidden], so "/msg NickServ
+// identify hunter2" becomes "/msg NickServ identify [hidden]". When no such
+// word is found the line is cut after its first word (or after the service
+// name in a /msg), because anything typed to a services bot may carry a secret.
+func RedactInput(target, text string) string {
+	f := strings.Fields(strings.TrimSpace(text))
+	if len(f) == 0 {
+		return ""
+	}
+	for i, w := range f {
+		if secretVerbs[strings.ToLower(strings.TrimPrefix(w, "/"))] {
+			if i == len(f)-1 {
+				return strings.Join(f, " ")
+			}
+			return strings.Join(f[:i+1], " ") + " [hidden]"
+		}
+	}
+	keep := 1
+	if strings.HasPrefix(f[0], "/") {
+		switch strings.ToLower(strings.TrimPrefix(f[0], "/")) {
+		case "msg", "m", "query", "q", "notice", "privmsg", "squery":
+			keep = 2
+		case "quote", "raw":
+			keep = 3
+		}
+	}
+	if len(f) <= keep {
+		return strings.Join(f, " ")
+	}
+	return strings.Join(f[:keep], " ") + " [hidden]"
+}
+
 func historyTarget(target string) string { return strings.ToLower(strings.TrimSpace(target)) }
 
 // AddInputHistory remembers a line the user sent in a window. It skips
 // credentials, empty and oversized lines, and a line identical to the previous
 // one, and keeps only the newest InputHistoryCap lines per window.
-func (s *DB) AddInputHistory(userID, networkID, target, text string) error {
+//
+// keepServices is the person's choice to remember lines typed to services such
+// as NickServ. Those lines are stored with their secrets replaced (RedactInput),
+// never as typed.
+func (s *DB) AddInputHistory(userID, networkID, target, text string, keepServices bool) error {
 	text = strings.TrimSpace(text)
 	t := historyTarget(target)
-	if text == "" || len(text) > maxInputLen || SensitiveInput(t, text) {
+	if text == "" || len(text) > maxInputLen {
 		return nil
+	}
+	if SensitiveInput(t, text) {
+		if !keepServices {
+			return nil
+		}
+		if text = RedactInput(t, text); text == "" {
+			return nil
+		}
 	}
 	tx, err := s.db.Begin()
 	if err != nil {

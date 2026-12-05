@@ -3,7 +3,7 @@ import { CMDS } from "../commands.js";
 import { useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { MAX_DIRECT_LINES, splitLines, commandLines, caretOnFirstLine, caretOnLastLine } from "../composer.js";
-import { navigate, pushEntry, mergeEntries, isSensitiveInput } from "../history.js";
+import { navigate, pushEntry, mergeEntries, isSensitiveInput, redactInput, rememberServices } from "../history.js";
 
 // ─── Input bar ────────────────────────────────────────────────────────────────
 export const SNIPPET_LANGS = [
@@ -65,9 +65,15 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
 
   const sendLine = v => {
     onSend(v);
-    if (winKey && !isSensitiveInput(target, v)) {
-      histRef.current[winKey] = pushEntry(histRef.current[winKey] || [], v);
-      API.addInputHistory(netId, target, v).catch(() => {});
+    if (winKey) {
+      const secret = isSensitiveInput(target, v);
+      if (!secret || rememberServices()) {
+        // A line for a services bot is hidden here, so a password never even
+        // reaches the history request.
+        const kept = secret ? redactInput(v) : v;
+        histRef.current[winKey] = pushEntry(histRef.current[winKey] || [], kept);
+        API.addInputHistory(netId, target, kept, secret).catch(() => {});
+      }
     }
   };
   const clearBox = () => {

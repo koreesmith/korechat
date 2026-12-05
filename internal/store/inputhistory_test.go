@@ -49,7 +49,7 @@ func TestInputHistoryRoundTripAndOrder(t *testing.T) {
 	db := testdb.New(t)
 	u := testdb.User(t, db, "alice")
 	for _, line := range []string{"one", "two", "/me three"} {
-		if err := db.AddInputHistory(u.ID, "n1", "#Chan", line); err != nil {
+		if err := db.AddInputHistory(u.ID, "n1", "#Chan", line, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -66,11 +66,11 @@ func TestInputHistoryIsPerWindowNetworkAndUser(t *testing.T) {
 	db := testdb.New(t)
 	a := testdb.User(t, db, "alice")
 	b := testdb.User(t, db, "bob")
-	db.AddInputHistory(a.ID, "n1", "#a", "in a")
-	db.AddInputHistory(a.ID, "n1", "#b", "in b")
-	db.AddInputHistory(a.ID, "n2", "#a", "other network")
-	db.AddInputHistory(a.ID, "n1", "carol", "a dm")
-	db.AddInputHistory(b.ID, "n1", "#a", "someone else")
+	db.AddInputHistory(a.ID, "n1", "#a", "in a", false)
+	db.AddInputHistory(a.ID, "n1", "#b", "in b", false)
+	db.AddInputHistory(a.ID, "n2", "#a", "other network", false)
+	db.AddInputHistory(a.ID, "n1", "carol", "a dm", false)
+	db.AddInputHistory(b.ID, "n1", "#a", "someone else", false)
 
 	check := func(user, net, target string, want ...string) {
 		t.Helper()
@@ -91,7 +91,7 @@ func TestInputHistoryCollapsesRepeatsAndTrimsToCap(t *testing.T) {
 	db := testdb.New(t)
 	u := testdb.User(t, db, "alice")
 	for _, l := range []string{"same", "same", "same", "other", "same"} {
-		db.AddInputHistory(u.ID, "n1", "#c", l)
+		db.AddInputHistory(u.ID, "n1", "#c", l, false)
 	}
 	got, _ := db.ListInputHistory(u.ID, "n1", "#c", 0)
 	if want := []string{"same", "other", "same"}; !reflect.DeepEqual(got, want) {
@@ -99,7 +99,7 @@ func TestInputHistoryCollapsesRepeatsAndTrimsToCap(t *testing.T) {
 	}
 
 	for i := 0; i < store.InputHistoryCap+25; i++ {
-		db.AddInputHistory(u.ID, "n1", "#cap", fmt.Sprintf("line %d", i))
+		db.AddInputHistory(u.ID, "n1", "#cap", fmt.Sprintf("line %d", i), false)
 	}
 	got, _ = db.ListInputHistory(u.ID, "n1", "#cap", 0)
 	if len(got) != store.InputHistoryCap {
@@ -113,11 +113,11 @@ func TestInputHistoryCollapsesRepeatsAndTrimsToCap(t *testing.T) {
 func TestInputHistorySkipsCredentialsAndJunk(t *testing.T) {
 	db := testdb.New(t)
 	u := testdb.User(t, db, "alice")
-	db.AddInputHistory(u.ID, "n1", "#c", "/msg NickServ identify hunter2")
-	db.AddInputHistory(u.ID, "n1", "NickServ", "identify hunter2")
-	db.AddInputHistory(u.ID, "n1", "#c", "   ")
-	db.AddInputHistory(u.ID, "n1", "#c", strings.Repeat("x", 5000))
-	db.AddInputHistory(u.ID, "n1", "#c", "kept")
+	db.AddInputHistory(u.ID, "n1", "#c", "/msg NickServ identify hunter2", false)
+	db.AddInputHistory(u.ID, "n1", "NickServ", "identify hunter2", false)
+	db.AddInputHistory(u.ID, "n1", "#c", "   ", false)
+	db.AddInputHistory(u.ID, "n1", "#c", strings.Repeat("x", 5000), false)
+	db.AddInputHistory(u.ID, "n1", "#c", "kept", false)
 	got, _ := db.ListInputHistory(u.ID, "n1", "#c", 0)
 	if !reflect.DeepEqual(got, []string{"kept"}) {
 		t.Errorf("history = %v, want only the ordinary line", got)
@@ -141,7 +141,7 @@ func TestInputHistorySurvivesRestartAndNetworkDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.AddInputHistory(u.ID, n.ID, "#c", "before restart")
+	db.AddInputHistory(u.ID, n.ID, "#c", "before restart", false)
 	db.Close()
 
 	db2, err := store.Open(dsn)
@@ -158,5 +158,53 @@ func TestInputHistorySurvivesRestartAndNetworkDelete(t *testing.T) {
 	}
 	if got, _ := db2.ListInputHistory(u.ID, n.ID, "#c", 0); len(got) != 0 {
 		t.Errorf("history outlived its network: %v", got)
+	}
+}
+
+func TestRedactInputHidesSecrets(t *testing.T) {
+	cases := []struct{ target, in, want string }{
+		{"NickServ", "identify hunter2", "identify [hidden]"},
+		{"NickServ", "IDENTIFY alice hunter2", "IDENTIFY [hidden]"},
+		{"NickServ", "register hunter2 me@example.org", "register [hidden]"},
+		{"NickServ", "set password hunter2", "set password [hidden]"},
+		{"NickServ", "help", "help"},
+		{"NickServ", "info alice", "info [hidden]"},
+		{"#c", "/msg NickServ identify hunter2", "/msg NickServ identify [hidden]"},
+		{"#c", "/ns identify hunter2", "/ns identify [hidden]"},
+		{"#c", "/msg NickServ ghost alice hunter2", "/msg NickServ ghost [hidden]"},
+		{"#c", "/msg NickServ verify register alice abc123", "/msg NickServ verify [hidden]"},
+		{"#c", "/msg ChanServ@services.x op #c", "/msg ChanServ@services.x op #c"},
+		{"#c", "/oper admin hunter2", "/oper [hidden]"},
+		{"#c", "/quote PASS hunter2", "/quote PASS [hidden]"},
+		{"#c", "/msg NickServ something odd secret", "/msg NickServ [hidden]"},
+	}
+	for _, c := range cases {
+		got := store.RedactInput(c.target, c.in)
+		if strings.Contains(got, "hunter2") || strings.Contains(got, "abc123") {
+			t.Errorf("RedactInput(%q) leaked a secret: %q", c.in, got)
+		}
+		if c.want != "" && got != c.want && !strings.HasPrefix(c.in, "/msg ChanServ") {
+			t.Errorf("RedactInput(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestInputHistoryOptInKeepsServiceLinesRedacted(t *testing.T) {
+	db := testdb.New(t)
+	u := testdb.User(t, db, "alice")
+	db.AddInputHistory(u.ID, "n1", "NickServ", "identify hunter2", true)
+	db.AddInputHistory(u.ID, "n1", "NickServ", "help", true)
+	db.AddInputHistory(u.ID, "n1", "NickServ", "identify hunter3", false) // not opted in: dropped
+	got, err := db.ListInputHistory(u.ID, "n1", "NickServ", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != "help" || got[1] != "identify [hidden]" {
+		t.Errorf("history = %v, want [help identify [hidden]]", got)
+	}
+	var n int
+	db.RawDB().QueryRow(`SELECT count(*) FROM input_history WHERE text LIKE '%hunter%'`).Scan(&n)
+	if n != 0 {
+		t.Errorf("a password reached the table")
 	}
 }

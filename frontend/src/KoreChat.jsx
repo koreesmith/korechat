@@ -383,7 +383,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
   // ── IRC line handler ────────────────────────────────────────────────────────
   // Uses refs so it never needs to be recreated when state changes
-  const handleLine = useCallback((...a) => handleIrcLineImpl({ isonRef, addSys, myNickRef, networksRef, channelsRef, dispatch, ensureChan, monitorUnsupportedRef, connections, motdBufRef, batchBufRef, defaultChansRef, replayDoneRef, loadChannelHistory, namesBufRef, loadServerHistory, notifPrefsRef, whoisBufRef, isMutedRef }, ...a), [addSys, ensureChan]); // stable — reads live data via refs
+  const handleLine = useCallback((...a) => handleIrcLineImpl({ isonRef, addSys, myNickRef, networksRef, channelsRef, dispatch, ensureChan, monitorUnsupportedRef, connections, motdBufRef, batchBufRef, defaultChansRef, replayDoneRef, loadChannelHistory, namesBufRef, loadServerHistory, notifPrefsRef, whoisBufRef, isMutedRef }, ...a), [addSys, ensureChan]); // stable, reads live data via refs
 
   // ── connect / disconnect ───────────────────────────────────────────────────
   const connectNetwork = useCallback((net) => {

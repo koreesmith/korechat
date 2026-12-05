@@ -2,6 +2,7 @@ import React from "react";
 import { THEMES, useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { Avatar, _avatarCache } from "./Avatar.jsx";
+import { rememberServices, setRememberServices } from "../history.js";
 import { pauseNote, pauseUntil } from "../notifyRules.js";
 import { externalAvatarsEnabled, setExternalAvatarsEnabled } from "../avatars.js";
 import { requestNotifPermission } from "../config.js";
@@ -42,6 +43,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
   // ── profile tab state ────────────────────────────────────────────────────
   const [profileTab,   setProfileTab]   = React.useState("avatar");
   const [extAvatars,   setExtAvatars]   = React.useState(externalAvatarsEnabled);
+  const [keepSvc,      setKeepSvc]      = React.useState(rememberServices);
   const [preview,      setPreview]      = React.useState(currentUser?.avatar_url || null);
   const [file,         setFile]         = React.useState(null);
   const [uploading,    setUploading]    = React.useState(false);
@@ -875,6 +877,23 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                             background:msgSize===k?T.accent:T.border,color:msgSize===k?T.bg:T.textDim}}>{k}</button>
                       ))}
                     </div>
+                  </div>
+                </div>
+                <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
+                  <div style={{...MONO,fontSize:14,fontWeight:700,color:T.textBright,marginBottom:4}}>Typing history</div>
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:16,marginTop:10}}>
+                    <div>
+                      <div style={{fontSize:14,color:T.text,fontWeight:500}}>Remember what I type to services</div>
+                      <div style={{fontSize:12,color:T.textFaint,marginTop:2,lineHeight:1.5}}>
+                        Lets the up arrow recall lines sent to NickServ and similar. Passwords and codes are never saved:
+                        <code> identify hunter2</code> is kept as <code>identify [hidden]</code>. Off by default.
+                      </div>
+                    </div>
+                    <button onClick={()=>{ setRememberServices(!keepSvc); setKeepSvc(!keepSvc); }}
+                      style={{...MONO,flexShrink:0,padding:"4px 14px",borderRadius:20,border:"none",cursor:"pointer",
+                        fontSize:12,fontWeight:700,background:keepSvc?T.green:T.border,color:keepSvc?"#fff":T.textFaint}}>
+                      {keepSvc?"ON":"OFF"}
+                    </button>
                   </div>
                 </div>
                 <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
