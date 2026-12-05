@@ -241,7 +241,14 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     const handler = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "F" || e.key === "f")) {
         e.preventDefault();
+        setSearchPreset("");
         setShowSearch(s => !s);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "M" || e.key === "m")) {
+        e.preventDefault();
+        setSearchPreset("mentions");
+        setShowSearch(true);
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
@@ -495,6 +502,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
   // ── Search results: open a conversation at a message ───────────────────────
   const [showSearch, setShowSearch] = useState(false);
+  const [searchPreset, setSearchPreset] = useState("");
   const [highlightId, setHighlightId] = useState("");
   const suppressBadgeRef = useRef(false);
   const goToResult = useCallback(async (e) => {
@@ -784,7 +792,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       )}
 
       {showSearch&&(
-        <SearchPanel networks={networks} networkOrder={networkOrder} myNick={myNick}
+        <SearchPanel key={searchPreset} preset={searchPreset} networks={networks} networkOrder={networkOrder} myNick={myNick}
           activeNet={activeNet} activeChan={activeChanName}
           onClose={()=>setShowSearch(false)} onOpen={goToResult}
           onOpenLogTools={()=>{ setShowSearch(false); setSettingsInitTab("browse"); setShowLogs(true); }}/>
@@ -951,7 +959,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         setSettingsInitTab={setSettingsInitTab}
         setShowLogs={setShowLogs}
         currentNick={currentNick}
-        onLogout={onLogout} onMarkAllRead={markAllRead}
+        onLogout={onLogout} onMarkAllRead={markAllRead} onMentions={()=>{ setSearchPreset("mentions"); setShowSearch(true); }}
         onAdmin={onAdmin}
       />}
 
@@ -966,7 +974,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden",minWidth:0}}>
 
 
-      <ChatHeader onSearch={()=>setShowSearch(true)} isMobile={isMobile} setSidebarOpen={setSidebarOpen} setShowLeftSidebar={setShowLeftSidebar} showLeftSidebar={showLeftSidebar} activeChanName={activeChanName} isStatusChan={isStatusChan} activeNetObj={activeNetObj} activeTopic={activeTopic} isConnected={isConnected} setShowUsersMobile={setShowUsersMobile} setShowUsers={setShowUsers} showUsersMobile={showUsersMobile} showUsers={showUsers} activeMembers={activeMembers} networkOrder={networkOrder}/>
+      <ChatHeader onSearch={()=>{ setSearchPreset(""); setShowSearch(true); }} isMobile={isMobile} setSidebarOpen={setSidebarOpen} setShowLeftSidebar={setShowLeftSidebar} showLeftSidebar={showLeftSidebar} activeChanName={activeChanName} isStatusChan={isStatusChan} activeNetObj={activeNetObj} activeTopic={activeTopic} isConnected={isConnected} setShowUsersMobile={setShowUsersMobile} setShowUsers={setShowUsers} showUsersMobile={showUsersMobile} showUsers={showUsers} activeMembers={activeMembers} networkOrder={networkOrder}/>
 
         {/* Messages + member list */}
         <div style={{flex:1,display:"flex",overflow:"hidden",position:"relative"}}>

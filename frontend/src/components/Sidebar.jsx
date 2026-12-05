@@ -32,7 +32,7 @@ export function Sidebar(props) {
     chanManualOrder, starred, ensureChan, draggingNetId, dragOverNetId, setDragOverNetId,
     setDraggingNetId, setCtxMenu, setNetSettings, presence, setChanCtxMenu, setDmCtxMenu,
     draggingChan, dragOverChan, setDraggingChan, setDragOverChan, setChanManualOrder,
-    connections, me, onMarkAllRead, setSettingsInitTab, setShowLogs, currentNick, onLogout, onAdmin,
+    connections, me, onMarkAllRead, onMentions, setSettingsInitTab, setShowLogs, currentNick, onLogout, onAdmin,
   } = props;
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -123,6 +123,7 @@ export function Sidebar(props) {
             <div style={{position:"absolute",right:8,bottom:"calc(100% + 4px)",zIndex:6,minWidth:170,
               background:T.bgPanel,border:`1px solid ${T.borderMid}`,borderRadius:8,padding:4,
               boxShadow:"0 6px 24px #00000070"}}>
+              <MenuRow T={T} label="Mentions" onClick={()=>{setMenuOpen(false);onMentions();}}/>
               <MenuRow T={T} label="Mark everything as read" onClick={()=>{setMenuOpen(false);onMarkAllRead();}}/>
               <MenuRow T={T} label="Settings" onClick={()=>openSettings("browse")}/>
               {me?.role==="admin"&&<MenuRow T={T} label="Admin panel" onClick={()=>{setMenuOpen(false);onAdmin();}}/>}
