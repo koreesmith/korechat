@@ -331,7 +331,8 @@ func (e *Entry) replayMsgID() string {
 }
 
 // ReplayLines returns reconstructed raw IRC lines for the given channel,
-// in chronological order (oldest first), for messages with timestamp < before.
+// in chronological order (oldest first), for messages with timestamp <= before
+// (inclusive, so a line sharing the oldest buffered timestamp is not lost).
 // Used by the BNC to fill ring-buffer gaps during subscriber replay.
 func (l *Logger) ReplayLines(userID, networkID, channel string, before time.Time, limit int) ([]string, error) {
 	if limit <= 0 || limit > 2000 {
