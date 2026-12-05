@@ -185,13 +185,12 @@ func main() {
 	})
 
 	// ── WebSocket (auth read from cookie before upgrade) ─────────────────────
-	r.Get(cfg.WSPath, func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := auth.ClaimsFromRequest(r, cfg.JWTSecret); !ok {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		wsServer.ServeHTTP(w, r)
-	})
+	// The gate also checks that a network named in the request is the
+	// caller's own; ids are sequential so they cannot be treated as secret.
+	r.Get(cfg.WSPath, ws.Gate(cfg.JWTSecret, func(userID, networkID string) bool {
+		_, err := db.GetNetwork(userID, networkID)
+		return err == nil
+	}, wsServer).ServeHTTP)
 
 	log.Printf("Listening on %s", cfg.HTTPAddr)
 	if err := http.ListenAndServe(cfg.HTTPAddr, r); err != nil {
