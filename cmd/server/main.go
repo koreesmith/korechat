@@ -126,6 +126,9 @@ func main() {
 			r.Post("/{id}/input-history", api.AddInputHistory)
 		})
 
+		// ── Conversation history (keyset pagination) ──────────────────────────
+		r.Get("/api/v1/history", api.GetHistory)
+
 		// ── Logging routes ────────────────────────────────────────────────────
 		r.Route("/api/v1/logs", func(r chi.Router) {
 			r.Get("/", api.QueryLogs)

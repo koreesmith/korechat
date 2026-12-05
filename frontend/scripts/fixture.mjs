@@ -37,6 +37,15 @@ const plan = {
   n3: { channels: [], dms: [], live: [] },
 };
 
+// Older history the server holds for #ameth on the first network. It is
+// served in pages by cursor, like the real endpoint.
+const ARCHIVE = Array.from({ length: 350 }, (_, i) => ({
+  id: i + 1, type: "PRIVMSG", nick: "carol", text: `archive line ${i}`,
+  timestamp: new Date(Date.now() - (3 * 86400000) + i * 60000).toISOString(),
+  msgid: `arch${i}`, cursor: String(i),
+}));
+export const historyRequests = [];
+
 // Input history as the server keeps it, seeded with an earlier session.
 const history = { "n1|#ameth": ["last thing I typed", "an older line"] };
 export const historyPosts = [];
@@ -57,6 +66,19 @@ export async function installFixture(page, { authed = true, theme = "dark" } = {
       }
       const k = `${hm[1]}|${(url.searchParams.get("target") || "").toLowerCase()}`;
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(history[k] || []) });
+    }
+    if (path === "/history") {
+      const q = url.searchParams;
+      historyRequests.push(Object.fromEntries(q));
+      const wanted = q.get("network_id") === "n1" && (q.get("channel") || "").toLowerCase() === "#ameth" && q.get("kind") !== "membership";
+      const end = q.get("before") ? Number(q.get("before")) : ARCHIVE.length;
+      const limit = Number(q.get("limit") || 100);
+      const start = wanted ? Math.max(0, end - limit) : 0;
+      const entries = wanted ? ARCHIVE.slice(start, end) : [];
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+        entries, has_older: wanted && start > 0, has_newer: false,
+        older_cursor: entries.length ? entries[0].cursor : "", newer_cursor: entries.length ? entries[entries.length - 1].cursor : "",
+      }) });
     }
     const json = (body, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });

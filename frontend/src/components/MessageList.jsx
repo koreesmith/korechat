@@ -4,7 +4,7 @@ import { MONO } from "../helpers.jsx";
 
 export function MessageList(props) {
   const T = useTheme();
-  const { msgsRef, activeMsgs, activeChanName, isStatusChan, loadingChans, activeMsgKey, currentNick, setMsgNickMenu, activeNet, onMediaLoad, bottomRef } = props;
+  const { loadingOlder, reachedStart, msgsRef, activeMsgs, activeChanName, isStatusChan, loadingChans, activeMsgKey, currentNick, setMsgNickMenu, activeNet, onMediaLoad, bottomRef } = props;
 return (
     <>
           <div ref={msgsRef} style={{flex:1,overflowY:"auto",padding:"8px 0"}}>
@@ -13,6 +13,16 @@ return (
                 {isStatusChan?"Waiting for server messages…":
                  loadingChans[activeMsgKey]?"Loading history…":
                  `No messages yet in ${activeChanName}`}
+              </div>
+            )}
+            {loadingOlder&&(
+              <div style={{...MONO,padding:"10px 0",textAlign:"center",color:T.textFaint,fontSize:13}}>
+                Loading older messages…
+              </div>
+            )}
+            {!loadingOlder&&reachedStart&&activeMsgs.length>0&&(
+              <div style={{...MONO,padding:"14px 0 6px",textAlign:"center",color:T.textFaint,fontSize:13}}>
+                This is the start of the saved history
               </div>
             )}
             {(()=>{
