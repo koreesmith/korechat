@@ -128,3 +128,28 @@ func TestParseIRCLineTable(t *testing.T) {
 		}
 	}
 }
+
+func TestInsertWritesMsgIDAndTarget(t *testing.T) {
+	e := parseIRCLine("@msgid=abc123;time=2026-04-18T10:00:00Z :bob!b@h PRIVMSG alice :psst", "net1", "Net")
+	if e == nil {
+		t.Fatal("line not parsed")
+	}
+	e.UserID = "u1"
+	e.resolveTarget("alice")
+
+	args := e.insertArgs()
+	if n := strings.Count(insertSQL, "$"); n != len(args) {
+		t.Fatalf("statement has %d placeholders for %d arguments", n, len(args))
+	}
+	for _, col := range []string{"msgid", "target"} {
+		if !strings.Contains(insertSQL, col) {
+			t.Errorf("insert does not write %s", col)
+		}
+	}
+	if args[8] != "abc123" || args[9] != "bob" {
+		t.Errorf("msgid/target arguments = %v / %v, want abc123 / bob", args[8], args[9])
+	}
+	if !strings.Contains(insertSQL, "ON CONFLICT DO NOTHING") {
+		t.Error("a bare ON CONFLICT is needed so the msgid index also dedups")
+	}
+}
