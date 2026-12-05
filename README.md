@@ -87,7 +87,9 @@ korechat/
 ├── frontend/
 │   ├── src/                        : React single-page app (Vite)
 │   │   ├── App.jsx, main.jsx       : root component and mount
-│   │   ├── KoreChat.jsx            : the chat screen (sidebar, messages, state wiring)
+│   │   ├── KoreChat.jsx            : the chat screen: state and wiring
+│   │   ├── ircHandler.js, sendHandler.js : incoming IRC lines, and typed commands and messages
+│   │   ├── chatHistory.js, uploads.js    : history loading, photo and code uploads
 │   │   ├── state.js                : reducer and message de-duplication
 │   │   ├── api.js, ws.js, irc.js   : REST client, websocket client, IRC line parser
 │   │   ├── theme.jsx, helpers.jsx  : themes, text rendering helpers
