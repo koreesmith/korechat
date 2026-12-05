@@ -1,4 +1,6 @@
+import { Fragment } from "react";
 import { SnippetBlock } from "./components/Messages.jsx";
+import { cssFor, hasFormat, parseFormat } from "./ircFormat.js";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 export function fmtTime(iso) {
@@ -11,16 +13,22 @@ export function nickColor(nick) {
   for (let i = 0; i < nick.length; i++) h = (h * 31 + nick.charCodeAt(i)) & 0x7fffffff;
   return p[h % p.length];
 }
+// Messages with IRC formatting codes (bold, italic, underline, strike, monospace,
+// colour) are split into styled runs; links and mentions work inside each run.
 export function renderText(text, myNick, T, onLinkClick, onImgLoad, onImgClick) {
+  if (!text) return "";
+  if (!hasFormat(text)) return renderPlain(text, myNick, T, onLinkClick, onImgLoad, onImgClick);
+  return parseFormat(text).map((run, i) => {
+    const inner = renderPlain(run.text, myNick, T, onLinkClick, onImgLoad, onImgClick);
+    const css = cssFor(run.style);
+    return Object.keys(css).length ? <span key={i} style={css}>{inner}</span> : <Fragment key={i}>{inner}</Fragment>;
+  });
+}
+
+function renderPlain(text, myNick, T, onLinkClick, onImgLoad, onImgClick) {
   if (!text) return "";
   const accent  = T?.accent || "#7eb8f7";
   const red     = T?.red    || "#f7a07e";
-  // Strip IRC formatting control characters before rendering:
-  // \x03 = color (optional fg,bg digits follow), \x02 bold, \x1D italic,
-  // \x1F underline, \x16 reverse, \x11 monospace, \x0F reset
-  text = text
-    .replace(/\x03(\d{1,2}(,\d{1,2})?)?/g, "")
-    .replace(/[\x02\x1D\x1F\x16\x11\x0F]/g, "");
   const URL_RE     = /(https?:\/\/[^\s<>"]+)/g;
   const IMAGE_RE   = /\.(jpe?g|png|gif|webp)(\?[^\s]*)?$/i;
   const SNIPPET_RE = /\/snippets\/[a-zA-Z0-9_-]+/;

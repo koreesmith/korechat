@@ -192,6 +192,7 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
         M(day(1, 8, 56), "koree", "yep, all good here");
         send(`@time=${day(1, 8, 57)} :koree!k@h PRIVMSG #ameth :\x01ACTION waves at the room\x01`);
         M(day(1, 8, 58), "sig11", "see https://example.org/a/very/long/link/that/should/not/break/the/layout/of/the/message/area/on/a/small/phone/screen?with=query&and=more");
+        M(day(1, 9, 5), "bob", "formatting: \x02bold words\x02 and \x1Ditalic words\x1D and \x034red words\x03 done");
       }
       p.dms.forEach((d, i) => {
         send(`@time=${t(90 - i)} :${d}!d@h PRIVMSG koree :hello from ${d}`);
