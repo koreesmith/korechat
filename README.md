@@ -103,7 +103,7 @@ korechat/
 make test
 ```
 
-Runs `go vet` equivalents through `go test -race`. The bouncer tests drive the real connection code against an in-process fake IRC server (`internal/bnc/fakeircd_test.go`) with profiles modelled on Ergo, ircd-seven (Libera) and a bare RFC 1459 server. CI runs the same on pushes to `main` and version branches and on pull requests. Postgres migrations and the browser app are not covered by automated tests.
+Runs the suite with `go test -race`; tests that need Postgres are skipped unless `TEST_DATABASE_URL` is set. `make test-db` runs everything, including migrations, logging, replay and the network store, against a throwaway Postgres in Docker. The bouncer tests drive the real connection code against an in-process fake IRC server (`internal/bnc/fakeircd_test.go`) with profiles modelled on Ergo, ircd-seven (Libera) and a bare RFC 1459 server. CI runs the same on pushes to `main` and version branches and on pull requests. The browser app is not covered by automated tests.
 
 ## Environment Variables
 

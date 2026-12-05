@@ -177,6 +177,7 @@ type QueryParams struct {
 	Ascending      bool // if true, return oldest-first (for history display)
 	ServerOnly     bool // if true, return only entries with channel="" (server/DM NOTICEs)
 	MembershipOnly bool // if true, filter for JOIN/PART/QUIT/KICK/MODE only
+	ChatOnly       bool // if true, only PRIVMSG and NOTICE (the lines replay can rebuild)
 }
 
 type QueryResult struct {
@@ -331,7 +332,8 @@ func (e *Entry) replayMsgID() string {
 }
 
 // ReplayLines returns reconstructed raw IRC lines for the given channel,
-// in chronological order (oldest first), for messages with timestamp < before.
+// in chronological order (oldest first), for messages with timestamp <= before
+// (inclusive, so a line sharing the oldest buffered timestamp is not lost).
 // Used by the BNC to fill ring-buffer gaps during subscriber replay.
 func (l *Logger) ReplayLines(userID, networkID, channel string, before time.Time, limit int) ([]string, error) {
 	if limit <= 0 || limit > 2000 {
@@ -345,6 +347,10 @@ func (l *Logger) ReplayLines(userID, networkID, channel string, before time.Time
 		DateTo:    before,
 		Limit:     limit,
 		Ascending: false,
+		// Only rows that can be rebuilt into lines. Without this the limit
+		// also counted JOIN/PART/MODE rows, which were then discarded, so
+		// every membership event shrank the history that came back (KC-73).
+		ChatOnly: true,
 	})
 	if err != nil {
 		return nil, err
@@ -625,6 +631,9 @@ func (l *Logger) buildWhere(userID string, p QueryParams) (string, []interface{}
 	}
 	if p.MembershipOnly {
 		conds = append(conds, "type IN ('JOIN','PART','QUIT','KICK','MODE')")
+	}
+	if p.ChatOnly {
+		conds = append(conds, "type IN ('PRIVMSG','NOTICE')")
 	}
 	if !p.DateFrom.IsZero() {
 		add("timestamp >= $%d", p.DateFrom)
