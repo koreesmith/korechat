@@ -4,13 +4,12 @@ import { clonesProblem, numericText } from "../src/serverCommands.js";
 import { CMDS } from "../src/commands.js";
 
 test("/clones takes a number of sessions or a nick, and optionally a server", () => {
-  for (const ok of [["2"], ["Loser"], ["3", "hub.test.com"], ["bob", "irc.ameth.org"], ["sig11"], ["a[b]_c"], ["100000"], ["1"]]) {
+  for (const ok of [["2"], ["Loser"], ["3", "hub.test.com"], ["bob", "irc.ameth.org"], ["sig11"], [], ["a[b]_c"], ["100000"], ["1"]]) {
     assert.equal(clonesProblem(ok), "", JSON.stringify(ok));
   }
 });
 
 test("/clones says what is wrong rather than sending something odd", () => {
-  assert.match(clonesProblem([]), /^Usage: \/clones/);
   assert.match(clonesProblem(["1", "2", "3"]), /^Usage: \/clones/);
   assert.match(clonesProblem(["0"]), /between 1 and 100000/);
   assert.match(clonesProblem(["100001"]), /between 1 and 100000/);

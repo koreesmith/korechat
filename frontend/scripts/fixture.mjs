@@ -271,7 +271,10 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
         const cm = line.match(/^(CLONES|PLAINUSERS)\b/i);
         if (cm) {
           sentCommands.push(line);
-          if (cm[1].toUpperCase() === "CLONES") {
+          if (cm[1].toUpperCase() === "CLONES" && /^CLONES\s*$/i.test(line)) {
+            send(`:irc.test NOTICE koree :*** Help on /clones ***`);
+            send(`:irc.test NOTICE koree :CLONES <min-num-of-sessions|nickname> [server]`);
+          } else if (cm[1].toUpperCase() === "CLONES") {
             for (const [n, host, ip] of [["sig11", "helmsley.irccloud.com", "5.254.36.58"], ["sig11", "hampstead.irccloud.com", "5.254.36.61"]]) {
               send(`:irc.test 379 koree ${n} :is using modes +iwxz`);
               send(`:irc.test 378 koree ${n} :is connecting from *@${host} ${ip}`);
