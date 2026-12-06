@@ -123,3 +123,59 @@ func TestLDAPRecheckIntervalIsReadAndChecked(t *testing.T) {
 		}
 	}
 }
+
+func TestSavedSettingsFillInWhatTheEnvironmentLeavesOpenAndNeverOverrideIt(t *testing.T) {
+	for _, k := range []string{"LDAP_URL", "LDAP_BIND_DN", "LDAP_BIND_PASSWORD", "LDAP_USER_BASE", "LDAP_USER_FILTER",
+		"LDAP_USERNAME_ATTR", "LDAP_DISPLAY_NAME_ATTR", "LDAP_ALLOW_FILTER", "LDAP_ADMIN_FILTER", "LDAP_GROUP_BASE",
+		"LDAP_STARTTLS", "LDAP_RECHECK_INTERVAL"} {
+		t.Setenv(k, "")
+	}
+	no, thirty := false, 1800
+	saved := LDAPSaved{
+		URL: " ldaps://saved.example.org ", BindDN: "cn=saved", UserBase: "ou=saved", UserFilter: "(mail={username})",
+		AdminFilter: "(cn=admins)", StartTLS: &no, RecheckSecond: &thirty,
+	}
+
+	// Nothing set in the environment: the saved values apply (trimmed), the
+	// rest keep the loader's defaults, and the password is the saved one.
+	env := Load().LDAP
+	if len(env.Locked) != 0 {
+		t.Fatalf("locked with an empty environment: %v", env.Locked)
+	}
+	got := MergeLDAP(env, saved, "saved-pw")
+	if got.URL != "ldaps://saved.example.org" || got.BindDN != "cn=saved" || got.UserBase != "ou=saved" ||
+		got.UserFilter != "(mail={username})" || got.AdminFilter != "(cn=admins)" || got.BindPassword != "saved-pw" {
+		t.Errorf("saved values not applied: %+v", got)
+	}
+	if got.UsernameAttr != "uid" || got.DisplayAttr != "cn" || got.StartTLS || got.RecheckEvery != 30*time.Minute {
+		t.Errorf("defaults or typed values wrong: %+v", got)
+	}
+
+	// Anything set in the environment wins and is reported as locked.
+	t.Setenv("LDAP_URL", "ldaps://env.example.org")
+	t.Setenv("LDAP_BIND_PASSWORD", "env-pw")
+	t.Setenv("LDAP_STARTTLS", "true")
+	t.Setenv("LDAP_RECHECK_INTERVAL", "2h")
+	env = Load().LDAP
+	for _, f := range []string{"url", "bind_password", "starttls", "recheck_seconds"} {
+		if !env.Locked[f] {
+			t.Errorf("%s should be locked", f)
+		}
+	}
+	if env.Locked["bind_dn"] || env.Locked["user_base"] {
+		t.Errorf("settings left open were reported as locked: %v", env.Locked)
+	}
+	got = MergeLDAP(env, saved, "saved-pw")
+	if got.URL != "ldaps://env.example.org" || got.BindPassword != "env-pw" || !got.StartTLS || got.RecheckEvery != 2*time.Hour {
+		t.Errorf("the environment did not win: %+v", got)
+	}
+	if got.BindDN != "cn=saved" || got.UserBase != "ou=saved" {
+		t.Errorf("open settings did not take the saved value: %+v", got)
+	}
+
+	// The two safety settings cannot be saved at all.
+	t.Setenv("LDAP_ALLOW_PLAINTEXT", "")
+	if MergeLDAP(Load().LDAP, saved, "").AllowPlaintext {
+		t.Error("plaintext got switched on without the environment asking for it")
+	}
+}

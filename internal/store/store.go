@@ -454,6 +454,18 @@ func (s *DB) migrate() error {
 		}
 	}
 
+	// v27: settings an administrator changes from the admin panel (the
+	// directory settings so far). One row per setting; secrets are sealed
+	// before they get here.
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS app_settings (
+		key        TEXT PRIMARY KEY,
+		value      TEXT NOT NULL,
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_by TEXT NOT NULL DEFAULT ''
+	)`); err != nil {
+		return fmt.Errorf("migrate v27 (app_settings): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }

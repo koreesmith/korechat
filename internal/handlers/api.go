@@ -2,6 +2,7 @@
 package handlers
 
 import (
+	"sync"
 	"archive/zip"
 	"crypto/rand"
 	"encoding/csv"
@@ -21,10 +22,12 @@ import (
 
 	"github.com/koree/korechat/internal/auth"
 	"github.com/koree/korechat/internal/bnc"
+	"github.com/koree/korechat/internal/config"
 	"github.com/koree/korechat/internal/hub"
 	"github.com/koree/korechat/internal/logging"
 	"github.com/koree/korechat/internal/networks"
 	"github.com/koree/korechat/internal/preview"
+	"github.com/koree/korechat/internal/secrets"
 	"github.com/koree/korechat/internal/store"
 	"github.com/koree/korechat/internal/users"
 )
@@ -41,12 +44,17 @@ type API struct {
 	uploadDir  string
 	snippetDir string
 	preview    *preview.Fetcher
-	dir        Directory       // nil unless LDAP sign-in is configured
+	dir        Directory       // nil unless LDAP sign-in is configured; use directory()
+	dirMu      sync.RWMutex
 	limiter    *attemptLimiter // failed directory sign-ins
 	sessions   *auth.SessionCache
 	hooks      SessionHooks
 	recheck    recheckState
 	recheckEvery time.Duration
+	recheckMu    sync.Mutex
+	recheckKick  chan struct{}
+	ldapEnv      config.LDAP    // the settings the environment gave at start
+	box          *secrets.Box   // seals the saved lookup password
 }
 
 func NewAPI(h *hub.Hub, s *store.DB, bm *bnc.Manager, logger *logging.Logger, jwtSecret, serverName, avatarDir, uploadDir, snippetDir string) *API {
@@ -63,6 +71,7 @@ func NewAPI(h *hub.Hub, s *store.DB, bm *bnc.Manager, logger *logging.Logger, jw
 		snippetDir: snippetDir,
 		preview:    preview.NewFetcher(),
 		limiter:    newAttemptLimiter(8, 10*time.Minute),
+		recheckKick: make(chan struct{}, 1),
 	}
 }
 

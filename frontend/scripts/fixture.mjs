@@ -66,6 +66,7 @@ const savedList = [];
 export const markerPuts = [];
 export const markAllCalls = [];
 export const recheckCalls = [];
+export const ldapSettingsCalls = [];
 export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -176,6 +177,21 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
     ]);
     if (path === "/admin/ldap") return json({ enabled: true, url: "ldaps://ldap.example.org:636", tls: "ldaps", bind_dn: "cn=reader,dc=example,dc=org",
       user_base: "ou=people,dc=example,dc=org", user_filter: "(uid={username})", username_attr: "uid", allow_filter: "", admin_filter: "(memberOf=cn=admins,dc=example,dc=org)", recheck_seconds: 3600, last_recheck: null });
+    if (path === "/admin/ldap/settings") {
+      const m = route.request().method();
+      if (m !== "GET") ldapSettingsCalls.push({ method: m, body: route.request().postDataJSON?.() ?? null });
+      return json({ enabled: true, url: "ldaps://ldap.example.org:636", bind_dn: "cn=reader,dc=example,dc=org", user_base: "ou=people,dc=example,dc=org",
+        user_filter: "(uid={username})", username_attr: "uid", display_attr: "cn", allow_filter: "", admin_filter: "(memberOf=cn=admins,dc=example,dc=org)",
+        group_base: "", starttls: true, recheck_seconds: 3600, locked: { user_filter: true }, bind_password_set: true, bind_password_from: "saved",
+        can_save_password: true, has_saved_settings: true, saved_by: "koree" });
+    }
+    if (path === "/admin/ldap/settings/test") {
+      const b = route.request().postDataJSON();
+      ldapSettingsCalls.push({ method: "TEST", body: b });
+      return json(b.username === "carol"
+        ? { connected: true, bound: true, found: true, dn: "uid=carol,ou=people,dc=example,dc=org", admin: false }
+        : { connected: true, bound: true });
+    }
     if (path === "/admin/ldap/recheck") {
       recheckCalls.push(route.request().url());
       const force = route.request().url().includes("force=1");

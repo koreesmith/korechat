@@ -24,7 +24,43 @@ type Directory interface {
 }
 
 // SetDirectory turns on directory sign-in. Call it once at start.
-func (a *API) SetDirectory(d Directory) { a.dir = d }
+func (a *API) SetDirectory(d Directory) {
+	a.dirMu.Lock()
+	a.dir = d
+	a.dirMu.Unlock()
+}
+
+// directory returns the directory now in use. It is never nil: with none
+// configured it answers as a directory that knows nobody, so a setting changed
+// from the admin panel while a request is running cannot cause a crash.
+func (a *API) directory() Directory {
+	a.dirMu.RLock()
+	d := a.dir
+	a.dirMu.RUnlock()
+	if d == nil {
+		return offDirectory{}
+	}
+	return d
+}
+
+// DirectoryEnabled reports whether directory sign-in is on right now.
+func (a *API) DirectoryEnabled() bool { return a.hasDirectory() }
+
+func (a *API) hasDirectory() bool {
+	a.dirMu.RLock()
+	defer a.dirMu.RUnlock()
+	return a.dir != nil
+}
+
+type offDirectory struct{}
+
+func (offDirectory) Authenticate(context.Context, string, string) (*ldapauth.Identity, error) {
+	return nil, ldapauth.ErrInvalidCredentials
+}
+func (offDirectory) Test(context.Context, string) *ldapauth.TestResult {
+	return &ldapauth.TestResult{Error: "directory sign-in is not configured"}
+}
+func (offDirectory) Describe() ldapauth.Info { return ldapauth.Info{} }
 
 // attemptLimiter slows down guessing: a name and address that fail too often
 // are refused for a while, without asking the directory again.
@@ -93,7 +129,7 @@ func loginKey(r *http.Request, username string) string {
 
 // signInDirectory handles a login for anyone who is not a local account.
 func (a *API) signInDirectory(w http.ResponseWriter, r *http.Request, typed, password string) {
-	if a.dir == nil {
+	if !a.hasDirectory() {
 		writeErr(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
@@ -102,7 +138,7 @@ func (a *API) signInDirectory(w http.ResponseWriter, r *http.Request, typed, pas
 		writeErr(w, http.StatusTooManyRequests, "too many failed attempts, try again in a few minutes")
 		return
 	}
-	id, err := a.dir.Authenticate(r.Context(), typed, password)
+	id, err := a.directory().Authenticate(r.Context(), typed, password)
 	switch {
 	case errors.Is(err, ldapauth.ErrUnavailable):
 		// The cause can name servers and accounts; it goes to the log only.
@@ -196,14 +232,14 @@ func (a *API) verifyPassword(r *http.Request, u *users.User, password string) (o
 	if !u.FromDirectory() {
 		return u.CheckPassword(password), http.StatusForbidden
 	}
-	if a.dir == nil {
+	if !a.hasDirectory() {
 		return false, http.StatusServiceUnavailable
 	}
 	key := loginKey(r, u.Username)
 	if !a.limiter.Allow(key) {
 		return false, http.StatusTooManyRequests
 	}
-	_, err := a.dir.Authenticate(r.Context(), u.Username, password)
+	_, err := a.directory().Authenticate(r.Context(), u.Username, password)
 	switch {
 	case err == nil:
 		a.limiter.Reset(key)
@@ -220,7 +256,7 @@ func (a *API) verifyPassword(r *http.Request, u *users.User, password string) (o
 
 // AdminLDAPStatus GET /api/v1/admin/ldap
 func (a *API) AdminLDAPStatus(w http.ResponseWriter, r *http.Request) {
-	if a.dir == nil {
+	if !a.hasDirectory() {
 		writeJSON(w, http.StatusOK, ldapauth.Info{Enabled: false})
 		return
 	}
@@ -228,12 +264,12 @@ func (a *API) AdminLDAPStatus(w http.ResponseWriter, r *http.Request) {
 		ldapauth.Info
 		RecheckSeconds int            `json:"recheck_seconds"` // 0 means never
 		LastRecheck    *RecheckReport `json:"last_recheck"`
-	}{a.dir.Describe(), int(a.recheckEvery.Seconds()), a.lastRecheck()})
+	}{a.directory().Describe(), int(a.recheckInterval().Seconds()), a.lastRecheck()})
 }
 
 // AdminLDAPTest POST /api/v1/admin/ldap/test  {username?}
 func (a *API) AdminLDAPTest(w http.ResponseWriter, r *http.Request) {
-	if a.dir == nil {
+	if !a.hasDirectory() {
 		writeErr(w, http.StatusConflict, "directory sign-in is not configured")
 		return
 	}
@@ -243,5 +279,5 @@ func (a *API) AdminLDAPTest(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body)
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	writeJSON(w, http.StatusOK, a.dir.Test(ctx, strings.TrimSpace(body.Username)))
+	writeJSON(w, http.StatusOK, a.directory().Test(ctx, strings.TrimSpace(body.Username)))
 }

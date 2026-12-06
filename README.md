@@ -166,6 +166,7 @@ It loads your `pg_dump` into a throwaway Postgres, upgrades it with the current 
 | `LDAP_GROUP_BASE` | `LDAP_USER_BASE` | Where `LDAP_ALLOW_FILTER` and `LDAP_ADMIN_FILTER` search |
 | `LDAP_STARTTLS` | `true` | Upgrade an `ldap://` connection to TLS before any password is sent |
 | `LDAP_CA_FILE` | none | PEM file with an extra certificate authority to trust for the directory |
+| `SETTINGS_KEY` | none | 32 random bytes (`openssl rand -hex 32`) that seal the directory lookup password when it is saved from the admin panel. Without it everything else can still be saved there, but not the password. Keep it out of backups of the database |
 | `LDAP_RECHECK_INTERVAL` | `1h` | How often people who sign in with the directory are confirmed again (`30m`, `2h`; `0` turns it off). See [Sign in with LDAP](#sign-in-with-ldap) |
 | `LDAP_ALLOW_PLAINTEXT` | `false` | Allow `ldap://` with no TLS at all. For testing on a trusted network only |
 
@@ -173,7 +174,14 @@ It loads your `pg_dump` into a throwaway Postgres, upgrades it with the current 
 
 People can sign in with their directory account. Local accounts keep working beside it.
 
-Set at least `LDAP_URL` and `LDAP_USER_BASE` in `.env` and restart. The server checks the settings at start and refuses to run with ones that cannot work (for example plain `ldap://` with no TLS).
+You can set this up two ways, and mix them:
+
+- **In the admin panel.** Admin panel, Directory sign-in, "Set up directory sign-in" (or "Edit settings"). "Test these settings" tries what is typed (and can look up a person) without saving; "Save" applies it at once, no restart. To save the lookup password here, set `SETTINGS_KEY` first; it is stored sealed (AES-256-GCM) and is never shown or returned again. Leave the password blank to keep the saved one.
+- **In `.env`** (below). Anything set in the environment wins: that field shows as "set by the environment" and cannot be changed in the panel, so a setting you fixed in the deployment cannot be overridden from a browser. "Remove saved settings" forgets what was saved in the panel and goes back to the environment.
+
+Plain `ldap://` with no TLS (`LDAP_ALLOW_PLAINTEXT`) and an extra certificate authority (`LDAP_CA_FILE`) can only be set in the environment. Settings that cannot work (for example plain `ldap://` with no TLS, or a filter without `{username}`) are refused with a message, both on Save and at start. Changes are logged by name (never values or passwords) with who made them.
+
+To set up with `.env`, set at least `LDAP_URL` and `LDAP_USER_BASE` and restart.
 
 ```
 LDAP_URL=ldaps://ldap.example.org:636
@@ -227,7 +235,9 @@ To try this against a throwaway directory, run `make test-ldap`.
 | `GET` | `/api/v1/unread` | Windows with unread lines, from synced read markers |
 | `PUT` | `/api/v1/read-markers` | Mark a window read up to a time |
 | `POST` | `/api/v1/read-markers/all` | Mark every window read |
-| `GET` | `/api/v1/admin/ldap` | Directory sign-in settings, without secrets (admin) |
+| `GET` | `/api/v1/admin/ldap` | Directory sign-in settings in force, without secrets (admin) |
+| `GET` `PUT` `DELETE` | `/api/v1/admin/ldap/settings` | Read, save, or remove the settings saved from the admin panel; the password is never returned (admin) |
+| `POST` | `/api/v1/admin/ldap/settings/test` | Try settings from the request body without saving them (admin) |
 | `POST` | `/api/v1/admin/ldap/recheck` | Confirm every directory account now; `?force=1` skips the safety stop (admin) |
 | `POST` | `/api/v1/admin/ldap/test` | Check the directory connection, and optionally look up a username (admin) |
 | `GET` `POST` `DELETE` | `/api/v1/saved` | Saved messages and their reminders (`POST` saves or changes a reminder, `DELETE /saved/{id}` removes) |
