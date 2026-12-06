@@ -61,6 +61,7 @@ type API struct {
 	recheckKick  chan struct{}
 	ldapEnv      config.LDAP    // the settings the environment gave at start
 	box          *secrets.Box   // seals the saved lookup password
+	passkeys     *passkeyState  // nil unless PUBLIC_URL is set up for passkeys
 }
 
 func NewAPI(h *hub.Hub, s *store.DB, bm *bnc.Manager, logger *logging.Logger, jwtSecret, serverName, avatarDir, uploadDir, snippetDir string) *API {

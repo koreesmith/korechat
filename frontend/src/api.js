@@ -106,3 +106,26 @@ export const AvatarShareAPI = {
     return r.json();
   },
 };
+
+// ─── Passkeys ─────────────────────────────────────────────────────────────────
+const pkJSON = async (method, path, body) => {
+  const r = await fetch(`${API_BASE}${path}`, {
+    method, credentials: "include",
+    ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  let data = null;
+  try { data = await r.json(); } catch { /* no body */ }
+  if (!r.ok) { const e = new Error((data && data.error) || `request failed (${r.status})`); e.status = r.status; throw e; }
+  return data;
+};
+
+export const PasskeyAPI = {
+  available:     () => fetch(`${API_BASE}/auth/passkeys/config`).then(r => r.ok ? r.json() : { available: false }).then(d => !!d.available).catch(() => false),
+  loginBegin:    () => pkJSON("POST", "/auth/passkeys/login/begin"),
+  loginFinish:   (session, answer) => pkJSON("POST", `/auth/passkeys/login/finish?session=${encodeURIComponent(session)}`, answer),
+  list:          () => pkJSON("GET", "/profile/passkeys"),
+  registerBegin: password => pkJSON("POST", "/profile/passkeys/begin", { password }),
+  registerFinish:(name, answer) => pkJSON("POST", `/profile/passkeys/finish?name=${encodeURIComponent(name)}`, answer),
+  rename:        (id, name) => pkJSON("PATCH", `/profile/passkeys/${encodeURIComponent(id)}`, { name }),
+  remove:        id => pkJSON("DELETE", `/profile/passkeys/${encodeURIComponent(id)}`),
+};

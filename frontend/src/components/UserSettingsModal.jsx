@@ -2,6 +2,7 @@ import React from "react";
 import { BackupPanel } from "./BackupPanel.jsx";
 import { PushSettings } from "./PushSettings.jsx";
 import { InstallApp } from "./InstallApp.jsx";
+import { PasskeySettings } from "./PasskeySettings.jsx";
 import { AvatarSharing } from "./AvatarSharing.jsx";
 import { THEMES, useTheme } from "../theme.jsx";
 import { API } from "../api.js";
@@ -336,6 +337,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                         opacity:pwSaving?0.6:1}}>
                       {pwSaving?"Saving…":"Change Password"}
                     </button>
+                    <PasskeySettings T={T} MONO={MONO}/>
                   </div>
                 )}
 

@@ -17,6 +17,7 @@ import (
 	"github.com/koree/korechat/internal/hub"
 	"github.com/koree/korechat/internal/logging"
 	"github.com/koree/korechat/internal/networks"
+	"github.com/koree/korechat/internal/passkey"
 	"github.com/koree/korechat/internal/preview"
 	"github.com/koree/korechat/internal/push"
 	"github.com/koree/korechat/internal/reminders"
@@ -146,13 +147,27 @@ func main() {
 
 	// Publishing our people's avatars to the IRC networks they use needs the
 	// address the site is reached at.
-	api.SetPublicURL(cfg.PublicURL)
+	if strings.HasPrefix(cfg.PublicURL, "https://") {
+		api.SetPublicURL(cfg.PublicURL)
+	}
 	api.SetAvatarRepublisher(bm.RepublishAvatar)
-	if cfg.PublicURL != "" {
+	if strings.HasPrefix(cfg.PublicURL, "https://") {
 		bm.SetAvatarFn(api.PublishedAvatarURL)
 		log.Printf("avatars: published to IRC networks that support it, as links under %s", cfg.PublicURL)
 	} else {
-		log.Printf("avatars: not published to IRC networks (set PUBLIC_URL to turn this on)")
+		log.Printf("avatars: not published to IRC networks (needs PUBLIC_URL set to an https address)")
+	}
+
+	// Passkeys are tied to the site's host name, so they need PUBLIC_URL.
+	if cfg.PublicURL != "" {
+		if svc, err := passkey.New("KoreChat", cfg.PublicURL); err != nil {
+			log.Printf("passkeys: OFF: %v", err)
+		} else {
+			api.SetPasskeys(svc)
+			log.Printf("passkeys: sign-in with a passkey is on for %s", svc.RPID())
+		}
+	} else {
+		log.Printf("passkeys: OFF (set PUBLIC_URL to turn this on)")
 	}
 
 	// Browser push: mentions, direct messages and reminders reach a person's
@@ -198,6 +213,9 @@ func main() {
 	r.Get("/api/v1/setup", api.SetupStatus)
 	r.Post("/api/v1/setup", api.SetupCreate)
 	r.Post("/api/v1/auth/login", api.Login)
+	r.Get("/api/v1/auth/passkeys/config", api.PasskeyConfig)
+	r.Post("/api/v1/auth/passkeys/login/begin", api.PasskeyLoginBegin)
+	r.Post("/api/v1/auth/passkeys/login/finish", api.PasskeyLoginFinish)
 	// Public avatar lookup — used by frontend to resolve nicks to avatars
 	r.Get("/api/v1/users/avatar/{username}", api.GetAvatarByUsername)
 	// Serve uploaded avatar files
@@ -220,6 +238,11 @@ func main() {
 		r.Post("/api/v1/profile/avatar", api.UploadAvatar)
 		r.Get("/api/v1/profile/avatar-sharing", api.GetAvatarSharing)
 		r.Put("/api/v1/profile/avatar-sharing", api.PutAvatarSharing)
+		r.Get("/api/v1/profile/passkeys", api.ListPasskeys)
+		r.Post("/api/v1/profile/passkeys/begin", api.PasskeyRegisterBegin)
+		r.Post("/api/v1/profile/passkeys/finish", api.PasskeyRegisterFinish)
+		r.Patch("/api/v1/profile/passkeys/{id}", api.RenamePasskey)
+		r.Delete("/api/v1/profile/passkeys/{id}", api.DeletePasskey)
 
 		// Photo and snippet uploads for channel messages
 		r.Post("/api/v1/upload/photo", api.UploadPhoto)
