@@ -327,6 +327,194 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v18 (network tls/sasl options): %w", err)
 	}
 
+	// v19: per-window input history (idempotent)
+	if _, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS input_history (
+			id         BIGSERIAL PRIMARY KEY,
+			user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			network_id TEXT NOT NULL,
+			target     TEXT NOT NULL,
+			text       TEXT NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);
+		CREATE INDEX IF NOT EXISTS input_history_window
+		  ON input_history(user_id, network_id, target, id DESC);
+	`); err != nil {
+		return fmt.Errorf("migrate v19 (input_history): %w", err)
+	}
+
+	// v20: read markers, synced across devices. Existing windows start fully
+	// read, so turning this on does not flood every channel with old unread.
+	if _, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS read_markers (
+			user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			network_id TEXT NOT NULL,
+			target     TEXT NOT NULL,
+			cursor_ts  TIMESTAMPTZ NOT NULL,
+			cursor_id  BIGINT NOT NULL DEFAULT 0,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (user_id, network_id, target)
+		);
+	`); err != nil {
+		return fmt.Errorf("migrate v20 (read_markers): %w", err)
+	}
+	if done, err := s.migrationApplied(20); err != nil {
+		return fmt.Errorf("migrate v20 check: %w", err)
+	} else if !done {
+		if _, err := s.db.Exec(`
+			INSERT INTO read_markers (user_id, network_id, target, cursor_ts, cursor_id)
+			SELECT DISTINCT user_id, network_id,
+			       lower(CASE WHEN channel <> '' THEN channel ELSE target END), NOW(), ` + maxCursorID + `
+			  FROM message_logs
+			 WHERE type IN ('PRIVMSG','NOTICE') AND (channel <> '' OR target <> '')
+			ON CONFLICT DO NOTHING`); err != nil {
+			return fmt.Errorf("migrate v20 (seed read markers): %w", err)
+		}
+		if err := s.markMigrationApplied(20); err != nil {
+			return fmt.Errorf("migrate v20 mark: %w", err)
+		}
+	}
+
+	// v21: emoji reactions to messages, kept by message id.
+	if _, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS reactions (
+			user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			network_id TEXT NOT NULL,
+			target     TEXT NOT NULL,
+			msgid      TEXT NOT NULL,
+			nick       TEXT NOT NULL,
+			emoji      TEXT NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (user_id, network_id, msgid, nick, emoji)
+		);
+		CREATE INDEX IF NOT EXISTS reactions_window
+		  ON reactions(user_id, network_id, target, created_at DESC);
+	`); err != nil {
+		return fmt.Errorf("migrate v21 (reactions): %w", err)
+	}
+
+	// v22: which message a line replies to (+draft/reply), so replies and
+	// threads survive a reload.
+	if _, err := s.db.Exec(`
+		ALTER TABLE message_logs ADD COLUMN IF NOT EXISTS reply_to TEXT NOT NULL DEFAULT '';
+		CREATE INDEX IF NOT EXISTS message_logs_reply
+		  ON message_logs(user_id, network_id, reply_to) WHERE reply_to <> '';
+	`); err != nil {
+		return fmt.Errorf("migrate v22 (reply_to): %w", err)
+	}
+
+	// v23: edited and deleted messages (+draft/edit, REDACT). An edit replaces
+	// the saved text; a deletion clears it and leaves a marker.
+	if _, err := s.db.Exec(`
+		ALTER TABLE message_logs ADD COLUMN IF NOT EXISTS edited   BOOLEAN NOT NULL DEFAULT false;
+		ALTER TABLE message_logs ADD COLUMN IF NOT EXISTS redacted BOOLEAN NOT NULL DEFAULT false;
+	`); err != nil {
+		return fmt.Errorf("migrate v23 (edited, redacted): %w", err)
+	}
+
+	// v24: messages saved for later, optionally with a reminder.
+	if _, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS saved_items (
+			id          BIGSERIAL PRIMARY KEY,
+			user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			network_id  TEXT NOT NULL,
+			target      TEXT NOT NULL,
+			msgid       TEXT NOT NULL,
+			nick        TEXT NOT NULL DEFAULT '',
+			text        TEXT NOT NULL DEFAULT '',
+			msg_time    TIMESTAMPTZ,
+			remind_at   TIMESTAMPTZ,
+			reminded_at TIMESTAMPTZ,
+			created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			UNIQUE (user_id, network_id, msgid)
+		);
+		CREATE INDEX IF NOT EXISTS saved_items_due
+		  ON saved_items(remind_at) WHERE remind_at IS NOT NULL AND reminded_at IS NULL;
+	`); err != nil {
+		return fmt.Errorf("migrate v24 (saved_items): %w", err)
+	}
+
+	// v25: where an account signs in: "local" (password here) or "ldap"
+	// (password checked by the directory, none stored).
+	if _, err := s.db.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_source TEXT NOT NULL DEFAULT 'local'`); err != nil {
+		return fmt.Errorf("migrate v25 (users.auth_source): %w", err)
+	}
+
+	// v26: ending sessions. disabled_at switches an account off (sign-in and
+	// every session refused) without deleting it; sessions_valid_from rejects
+	// any session issued at or before that moment; directory_checked_at is
+	// when the directory last confirmed a directory account.
+	for _, q := range []string{
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS sessions_valid_from TIMESTAMPTZ`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS directory_checked_at TIMESTAMPTZ`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			return fmt.Errorf("migrate v26 (session columns): %w", err)
+		}
+	}
+
+	// v27: settings an administrator changes from the admin panel (the
+	// directory settings so far). One row per setting; secrets are sealed
+	// before they get here.
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS app_settings (
+		key        TEXT PRIMARY KEY,
+		value      TEXT NOT NULL,
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_by TEXT NOT NULL DEFAULT ''
+	)`); err != nil {
+		return fmt.Errorf("migrate v27 (app_settings): %w", err)
+	}
+
+	// v28: browser push subscriptions, one per device. The endpoint is the
+	// address of the browser's push service for that device and is unique; a
+	// device that signs in as someone else takes it over. prefs is the
+	// notification settings the device last sent (what to be told about, mute,
+	// quiet hours), so the server can decide without the page open.
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
+		id           BIGSERIAL PRIMARY KEY,
+		user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		endpoint     TEXT NOT NULL UNIQUE,
+		p256dh       TEXT NOT NULL,
+		auth         TEXT NOT NULL,
+		prefs        TEXT NOT NULL DEFAULT '{}',
+		include_text BOOLEAN NOT NULL DEFAULT FALSE,
+		label        TEXT NOT NULL DEFAULT '',
+		failures     INTEGER NOT NULL DEFAULT 0,
+		created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		last_sent_at TIMESTAMPTZ
+	);
+	CREATE INDEX IF NOT EXISTS push_subscriptions_user ON push_subscriptions (user_id)`); err != nil {
+		return fmt.Errorf("migrate v28 (push_subscriptions): %w", err)
+	}
+
+	// v29: whether KoreChat publishes this person's avatar to the IRC networks
+	// they use (IRCv3 metadata). On unless they switch it off.
+	if _, err := s.db.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS share_avatar BOOLEAN NOT NULL DEFAULT TRUE`); err != nil {
+		return fmt.Errorf("migrate v29 (share_avatar): %w", err)
+	}
+
+	// v30: passkeys (WebAuthn credentials). Only the public half is kept. The
+	// credential id is unique across everyone, so one credential can never sign
+	// in as two people, and a person's passkeys go with their account.
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS passkeys (
+		id              TEXT PRIMARY KEY,
+		user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		credential_id   BYTEA NOT NULL UNIQUE,
+		public_key      BYTEA NOT NULL,
+		sign_count      BIGINT NOT NULL DEFAULT 0,
+		aaguid          BYTEA NOT NULL DEFAULT ''::bytea,
+		transports      TEXT NOT NULL DEFAULT '',
+		backup_eligible BOOLEAN NOT NULL DEFAULT FALSE,
+		backup_state    BOOLEAN NOT NULL DEFAULT FALSE,
+		name            TEXT NOT NULL DEFAULT '',
+		created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		last_used_at    TIMESTAMPTZ
+	);
+	CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys (user_id)`); err != nil {
+		return fmt.Errorf("migrate v30 (passkeys): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
@@ -374,11 +562,14 @@ func (s *DB) CreateUser(u *users.User) (*users.User, error) {
 	if u.Role == "" {
 		u.Role = users.RoleUser
 	}
+	if u.AuthSource == "" {
+		u.AuthSource = users.SourceLocal
+	}
 
 	_, err := s.db.Exec(
-		`INSERT INTO users (id, username, password_hash, display_name, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, role, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-		u.ID, u.Username, u.PasswordHash, u.DisplayName, u.Theme, u.SidebarCollapsed, u.SidebarNetworkOrder, u.SidebarStarred, u.SidebarMuted, u.Role, u.CreatedAt, u.UpdatedAt,
+		`INSERT INTO users (id, username, password_hash, display_name, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, role, created_at, updated_at, auth_source)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		u.ID, u.Username, u.PasswordHash, u.DisplayName, u.Theme, u.SidebarCollapsed, u.SidebarNetworkOrder, u.SidebarStarred, u.SidebarMuted, u.Role, u.CreatedAt, u.UpdatedAt, u.AuthSource,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create user: %w", err)
@@ -389,7 +580,7 @@ func (s *DB) CreateUser(u *users.User) (*users.User, error) {
 // GetUserByID fetches a user by primary key.
 func (s *DB) GetUserByID(id string) (*users.User, error) {
 	return s.scanUser(s.db.QueryRow(
-		`SELECT id, username, password_hash, display_name, avatar_url, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, sidebar_ignored, default_channels, role, created_at, updated_at
+		`SELECT id, username, password_hash, display_name, avatar_url, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, sidebar_ignored, default_channels, role, created_at, updated_at, auth_source
 		 FROM users WHERE id = $1`, id,
 	))
 }
@@ -397,7 +588,7 @@ func (s *DB) GetUserByID(id string) (*users.User, error) {
 // GetUserByUsername fetches a user by username (case-insensitive).
 func (s *DB) GetUserByUsername(username string) (*users.User, error) {
 	return s.scanUser(s.db.QueryRow(
-		`SELECT id, username, password_hash, display_name, avatar_url, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, sidebar_ignored, default_channels, role, created_at, updated_at
+		`SELECT id, username, password_hash, display_name, avatar_url, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, sidebar_ignored, default_channels, role, created_at, updated_at, auth_source
 		 FROM users WHERE LOWER(username) = LOWER($1)`, username,
 	))
 }
@@ -406,7 +597,7 @@ func (s *DB) GetUserByUsername(username string) (*users.User, error) {
 // (case-insensitive). This resolves IRC nicks → KoreChat user avatars.
 func (s *DB) GetUserByIRCNick(ircNick string) (*users.User, error) {
 	return s.scanUser(s.db.QueryRow(
-		`SELECT u.id, u.username, u.password_hash, u.display_name, u.avatar_url, u.theme, u.sidebar_collapsed, u.sidebar_network_order, u.sidebar_starred, u.sidebar_muted, u.default_channels, u.role, u.created_at, u.updated_at
+		`SELECT u.id, u.username, u.password_hash, u.display_name, u.avatar_url, u.theme, u.sidebar_collapsed, u.sidebar_network_order, u.sidebar_starred, u.sidebar_muted, u.sidebar_ignored, u.default_channels, u.role, u.created_at, u.updated_at, u.auth_source
 		 FROM users u
 		 JOIN networks n ON n.user_id = u.id
 		 WHERE LOWER(n.nick) = LOWER($1)
@@ -417,7 +608,7 @@ func (s *DB) GetUserByIRCNick(ircNick string) (*users.User, error) {
 // ListUsers returns all users, ordered by created_at.
 func (s *DB) ListUsers() ([]*users.User, error) {
 	rows, err := s.db.Query(
-		`SELECT id, username, password_hash, display_name, avatar_url, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, sidebar_ignored, default_channels, role, created_at, updated_at
+		`SELECT id, username, password_hash, display_name, avatar_url, theme, sidebar_collapsed, sidebar_network_order, sidebar_starred, sidebar_muted, sidebar_ignored, default_channels, role, created_at, updated_at, auth_source
 		 FROM users ORDER BY created_at ASC`,
 	)
 	if err != nil {
@@ -710,6 +901,19 @@ func (s *DB) DeleteNetwork(userID, networkID string) error {
 	if n == 0 {
 		return errors.New("network not found")
 	}
+	// The history has no foreign key to networks, so remove it here.
+	if _, err := s.db.Exec(`DELETE FROM input_history WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {
+		log.Printf("store: delete input history for network %s: %v", networkID, err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM reactions WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM saved_items WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM read_markers WHERE user_id=$1 AND network_id=$2`, userID, networkID); err != nil {
+		log.Printf("store: delete read markers for network %s: %v", networkID, err)
+	}
 	return nil
 }
 
@@ -721,7 +925,7 @@ type scannable interface {
 
 func (s *DB) scanUser(row scannable) (*users.User, error) {
 	u := &users.User{}
-	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Theme, &u.SidebarCollapsed, &u.SidebarNetworkOrder, &u.SidebarStarred, &u.SidebarMuted, &u.SidebarIgnored, &u.DefaultChannels, &u.Role, &u.CreatedAt, &u.UpdatedAt)
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Theme, &u.SidebarCollapsed, &u.SidebarNetworkOrder, &u.SidebarStarred, &u.SidebarMuted, &u.SidebarIgnored, &u.DefaultChannels, &u.Role, &u.CreatedAt, &u.UpdatedAt, &u.AuthSource)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errors.New("user not found")
 	}
@@ -730,7 +934,7 @@ func (s *DB) scanUser(row scannable) (*users.User, error) {
 
 func (s *DB) scanUserRow(rows *sql.Rows) (*users.User, error) {
 	u := &users.User{}
-	err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Theme, &u.SidebarCollapsed, &u.SidebarNetworkOrder, &u.SidebarStarred, &u.SidebarMuted, &u.SidebarIgnored, &u.DefaultChannels, &u.Role, &u.CreatedAt, &u.UpdatedAt)
+	err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Theme, &u.SidebarCollapsed, &u.SidebarNetworkOrder, &u.SidebarStarred, &u.SidebarMuted, &u.SidebarIgnored, &u.DefaultChannels, &u.Role, &u.CreatedAt, &u.UpdatedAt, &u.AuthSource)
 	return u, err
 }
 

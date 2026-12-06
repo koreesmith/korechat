@@ -196,3 +196,57 @@ func TestSend_ChatHistoryClampedToAdvertisedLimit(t *testing.T) {
 		t.Fatalf("unexpected upstream lines: %v", lines)
 	}
 }
+
+// A server that does not relay message tags must not be sent them, and a
+// server that does must get them untouched.
+func TestSend_TagsOnlyReachServersThatRelayThem(t *testing.T) {
+	c := makeTestConn("alice", "alice", "u1")
+	got := upstreamLines(t, c)
+
+	c.Send("@+draft/reply=m1 PRIVMSG #c :hello")
+	c.mu.Lock()
+	c.ackedCaps["message-tags"] = true
+	c.mu.Unlock()
+	c.Send("@+draft/reply=m1 PRIVMSG #c :again")
+	c.Send("PRIVMSG #c :plain")
+
+	lines := got()
+	want := []string{"PRIVMSG #c :hello", "@+draft/reply=m1 PRIVMSG #c :again", "PRIVMSG #c :plain"}
+	if len(lines) != 3 || lines[0] != want[0] || lines[1] != want[1] || lines[2] != want[2] {
+		t.Fatalf("upstream lines = %v, want %v", lines, want)
+	}
+}
+
+func TestStripTags(t *testing.T) {
+	for in, want := range map[string]string{
+		"@a=b;+c=d PRIVMSG #x :hi": "PRIVMSG #x :hi",
+		"@a=b   PRIVMSG #x :hi":    "PRIVMSG #x :hi",
+		"PRIVMSG #x :@not a tag":   "PRIVMSG #x :@not a tag",
+		"@only":                    "@only",
+	} {
+		if got := stripTags(in); got != want {
+			t.Errorf("stripTags(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSend_TypingGoesOnlyToServersThatRelayTags(t *testing.T) {
+	c := makeTestConn("alice", "alice", "u1")
+	got := upstreamLines(t, c)
+	logged, fanned := captureConn(c)
+
+	c.Send("@+typing=active TAGMSG #c") // no message-tags: dropped
+	if len(got()) != 0 {
+		t.Fatalf("typing reached a server without message-tags: %v", got())
+	}
+	c.mu.Lock()
+	c.ackedCaps["message-tags"] = true
+	c.mu.Unlock()
+	c.Send("@+typing=active TAGMSG #c")
+	if lines := got(); len(lines) != 1 || lines[0] != "@+typing=active TAGMSG #c" {
+		t.Fatalf("upstream = %v", lines)
+	}
+	if len(*logged) != 0 || len(*fanned) != 0 {
+		t.Errorf("typing must not be echoed or logged locally: %v %v", *logged, *fanned)
+	}
+}

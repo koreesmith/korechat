@@ -35,6 +35,7 @@ services:
       - ./data/avatars:/data/avatars
       - ./data/uploads:/data/uploads
       - ./data/snippets:/data/snippets
+      - ./data/keys:/data/keys
     networks:
       - korechat
     depends_on:

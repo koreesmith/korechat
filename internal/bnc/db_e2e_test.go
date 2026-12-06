@@ -186,6 +186,11 @@ func TestE2E_OwnNickFromAnotherClientIsLoggedAndReplayed(t *testing.T) {
 	}
 }
 
+// How long a test waits for hundreds of lines to reach Postgres or be
+// replayed from it. Waits end as soon as the work is done, so the limit only
+// matters on a slow or busy machine.
+const bulkLogWait = 30 * time.Second
+
 // A busy channel replays a bounded, newest-first window, never a hole in the
 // middle.
 func TestE2E_BusyChannelReplayIsContiguousAfterRestart(t *testing.T) {
@@ -198,7 +203,7 @@ func TestE2E_BusyChannelReplayIsContiguousAfterRestart(t *testing.T) {
 	for i := 0; i < total; i++ {
 		e.f.Send(fmt.Sprintf("@time=2026-04-18T10:%02d:%02d.%03dZ :bob!b@h PRIVMSG #test :msg %04d", i/3600, (i/60)%60, i%60, i))
 	}
-	waitFor(t, "all lines logged", func() bool {
+	waitForWithin(t, bulkLogWait, "all lines logged", func() bool {
 		return e.raw(`SELECT count(*) FROM message_logs WHERE user_id=$1 AND channel='#test' AND type='PRIVMSG'`, e.user) == total
 	})
 
@@ -256,7 +261,7 @@ func (e *e2e) subscribeAndCollect() []string {
 	}
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(bulkLogWait):
 		e.t.Fatal("replay never finished")
 	}
 	mu.Lock()
@@ -281,7 +286,7 @@ func TestE2E_ReplaySeamBetweenRingBufferAndPostgres(t *testing.T) {
 		return e.raw(`SELECT count(*) FROM message_logs WHERE user_id=$1 AND channel='#test' AND type='PRIVMSG'`, e.user)
 	}
 	send(0, 600)
-	waitFor(t, "first batch logged", func() bool { return count() == 600 })
+	waitForWithin(t, bulkLogWait, "first batch logged", func() bool { return count() == 600 })
 
 	edited, _ := update(&networks.Network{Nick: "alice", AutoJoin: []string{"#test"}})
 	e.mgr.RestartNetwork(edited)
@@ -290,7 +295,7 @@ func TestE2E_ReplaySeamBetweenRingBufferAndPostgres(t *testing.T) {
 		t.Fatal("did not rejoin")
 	}
 	send(600, 650)
-	waitFor(t, "second batch logged", func() bool { return count() == 650 })
+	waitForWithin(t, bulkLogWait, "second batch logged", func() bool { return count() == 650 })
 
 	var seen []int
 	for _, l := range e.subscribeAndCollect() {

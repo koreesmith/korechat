@@ -29,6 +29,7 @@ import (
 	"log"
 	"math/rand"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -190,6 +191,9 @@ type Conn struct {
 	ackedCaps   map[string]bool   // caps we successfully negotiated
 	capQueue    []string          // caps waiting to be REQ'd one at a time
 	capInflight bool              // true when a CAP REQ has been sent but not yet ACK/NAK'd
+	avatarSub   bool              // METADATA SUB avatar already sent on this connection
+	avatars     map[string]string // lowercase nick -> avatar URL, from IRCv3 metadata
+	avatarPub   *string           // the avatar value we last published here (empty string: cleared); nil when none yet
 	capValues   map[string]string // cap name -> value from CAP LS ("sasl" -> "PLAIN,EXTERNAL")
 	capEnded    bool              // CAP END has been sent (or negotiation is not applicable)
 }
@@ -219,6 +223,7 @@ func newConn(n *networks.Network, store *networks.Store, mgr *Manager, logFn Log
 		lastPong:    time.Now(),
 		serverCaps:  make(map[string]bool),
 		capValues:   make(map[string]string),
+		avatars:     make(map[string]string),
 		ackedCaps:   make(map[string]bool),
 		recentNicks: make(map[string]time.Time),
 	}
@@ -463,6 +468,17 @@ func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
 		}
 	}
 
+	if n := c.capsNotice(); n != "" {
+		if !replaySend(n) {
+			return
+		}
+	}
+	if n := c.offeredNotice(); n != "" {
+		if !replaySend(n) {
+			return
+		}
+	}
+
 	if c.isup.Seen() {
 		if !replaySend(":*bnc* NOTICE * :isupport:" + c.isup.Summary()) {
 			return
@@ -621,7 +637,32 @@ func (c *Conn) Send(line string) {
 		line = clampChatHistoryLimit(line, c.isup.ChatHistoryLimit())
 	}
 
-	c.sendRaw(line)
+	// TAGMSG carries only tags (typing, reactions). A server that does not
+	// relay message tags would answer 421, so it is not sent. Reactions are
+	// still kept and shown to the person's own devices.
+	if strings.HasPrefix(upperBare, "TAGMSG ") {
+		relays := c.hasAckedCap("message-tags")
+		if relays {
+			c.sendRaw(line)
+		}
+		// Servers that echo ordinary messages often do not echo a TAGMSG, so
+		// the person's own reaction would never come back. It is shown from
+		// here every time; if the server echoes it too, the second copy
+		// changes nothing (a reaction is counted once per person).
+		if isReactionLine(line) {
+			c.selfEcho(bare, clientTags(line))
+		}
+		return
+	}
+
+	// A server that does not relay message tags is sent the bare command, so
+	// a reply tag cannot make it reject the line. The tag is still kept for
+	// the person's own devices through selfEcho below.
+	sendLine := line
+	if strings.HasPrefix(line, "@") && !c.hasAckedCap("message-tags") {
+		sendLine = stripTags(line)
+	}
+	c.sendRaw(sendLine)
 
 	// When the server has not negotiated echo-message, outgoing PRIVMSGs and
 	// NOTICEs are never echoed back through the read loop, so they are never
@@ -629,15 +670,102 @@ func (c *Conn) Send(line string) {
 	// through the normal buffer/fanOut/log pipeline so the message survives a
 	// page refresh and appears in other open browser tabs.
 	if !c.hasAckedCap("echo-message") {
-		c.selfEcho(bare)
+		c.selfEcho(bare, clientTags(line))
 	}
+}
+
+// capsNotice tells the page which capabilities the server granted, so it can
+// offer only what will work (editing, deleting). "" when none are known yet.
+func (c *Conn) capsNotice() string {
+	c.mu.Lock()
+	list := make([]string, 0, len(c.ackedCaps))
+	for k := range c.ackedCaps {
+		list = append(list, k)
+	}
+	c.mu.Unlock()
+	if len(list) == 0 {
+		return ""
+	}
+	sort.Strings(list)
+	return ":*bnc* NOTICE * :caps:" + strings.Join(list, " ")
+}
+
+// offeredNotice tells the page every capability the server offered, with its
+// value where it has one (sasl=PLAIN,EXTERNAL), whether or not it was asked
+// for. The page uses it for /caps. "" when the server has offered nothing.
+func (c *Conn) offeredNotice() string {
+	c.mu.Lock()
+	list := make([]string, 0, len(c.serverCaps))
+	for k := range c.serverCaps {
+		if v := c.capValues[k]; v != "" {
+			k += "=" + v
+		}
+		list = append(list, k)
+	}
+	c.mu.Unlock()
+	if len(list) == 0 {
+		return ""
+	}
+	sort.Strings(list)
+	return ":*bnc* NOTICE * :offered:" + strings.Join(list, " ")
+}
+
+// stripTags removes the leading @tags section of a line.
+func stripTags(line string) string {
+	if !strings.HasPrefix(line, "@") {
+		return line
+	}
+	if sp := strings.Index(line, " "); sp >= 0 {
+		return strings.TrimLeft(line[sp+1:], " ")
+	}
+	return line
+}
+
+// clientTags returns the client-only tags (those starting with +) of a line
+// as "k=v;k=v", or "" when it has none.
+func clientTags(line string) string {
+	if !strings.HasPrefix(line, "@") {
+		return ""
+	}
+	sp := strings.Index(line, " ")
+	if sp < 0 {
+		return ""
+	}
+	var keep []string
+	for _, t := range strings.Split(line[1:sp], ";") {
+		if strings.HasPrefix(t, "+") {
+			keep = append(keep, t)
+		}
+	}
+	return strings.Join(keep, ";")
+}
+
+// isTagmsgLine reports whether a raw line, tags and all, is a TAGMSG.
+func isTagmsgLine(line string) bool {
+	if strings.HasPrefix(line, "@") {
+		if sp := strings.Index(line, " "); sp >= 0 {
+			line = strings.TrimLeft(line[sp+1:], " ")
+		}
+	}
+	if strings.HasPrefix(line, ":") {
+		if sp := strings.Index(line, " "); sp >= 0 {
+			line = strings.TrimLeft(line[sp+1:], " ")
+		}
+	}
+	return strings.HasPrefix(strings.ToUpper(line), "TAGMSG ")
+}
+
+// isReactionLine reports whether a line adds or removes an emoji reaction.
+func isReactionLine(line string) bool {
+	t := clientTags(line)
+	return strings.Contains(t, "+draft/react=") || strings.Contains(t, "+draft/unreact=")
 }
 
 // selfEcho synthesises an incoming IRC line for an outgoing PRIVMSG or
 // NOTICE and feeds it through the buffer/fanOut/log pipeline. Only called when
 // the server has not negotiated echo-message, to ensure sent messages are
 // persisted and replayed on reconnect.
-func (c *Conn) selfEcho(bare string) {
+func (c *Conn) selfEcho(bare, tags string) {
 	upper := strings.ToUpper(bare)
 	var cmd string
 	switch {
@@ -645,24 +773,30 @@ func (c *Conn) selfEcho(bare string) {
 		cmd = "PRIVMSG"
 	case strings.HasPrefix(upper, "NOTICE "):
 		cmd = "NOTICE"
+	case strings.HasPrefix(upper, "TAGMSG "):
+		cmd = "TAGMSG"
 	default:
 		return
 	}
 
 	// bare is "PRIVMSG #chan :text" — skip past the command word.
 	rest := bare[len(cmd)+1:]
-	sp := strings.Index(rest, " ")
-	if sp < 0 {
-		return
+	var target, body string
+	if cmd == "TAGMSG" {
+		target = strings.TrimSpace(rest)
+	} else {
+		sp := strings.Index(rest, " ")
+		if sp < 0 {
+			return
+		}
+		target, body = rest[:sp], strings.TrimPrefix(rest[sp+1:], ":")
 	}
-	target := rest[:sp]
 
 	// Direct messages are persisted too, keyed to the conversation partner.
 	// Anything that could carry a credential is never echoed, buffered or
 	// logged: services targets and identify-style commands.
 	if !c.isChannel(target) {
-		text := strings.TrimPrefix(rest[sp+1:], ":")
-		if isSensitiveDM(target, text) {
+		if isSensitiveDM(target, body) {
 			return
 		}
 	}
@@ -676,9 +810,15 @@ func (c *Conn) selfEcho(bare string) {
 	}
 
 	ts := time.Now().UTC().Format(time.RFC3339Nano)
-	synthetic := fmt.Sprintf("@time=%s :%s!%s@korechat %s %s", ts, nick, username, cmd, rest)
+	tagPart := "time=" + ts
+	if tags != "" {
+		tagPart = tags + ";" + tagPart
+	}
+	synthetic := fmt.Sprintf("@%s :%s!%s@korechat %s %s", tagPart, nick, username, cmd, rest)
 
-	c.buffer(synthetic)
+	if cmd != "TAGMSG" {
+		c.buffer(synthetic)
+	}
 	c.fanOut(synthetic)
 	if c.logFn != nil && c.net.UserID != "" {
 		c.logFn(c.net.UserID, c.net.ID, c.net.Name, nick, synthetic)
@@ -950,6 +1090,9 @@ func (c *Conn) dial() {
 	c.capInflight = false
 	c.serverCaps = make(map[string]bool)
 	c.capValues = make(map[string]string)
+	c.avatars = make(map[string]string)
+	c.avatarSub = false
+	c.avatarPub = nil
 	c.capEnded = false
 	c.saslMech, c.scram, c.scramStep, c.authBuf = "", nil, 0, ""
 	c.ackedCaps = make(map[string]bool)
@@ -1095,9 +1238,22 @@ func (c *Conn) readLoop(tc net.Conn) {
 		// all agree on the timestamp when the server sends no server-time.
 		if !inHistoryBatch {
 			line = stampReceiveTime(line)
-			c.buffer(line)
+			// TAGMSG (typing, reactions) is live-only. Reactions are kept in
+			// the database and typing is meaningless once it has passed.
+			if !isTagmsgLine(line) {
+				c.buffer(line)
+			}
 		}
-		c.fanOut(line)
+		reached := c.fanOutCount(line)
+		// Nobody has the page open: tell the person's other devices, if they
+		// asked to be told. Not for replayed history.
+		if reached == 0 && !inHistoryBatch {
+			if fn := c.manager.pushFunc(); fn != nil && c.net.UserID != "" {
+				if ev, ok := c.pushEventFor(line, time.Now()); ok {
+					fn(ev)
+				}
+			}
+		}
 		// Persist loggable events for the network owner.
 		// Log chathistory batch messages too — they may be messages the BNC
 		// missed while disconnected and this is the first time we're seeing
@@ -1172,6 +1328,27 @@ func (c *Conn) intercept(line string) {
 		}
 		c.sendRaw("PONG :" + token)
 
+	case "METADATA", "761":
+		if nick, url, ok := parseAvatarMetadata(line); ok {
+			c.mu.Lock()
+			if url == "" {
+				delete(c.avatars, nick)
+			} else {
+				c.avatars[nick] = url
+			}
+			c.mu.Unlock()
+		}
+
+	case "764", "765", "767", "768", "769", "773", "774", "775":
+		// The older metadata replies for a refused change. Logged so that
+		// "published our avatar" can be checked against what the server said.
+		log.Printf("bnc[%s]: the server refused a metadata change: %s", c.net.ID, line)
+
+	case "FAIL":
+		if len(parts) > idx+1 && strings.EqualFold(parts[idx+1], "METADATA") {
+			log.Printf("bnc[%s]: the server refused a metadata change: %s", c.net.ID, line)
+		}
+
 	case "PONG":
 		// Server replied to our keepalive PING — connection is alive
 		c.mu.Lock()
@@ -1221,6 +1398,7 @@ func (c *Conn) intercept(line string) {
 			}
 			c.mu.Unlock()
 			log.Printf("bnc[%s]: CAP LS final, server advertises: %v", c.net.ID, allCaps)
+			c.fanOut(c.offeredNotice())
 
 			// Request only caps the server advertised, which avoids a bulk
 			// NAK and individual retries for unsupported ones.
@@ -1253,6 +1431,16 @@ func (c *Conn) intercept(line string) {
 				}
 				c.mu.Unlock()
 			}
+			if c.hasMetadata() {
+				c.mu.Lock()
+				first := !c.avatarSub
+				c.avatarSub = true
+				c.mu.Unlock()
+				if first {
+					c.sendRaw("METADATA * SUB avatar")
+					go c.publishAvatar(false) // agreed after we registered: publish now
+				}
+			}
 			c.mu.Lock()
 			ackedList := make([]string, 0, len(c.ackedCaps))
 			for k := range c.ackedCaps {
@@ -1269,6 +1457,7 @@ func (c *Conn) intercept(line string) {
 			queueLen := len(c.capQueue)
 			c.mu.Unlock()
 			log.Printf("bnc[%s]: CAP ACK, now have: %v (queue remaining=%d)", c.net.ID, ackedList, queueLen)
+			c.fanOut(c.capsNotice())
 
 			if nextCap != "" {
 				// More caps to request — send next one
@@ -1470,6 +1659,7 @@ func (c *Conn) intercept(line string) {
 		// stays stuck showing "disconnected" even though the WS is alive.
 		c.fanOut(fmt.Sprintf(":*bnc* NOTICE * :status:connected"))
 		c.fanOut(fmt.Sprintf(":*bnc* NOTICE * :replay-done nick:%s", nick))
+		c.publishAvatar(false)
 
 		// Execute OnConnect perform commands, then rejoin all channels.
 		// Small initial delay lets the server finish its welcome burst.
@@ -1783,10 +1973,13 @@ var desiredCaps = []string{
 	"chghost",
 	"setname",
 	"cap-notify",
+	"draft/message-redaction",
+	metadataNotifyCap,
 }
 
 // wantedCaps returns the caps from desiredCaps (plus sasl when useSASL) that
-// the server offers, preferring the draft name for chathistory.
+// the server offers, preferring the draft name for chathistory and choosing
+// whichever name of the metadata capability the server has.
 func wantedCaps(offered map[string]bool, useSASL bool) []string {
 	want := append([]string(nil), desiredCaps...)
 	if useSASL {
@@ -1799,6 +1992,12 @@ func wantedCaps(offered map[string]bool, useSASL bool) []string {
 		} else if cap == "chathistory" && offered["draft/chathistory"] {
 			out = append(out, "draft/chathistory")
 		}
+	}
+	// Metadata: the current name if the server has it, else the older one.
+	if offered[metadataCap] {
+		out = append(out, metadataCap)
+	} else if offered[metadataCapOld] {
+		out = append(out, metadataCapOld)
 	}
 	return out
 }
@@ -1996,8 +2195,47 @@ func isSensitiveDM(target, text string) bool {
 	return false
 }
 
+// servicesCommands are the shortcuts a server turns into a message to a
+// services bot (NS identify ..., CS ...). Their text can carry a password.
+var servicesCommands = map[string]bool{
+	"NS": true, "CS": true, "HS": true, "MS": true, "BS": true, "OS": true,
+	"NICKSERV": true, "CHANSERV": true, "HOSTSERV": true, "MEMOSERV": true, "BOTSERV": true, "OPERSERV": true,
+	"SQUERY": true, "IDENTIFY": true, "OPER": true, "PASS": true,
+}
+
+// redactForLog returns the line with anything that could be a credential
+// replaced, for the raw send log. The command and target stay readable.
+func redactForLog(line string) string {
+	bare := stripTags(line)
+	f := strings.Fields(bare)
+	if len(f) == 0 {
+		return line
+	}
+	cmd := strings.ToUpper(f[0])
+	switch {
+	case cmd == "AUTHENTICATE":
+		if line == "AUTHENTICATE PLAIN" || line == "AUTHENTICATE *" || line == "AUTHENTICATE +" {
+			return line
+		}
+		return "AUTHENTICATE <redacted>"
+	case servicesCommands[cmd]:
+		return f[0] + " <redacted>"
+	case (cmd == "PRIVMSG" || cmd == "NOTICE") && len(f) >= 3:
+		text := strings.TrimPrefix(bare[strings.Index(bare, f[1])+len(f[1]):], " ")
+		if isSensitiveDM(f[1], strings.TrimPrefix(text, ":")) {
+			return f[0] + " " + f[1] + " :<redacted>"
+		}
+	}
+	return line
+}
+
 // fanOut sends a line to all current subscribers.
 func (c *Conn) fanOut(line string) {
+	c.fanOutCount(line)
+}
+
+// fanOutCount is fanOut that says how many sessions the line went to.
+func (c *Conn) fanOutCount(line string) int {
 	c.mu.Lock()
 	subs := make([]*subscriber, 0, len(c.subs))
 	for _, s := range c.subs {
@@ -2008,6 +2246,7 @@ func (c *Conn) fanOut(line string) {
 	for _, s := range subs {
 		s.send(line)
 	}
+	return len(subs)
 }
 
 func (c *Conn) sendRaw(line string) {
@@ -2017,17 +2256,9 @@ func (c *Conn) sendRaw(line string) {
 	if tc == nil {
 		return
 	}
-	// Raw send log — redact AUTHENTICATE credentials and PASS/OPER passwords
+	// Raw send log. Credentials are never printed.
 	if c.ircDebug {
-		logLine := line
-		upper := strings.ToUpper(line)
-		switch {
-		case strings.HasPrefix(upper, "AUTHENTICATE ") && line != "AUTHENTICATE PLAIN" && line != "AUTHENTICATE *":
-			logLine = "AUTHENTICATE <redacted>"
-		case strings.HasPrefix(upper, "PASS "):
-			logLine = "PASS <redacted>"
-		}
-		log.Printf("bnc[%s] → %s", c.net.ID, logLine)
+		log.Printf("bnc[%s] → %s", c.net.ID, redactForLog(line))
 	}
 	// Serialise all writes: the keepalive goroutine and the read-loop's
 	// intercept() can both call sendRaw concurrently (e.g. PING vs PONG).

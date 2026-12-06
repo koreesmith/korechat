@@ -2,19 +2,30 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>KoreChat</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     /* TheLounge-style iOS fix: overflow:hidden on body, height:100% on html */
     html, body { height: 100%; overscroll-behavior: none; }
     body { overflow: hidden; background: #080f1e; color: #c8d8f0; }
-    #root { height: 100%; width: 100%; }
+    /* --kc-vh is set by the app to the visible height, so the message box stays
+       above an on-screen keyboard; the insets keep things clear of notches and
+       the home bar when installed. */
+    #root { height: var(--kc-vh, 100%); width: 100%;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+    /* Nothing on a phone scrolls sideways. */
+    @media (max-width: 768px) { #root { overflow-x: hidden; } .kc-header, .kc-inputbar { max-width: 100vw; } }
+    /* Bigger targets for a finger. */
+    .kc-send { display: none; }
+    @media (pointer: coarse) { .kc-send { display: flex; } }
+    @media (pointer: coarse) {
+      .kc-header button, .kc-inputbar button, .kc-drawer button, .kc-actionbar button { min-height: 40px; min-width: 40px; }
+    }
     ::-webkit-scrollbar { width: 5px; height: 5px; }
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: #ffffff18; border-radius: 3px; }
     ::-webkit-scrollbar-thumb:hover { background: #ffffff30; }
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700;800&display=swap');
     #splash {
       position: fixed; inset: 0;
       display: flex; align-items: center; justify-content: center;
@@ -48,6 +59,8 @@
         top: 0;
         height: 100vh;
         height: 100dvh;
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
         z-index: 210;
         transition: left 0.22s cubic-bezier(0.4,0,0.2,1);
         box-shadow: none;
@@ -110,42 +123,7 @@
     };
   </script>
 
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"
-    onerror="showErr('Failed to load React from unpkg.com — CDN may be unreachable from this server.')"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"
-    onerror="showErr('Failed to load ReactDOM from unpkg.com')"></script>
-  <script src="https://unpkg.com/@babel/standalone@7.24.0/babel.min.js"
-    onerror="showErr('Failed to load Babel from unpkg.com')"></script>
-
-  <script>
-    if (typeof React === 'undefined') { showErr('React did not load — CDN unreachable?'); }
-    else if (typeof Babel === 'undefined') { showErr('Babel did not load — CDN unreachable?'); }
-    else {
-      function loadApp(attemptsLeft) {
-        fetch('/app.jsx')
-          .then(function(r) {
-            if (!r.ok) throw new Error('HTTP ' + r.status);
-            return r.text();
-          })
-          .then(function(src) {
-            try {
-              var out = Babel.transform(src, { presets: ['react'], filename: 'app.jsx' });
-              (0, eval)(out.code);
-            } catch(e) {
-              showErr(String(e) + '\n' + (e.stack || ''));
-            }
-          })
-          .catch(function(e) {
-            if (attemptsLeft > 0) {
-              setTimeout(function() { loadApp(attemptsLeft - 1); }, 1500);
-            } else {
-              showErr('Failed to fetch app.jsx: ' + String(e));
-            }
-          });
-      }
-      loadApp(5);
-    }
-  </script>
+  <script type="module" src="/src/main.jsx"></script>
 
   <script>
     window.__korechatReady = function() {
@@ -154,14 +132,11 @@
     };
     setTimeout(window.__korechatReady, 5000);
 
-    // Register service worker for PWA - unregister old ones first
+    // Register the service worker once and leave it registered: it makes the
+    // app installable and quick to open, and it carries the push subscription,
+    // which is dropped if the worker is ever unregistered.
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.getRegistrations().then(function(regs) {
-        var unregisterAll = regs.map(function(r) { return r.unregister(); });
-        return Promise.all(unregisterAll);
-      }).then(function() {
-        return navigator.serviceWorker.register('/sw.js');
-      }).catch(function(){});
+      navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(function(){});
     }
 
   </script>

@@ -26,10 +26,15 @@ type Entry struct {
 	Text        string    `json:"text"`
 	Timestamp   time.Time `json:"timestamp"`
 	MsgID       string    `json:"msgid"` // server-assigned IRCv3 msgid, "" when the server sent none
+	ReplyTo     string    `json:"reply_to,omitempty"` // msgid of the message this replies to (+draft/reply)
+	Edited      bool      `json:"edited,omitempty"`   // the text was replaced by a later edit
+	Redacted    bool      `json:"redacted,omitempty"` // deleted; Text is empty
 	// Target is the lowercased conversation partner for direct messages (the
 	// other party, whether we sent or received), "" for channel and server
 	// traffic. It lets DM history be queried by exact conversation.
 	Target string `json:"target"`
+	// Cursor is the row's position for /api/v1/history, set when read back.
+	Cursor string `json:"cursor,omitempty"`
 
 	// Set by parseIRCLine for non-channel PRIVMSG/NOTICE, resolved to Target
 	// by Log once the connection's own nick is known.
@@ -114,7 +119,15 @@ func (l *Logger) cachedSettings(userID string) (*Settings, error) {
 // ownNick is the connection's current nick; it tells incoming direct messages
 // (partner is the sender) from our own echoed ones (partner is the recipient).
 func (l *Logger) Log(userID, networkID, networkName, ownNick, rawLine string) {
-	e := parseIRCLine(rawLine, networkID, networkName)
+	if strings.Contains(rawLine, " TAGMSG ") {
+		l.LogReaction(userID, networkID, ownNick, rawLine, looksLikeChannel)
+		return // a TAGMSG carries no text to log
+	}
+	if (strings.Contains(rawLine, "+draft/edit=") || strings.Contains(rawLine, " REDACT ")) &&
+		l.LogModification(userID, networkID, rawLine) {
+		return // an edit or deletion changes a saved message, it is not a new one
+	}
+		e := parseIRCLine(rawLine, networkID, networkName)
 	if e == nil {
 		return
 	}
@@ -128,6 +141,35 @@ func (l *Logger) Log(userID, networkID, networkName, ownNick, rawLine string) {
 
 	if _, err := l.db.Exec(insertSQL, e.insertArgs()...); err != nil {
 		log.Printf("logging: insert: %v", err)
+		return
+	}
+	l.seedReadMarker(e)
+}
+
+// seedReadMarker makes sure a window that has just received its first chat
+// line has a read marker just before that line, so the line counts as unread.
+// Lines older than a few minutes (history fetched on joining a channel) start
+// the window as already read instead.
+func (l *Logger) seedReadMarker(e *Entry) {
+	if e.Type != "PRIVMSG" && e.Type != "NOTICE" {
+		return
+	}
+	window := e.Channel
+	if window == "" {
+		window = e.Target
+	}
+	if window == "" {
+		return
+	}
+	at := e.Timestamp.Add(-time.Microsecond)
+	if time.Since(e.Timestamp) > 5*time.Minute {
+		at = time.Now()
+	}
+	if _, err := l.db.Exec(`
+		INSERT INTO read_markers (user_id, network_id, target, cursor_ts, cursor_id)
+		VALUES ($1, $2, lower($3), $4, 0) ON CONFLICT DO NOTHING`,
+		e.UserID, e.NetworkID, window, at); err != nil {
+		log.Printf("logging: seed read marker: %v", err)
 	}
 }
 
@@ -136,8 +178,8 @@ func (l *Logger) Log(userID, networkID, networkName, ownNick, rawLine string) {
 // the partial (user, network, msgid) index for rows that have one.
 const insertSQL = `
 	INSERT INTO message_logs
-	  (user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target)
-	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+	  (user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target, reply_to)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 	ON CONFLICT DO NOTHING`
 
 // insertArgs returns the values for insertSQL, in order.
@@ -145,7 +187,7 @@ func (e *Entry) insertArgs() []interface{} {
 	return []interface{}{
 		e.UserID, e.NetworkID, e.NetworkName,
 		e.Channel, e.Nick, e.Type, e.Text, e.Timestamp,
-		e.MsgID, e.Target,
+		e.MsgID, e.Target, e.ReplyTo,
 	}
 }
 
@@ -178,6 +220,7 @@ type QueryParams struct {
 	ServerOnly     bool // if true, return only entries with channel="" (server/DM NOTICEs)
 	MembershipOnly bool // if true, filter for JOIN/PART/QUIT/KICK/MODE only
 	ChatOnly       bool // if true, only PRIVMSG and NOTICE (the lines replay can rebuild)
+	Mentions       bool // if true, only lines by others that contain the user's nick on that network
 }
 
 type QueryResult struct {
@@ -206,7 +249,7 @@ func (l *Logger) Query(userID string, p QueryParams) (*QueryResult, error) {
 		orderDir = "ASC"
 	}
 	q := fmt.Sprintf(`
-		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target
+		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target, reply_to, edited, redacted
 		FROM message_logs WHERE %s
 		ORDER BY timestamp %s
 		LIMIT $%d OFFSET $%d`, where, orderDir, len(args)-1, len(args))
@@ -221,9 +264,10 @@ func (l *Logger) Query(userID string, p QueryParams) (*QueryResult, error) {
 	for rows.Next() {
 		e := &Entry{}
 		if err := rows.Scan(&e.ID, &e.UserID, &e.NetworkID, &e.NetworkName,
-			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target); err != nil {
+			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target, &e.ReplyTo, &e.Edited, &e.Redacted); err != nil {
 			return nil, err
 		}
+		e.Cursor = MakeCursor(e.Timestamp, e.ID)
 		entries = append(entries, e)
 	}
 	if entries == nil {
@@ -239,7 +283,7 @@ func (l *Logger) QueryAll(userID string, p QueryParams) ([]*Entry, error) {
 	where, args := l.buildWhere(userID, p)
 	args = append(args, p.Limit, p.Offset)
 	q := fmt.Sprintf(`
-		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target
+		SELECT id, user_id, network_id, network_name, channel, nick, type, text, timestamp, msgid, target, reply_to, edited, redacted
 		FROM message_logs WHERE %s
 		ORDER BY timestamp ASC
 		LIMIT $%d OFFSET $%d`, where, len(args)-1, len(args))
@@ -254,7 +298,7 @@ func (l *Logger) QueryAll(userID string, p QueryParams) ([]*Entry, error) {
 	for rows.Next() {
 		e := &Entry{}
 		if err := rows.Scan(&e.ID, &e.UserID, &e.NetworkID, &e.NetworkName,
-			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target); err != nil {
+			&e.Channel, &e.Nick, &e.Type, &e.Text, &e.Timestamp, &e.MsgID, &e.Target, &e.ReplyTo, &e.Edited, &e.Redacted); err != nil {
 			return nil, err
 		}
 		entries = append(entries, e)
@@ -317,8 +361,12 @@ func (e *Entry) ToRawLine() string {
 		if e.Channel == "" {
 			return "" // DM with no channel target — skip
 		}
-		return fmt.Sprintf("@msgid=%s @time=%s :%s!*@* %s %s :%s",
-			e.replayMsgID(), ts, e.Nick, e.Type, e.Channel, e.Text)
+		tags := "msgid=" + e.replayMsgID()
+		if e.ReplyTo != "" {
+			tags += ";+draft/reply=" + e.ReplyTo
+		}
+		return fmt.Sprintf("@%s @time=%s :%s!*@* %s %s :%s",
+			tags, ts, e.Nick, e.Type, e.Channel, e.Text)
 	}
 	return ""
 }
@@ -370,6 +418,9 @@ func (l *Logger) DeleteAll(userID string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if _, err := l.db.Exec(`DELETE FROM reactions WHERE user_id=$1`, userID); err != nil {
+		return 0, err
+	}
 	return res.RowsAffected()
 }
 
@@ -405,6 +456,9 @@ func (l *Logger) runRetention() {
 			log.Printf("logging: retention delete %s: %v", uid, err)
 			continue
 		}
+		if _, err := l.db.Exec(`DELETE FROM reactions WHERE user_id=$1 AND created_at < $2`, uid, cutoff); err != nil {
+			log.Printf("logging: retention reactions %s: %v", uid, err)
+		}
 		n, _ := res.RowsAffected()
 		if n > 0 {
 			log.Printf("logging: retention: removed %d entries for user %s (>%d days)", n, uid, days)
@@ -419,7 +473,7 @@ func parseIRCLine(raw, networkID, networkName string) *Entry {
 
 	// Parse IRCv3 tags (@tag=val ...) — extract server-time before stripping
 	var serverTime time.Time
-	var msgID string
+	var msgID, replyTo string
 	if strings.HasPrefix(line, "@") {
 		sp := strings.Index(line, " ")
 		if sp < 0 {
@@ -429,6 +483,9 @@ func parseIRCLine(raw, networkID, networkName string) *Entry {
 		for _, tag := range strings.Split(tagStr, ";") {
 			if strings.HasPrefix(tag, "msgid=") {
 				msgID = tag[6:]
+			}
+			if strings.HasPrefix(tag, "+draft/reply=") {
+				replyTo = tag[13:]
 			}
 			if strings.HasPrefix(tag, "time=") {
 				if t, err := time.Parse(time.RFC3339Nano, tag[5:]); err == nil {
@@ -486,6 +543,7 @@ func parseIRCLine(raw, networkID, networkName string) *Entry {
 		Type:        cmd,
 		Timestamp:   now,
 		MsgID:       msgID,
+		ReplyTo:     replyTo,
 	}
 
 	// params splits the remaining text respecting the trailing ":param" convention
@@ -634,6 +692,15 @@ func (l *Logger) buildWhere(userID string, p QueryParams) (string, []interface{}
 	}
 	if p.ChatOnly {
 		conds = append(conds, "type IN ('PRIVMSG','NOTICE')")
+	}
+	if p.Mentions {
+		// Lines that contain the user's nick on that network, written by
+		// someone else. The client narrows this to whole words.
+		conds = append(conds, `type IN ('PRIVMSG','NOTICE') AND EXISTS (
+			SELECT 1 FROM networks n
+			 WHERE n.id = message_logs.network_id AND n.user_id = message_logs.user_id
+			   AND n.nick <> '' AND lower(message_logs.nick) <> lower(n.nick)
+			   AND strpos(lower(message_logs.text), lower(n.nick)) > 0)`)
 	}
 	if !p.DateFrom.IsZero() {
 		add("timestamp >= $%d", p.DateFrom)

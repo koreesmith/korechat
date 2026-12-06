@@ -16,6 +16,12 @@ const (
 	RoleUser  Role = "user"  // normal user: manage own networks/settings
 )
 
+// Where an account's password is kept.
+const (
+	SourceLocal = "local" // a password hash stored here
+	SourceLDAP  = "ldap"  // checked by the directory at each sign-in; none stored
+)
+
 // User is a KoreChat application account.
 type User struct {
 	ID               string    `json:"id"`
@@ -31,8 +37,13 @@ type User struct {
 	SidebarIgnored       string    `json:"sidebar_ignored"`        // JSON-encoded []string of ignored nicks
 	DefaultChannels      string    `json:"default_channels"`       // JSON-encoded map[netId]chanName
 	Role             Role      `json:"role"`
+	AuthSource       string    `json:"auth_source"` // SourceLocal or SourceLDAP
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
+
+	// Filled in for the admin list only.
+	DisabledAt         *time.Time `json:"disabled_at,omitempty"`          // switched off
+	DirectoryCheckedAt *time.Time `json:"directory_checked_at,omitempty"` // last confirmed by the directory
 }
 
 // SetPassword hashes and stores a plaintext password.
@@ -52,6 +63,9 @@ func (u *User) SetPassword(plain string) error {
 func (u *User) CheckPassword(plain string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(plain)) == nil
 }
+
+// FromDirectory reports whether the directory checks this account's password.
+func (u *User) FromDirectory() bool { return u.AuthSource == SourceLDAP }
 
 // IsAdmin returns true for admin-role users.
 func (u *User) IsAdmin() bool {

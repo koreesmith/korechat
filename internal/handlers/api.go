@@ -2,6 +2,7 @@
 package handlers
 
 import (
+	"sync"
 	"archive/zip"
 	"crypto/rand"
 	"encoding/csv"
@@ -21,9 +22,13 @@ import (
 
 	"github.com/koree/korechat/internal/auth"
 	"github.com/koree/korechat/internal/bnc"
+	"github.com/koree/korechat/internal/config"
 	"github.com/koree/korechat/internal/hub"
 	"github.com/koree/korechat/internal/logging"
 	"github.com/koree/korechat/internal/networks"
+	"github.com/koree/korechat/internal/preview"
+	"github.com/koree/korechat/internal/push"
+	"github.com/koree/korechat/internal/secrets"
 	"github.com/koree/korechat/internal/store"
 	"github.com/koree/korechat/internal/users"
 )
@@ -39,6 +44,26 @@ type API struct {
 	avatarDir  string
 	uploadDir  string
 	snippetDir string
+	preview    *preview.Fetcher
+	dir        Directory       // nil unless LDAP sign-in is configured; use directory()
+	dirMu      sync.RWMutex
+	limiter    *attemptLimiter // failed directory sign-ins
+	sessions   *auth.SessionCache
+	hooks      SessionHooks
+	recheck    recheckState
+	recheckEvery time.Duration
+	recheckMu    sync.Mutex
+	backupMu     sync.Mutex // one backup or restore at a time
+	push         *push.Service // nil unless browser push is set up
+	pushTests    pushLimiter
+	publicURL    string                          // https address of this site; empty: avatars are not published
+	republish    func(userID string, force bool) // tells the IRC connections to refresh the person's avatar
+	recheckKick  chan struct{}
+	moveMu       sync.Mutex
+	moveOffers   map[string]cachedMoveOffer // what the directory said about a local person, kept briefly
+	ldapEnv      config.LDAP    // the settings the environment gave at start
+	box          *secrets.Box   // seals the saved lookup password
+	passkeys     *passkeyState  // nil unless PUBLIC_URL is set up for passkeys
 }
 
 func NewAPI(h *hub.Hub, s *store.DB, bm *bnc.Manager, logger *logging.Logger, jwtSecret, serverName, avatarDir, uploadDir, snippetDir string) *API {
@@ -53,6 +78,9 @@ func NewAPI(h *hub.Hub, s *store.DB, bm *bnc.Manager, logger *logging.Logger, jw
 		avatarDir:  avatarDir,
 		uploadDir:  uploadDir,
 		snippetDir: snippetDir,
+		preview:    preview.NewFetcher(),
+		limiter:    newAttemptLimiter(8, 10*time.Minute),
+		recheckKick: make(chan struct{}, 1),
 	}
 }
 
@@ -149,7 +177,18 @@ func (a *API) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	u, err := a.store.GetUserByUsername(body.Username)
-	if err != nil || !u.CheckPassword(body.Password) {
+	if err != nil || u.FromDirectory() {
+		// Not a local account: the directory decides (and may create the
+		// account on a first sign-in). Local accounts never reach it, so they
+		// keep working when the directory is down.
+		a.signInDirectory(w, r, body.Username, body.Password)
+		return
+	}
+	if !u.CheckPassword(body.Password) {
+		writeErr(w, http.StatusUnauthorized, "invalid username or password")
+		return
+	}
+	if st, err := a.store.SessionState(u.ID); err == nil && st.Disabled {
 		writeErr(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
@@ -249,6 +288,128 @@ func (a *API) GetNetwork(w http.ResponseWriter, r *http.Request) {
 	}
 	n.Status = a.bncMgr.NetworkStatus(n.ID)
 	writeJSON(w, http.StatusOK, redactNetwork(n))
+}
+
+// GetUnread GET /api/v1/unread
+// Windows with unread lines, counted from each window's read marker. Needs
+// message logging; with it off, nothing is saved to count.
+func (a *API) GetUnread(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	ws, err := a.logger.Unread(claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not read unread counts")
+		return
+	}
+	// enabled is false when logging is off: there is nothing saved to count, so
+	// the page keeps its own counts instead of treating the empty list as "all read".
+	enabled := true
+	if s, err := a.logger.GetSettings(claims.UserID); err == nil {
+		enabled = s.Enabled
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"enabled": enabled, "windows": ws})
+}
+
+// SetReadMarker PUT /api/v1/read-markers
+// Body: {"network_id","target","time"}. Marks the window read up to time
+// (default now). A marker never moves back.
+func (a *API) SetReadMarker(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	var body struct {
+		NetworkID string `json:"network_id"`
+		Target    string `json:"target"`
+		Time      string `json:"time"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.NetworkID == "" || body.Target == "" {
+		writeErr(w, http.StatusBadRequest, "network_id and target are required")
+		return
+	}
+	if _, err := a.store.GetNetwork(claims.UserID, body.NetworkID); err != nil {
+		writeErr(w, http.StatusNotFound, "network not found")
+		return
+	}
+	at := time.Now()
+	if body.Time != "" {
+		t, err := time.Parse(time.RFC3339Nano, body.Time)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "bad time")
+			return
+		}
+		if t.Before(at) {
+			at = t
+		}
+	}
+	if err := a.store.AdvanceReadMarker(claims.UserID, body.NetworkID, body.Target, at); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not save the read marker")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// MarkAllRead POST /api/v1/read-markers/all
+func (a *API) MarkAllRead(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	if err := a.store.MarkAllRead(claims.UserID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not mark everything read")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// GetNetworkAvatars GET /api/v1/networks/{id}/avatars
+// Returns the avatar URLs other people on the network have published with
+// IRCv3 metadata, keyed by lowercase nick. Empty when the server does not
+// support metadata.
+func (a *API) GetNetworkAvatars(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	id := chi.URLParam(r, "id")
+	if _, err := a.store.GetNetwork(claims.UserID, id); err != nil {
+		writeErr(w, http.StatusNotFound, "network not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, a.bncMgr.Avatars(id))
+}
+
+// GetInputHistory GET /api/v1/networks/{id}/input-history?target=
+// Returns the lines the user sent in one window, newest first.
+func (a *API) GetInputHistory(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	id := chi.URLParam(r, "id")
+	if _, err := a.store.GetNetwork(claims.UserID, id); err != nil {
+		writeErr(w, http.StatusNotFound, "network not found")
+		return
+	}
+	lines, err := a.store.ListInputHistory(claims.UserID, id, r.URL.Query().Get("target"), 0)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not read input history")
+		return
+	}
+	writeJSON(w, http.StatusOK, lines)
+}
+
+// AddInputHistory POST /api/v1/networks/{id}/input-history {target, text}
+// Remembers one sent line. Credentials are dropped by the store unless the
+// person opted in with keep_services, and then their secrets are replaced.
+func (a *API) AddInputHistory(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	id := chi.URLParam(r, "id")
+	if _, err := a.store.GetNetwork(claims.UserID, id); err != nil {
+		writeErr(w, http.StatusNotFound, "network not found")
+		return
+	}
+	var body struct {
+		Target       string `json:"target"`
+		Text         string `json:"text"`
+		KeepServices bool   `json:"keep_services"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := a.store.AddInputHistory(claims.UserID, id, body.Target, body.Text, body.KeepServices); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not save input history")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // UpdateNetwork PATCH /api/v1/networks/{id}
@@ -383,6 +544,10 @@ func (a *API) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if body.NewPassword != "" {
+		if u.FromDirectory() {
+			writeErr(w, http.StatusForbidden, "your password is managed by your organisation's directory and cannot be changed here")
+			return
+		}
 		if !u.CheckPassword(body.CurrentPassword) {
 			writeErr(w, http.StatusForbidden, "current password is incorrect")
 			return
@@ -422,8 +587,15 @@ func (a *API) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "user not found")
 		return
 	}
-	if !u.CheckPassword(body.Password) {
-		writeErr(w, http.StatusForbidden, "password is incorrect")
+	if ok, status := a.verifyPassword(r, u, body.Password); !ok {
+		switch status {
+		case http.StatusServiceUnavailable:
+			writeErr(w, status, "the directory is unavailable, so your password cannot be checked right now")
+		case http.StatusTooManyRequests:
+			writeErr(w, status, "too many failed attempts, try again in a few minutes")
+		default:
+			writeErr(w, http.StatusForbidden, "password is incorrect")
+		}
 		return
 	}
 
@@ -530,6 +702,7 @@ func (a *API) UploadAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("avatar: user %s uploaded %s", claims.UserID, filename)
+	a.refreshPublishedAvatar(claims.UserID, false)
 	writeJSON(w, http.StatusOK, updated.Safe())
 }
 
@@ -670,9 +843,16 @@ func (a *API) AdminListUsers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	states, _ := a.store.UserStates()
 	safe := make([]*users.User, len(us))
 	for i, u := range us {
 		safe[i] = u.Safe()
+		if st, ok := states[u.ID]; ok {
+			safe[i].DisabledAt = st.DisabledAt
+			if u.FromDirectory() {
+				safe[i].DirectoryCheckedAt = st.CheckedAt
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, safe)
 }
@@ -735,6 +915,10 @@ func (a *API) AdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		patch.Role = users.Role(body.Role)
 	}
 	if body.Password != "" {
+		if target, err := a.store.GetUserByID(id); err == nil && target.FromDirectory() {
+			writeErr(w, http.StatusConflict, "this account signs in with the directory, so it has no password here")
+			return
+		}
 		if err := patch.SetPassword(body.Password); err != nil {
 			writeErr(w, http.StatusUnprocessableEntity, err.Error())
 			return
@@ -744,6 +928,9 @@ func (a *API) AdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
+	}
+	if a.sessions != nil {
+		a.sessions.Forget(id) // a changed role applies to their open session at once
 	}
 	writeJSON(w, http.StatusOK, updated.Safe())
 }
@@ -759,9 +946,16 @@ func (a *API) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Prevent deleting the last admin
+	// Stop their IRC connections first (the rows go with the account), then
+	// end their sessions.
+	a.hooks.suspend(id)
 	if err := a.store.DeleteUser(id); err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
+	}
+	a.hooks.revoke(id)
+	if a.sessions != nil {
+		a.sessions.Forget(id)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -796,6 +990,73 @@ func (a *API) UpdateLogSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s)
+}
+
+// GetHistory GET /api/v1/history
+//
+// One page of a conversation, oldest first, using keyset cursors:
+//
+//	network_id                      required
+//	channel | conversation | server_only=true   which window
+//	kind=chat|membership|all        default chat
+//	before=<cursor> | after=<cursor> | around=<cursor> | around_msgid=<msgid>
+//	before_time=<RFC3339> | after_time=<RFC3339>
+//	limit                           default 100, at most 300
+func (a *API) GetHistory(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromCtx(r.Context())
+	q := r.URL.Query()
+	if q.Get("network_id") == "" {
+		writeErr(w, http.StatusBadRequest, "network_id is required")
+		return
+	}
+	p := logging.HistoryParams{
+		NetworkID:    q.Get("network_id"),
+		Channel:      q.Get("channel"),
+		Conversation: q.Get("conversation"),
+		ServerOnly:   q.Get("server_only") == "true",
+		Kind:         q.Get("kind"),
+		Before:       q.Get("before"),
+		After:        q.Get("after"),
+		Around:       q.Get("around"),
+	}
+	if v := q.Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			p.Limit = n
+		}
+	}
+	for name, dst := range map[string]*time.Time{"before_time": &p.BeforeTime, "after_time": &p.AfterTime} {
+		if v := q.Get(name); v != "" {
+			t, err := time.Parse(time.RFC3339Nano, v)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, "bad "+name)
+				return
+			}
+			*dst = t
+		}
+	}
+	if id := q.Get("around_msgid"); id != "" && p.Around == "" {
+		c, err := a.logger.CursorForMsgID(claims.UserID, p.NetworkID, id)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "message not found")
+			return
+		}
+		p.Around = c
+	}
+	for _, c := range []string{p.Before, p.After, p.Around} {
+		if c == "" {
+			continue
+		}
+		if _, _, err := logging.ParseCursor(c); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad cursor")
+			return
+		}
+	}
+	page, err := a.logger.History(claims.UserID, p)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not read history")
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 // QueryLogs GET /api/v1/logs
@@ -858,6 +1119,12 @@ func (a *API) QueryLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.Get("membership_only") == "true" {
 		p.MembershipOnly = true
+	}
+	if q.Get("chat_only") == "true" {
+		p.ChatOnly = true
+	}
+	if q.Get("mentions") == "true" {
+		p.Mentions = true
 	}
 	result, err := a.logger.Query(claims.UserID, p)
 	if err != nil {

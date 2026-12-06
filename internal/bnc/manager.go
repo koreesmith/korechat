@@ -16,6 +16,8 @@ type Manager struct {
 	logFn     LogFunc    // may be nil
 	replayFn  ReplayFunc // may be nil
 	ircDebug  bool
+	pushFn    PushFunc // may be nil
+	avatarFn  AvatarFunc // may be nil
 
 	// persistChansFn is called after every JOIN/PART to save the channel list.
 	// Set via SetPersistChannelsFn before Start(). May be nil (no persistence).
@@ -162,6 +164,18 @@ func (m *Manager) Send(networkID, line string) {
 	}
 }
 
+// Notify sends a line to every browser session attached to a network and
+// returns how many received it. Zero means nobody is connected right now.
+func (m *Manager) Notify(networkID, line string) int {
+	m.mu.RLock()
+	c, ok := m.conns[networkID]
+	m.mu.RUnlock()
+	if !ok {
+		return 0
+	}
+	return c.fanOutCount(line)
+}
+
 // NetworkStatus returns the current connection status of a network.
 func (m *Manager) NetworkStatus(networkID string) networks.Status {
 	m.mu.RLock()
@@ -184,6 +198,24 @@ func (m *Manager) ConnectedNick(networkID string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.currentNick
+}
+
+// Avatars returns the avatar URLs other users have published through IRCv3
+// metadata on a network, keyed by lowercase nick.
+func (m *Manager) Avatars(networkID string) map[string]string {
+	m.mu.RLock()
+	c, ok := m.conns[networkID]
+	m.mu.RUnlock()
+	out := map[string]string{}
+	if !ok {
+		return out
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, v := range c.avatars {
+		out[k] = v
+	}
+	return out
 }
 
 // Shutdown stops all persistent connections gracefully.
