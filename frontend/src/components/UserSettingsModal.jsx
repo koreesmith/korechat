@@ -1,4 +1,5 @@
 import React from "react";
+import { BackupPanel } from "./BackupPanel.jsx";
 import { THEMES, useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { Avatar, _avatarCache } from "./Avatar.jsx";
@@ -339,7 +340,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                 {profileTab==="data"&&(
                   <div style={{display:"flex",flexDirection:"column",gap:12}}>
                     <div style={{fontSize:13,color:T.textDim,...MONO,lineHeight:1.6}}>
-                      Download a zip archive of all your data: profile info, network configurations, and message logs.
+                      Download a zip archive of all your data to read it, or make a backup below that can be restored here or on another server.
                     </div>
                     <button onClick={handleExportData} disabled={dataExporting}
                       style={{...MONO,width:"100%",padding:"9px 0",borderRadius:5,fontSize:14,
@@ -349,6 +350,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                         color:dataExporting?T.textFaint:T.accent,opacity:dataExporting?0.6:1}}>
                       {dataExporting?"Exporting…":"⬇ Export My Data"}
                     </button>
+                    <BackupPanel scope="user" T={T} MONO={MONO}/>
                   </div>
                 )}
 

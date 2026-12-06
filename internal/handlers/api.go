@@ -52,6 +52,7 @@ type API struct {
 	recheck    recheckState
 	recheckEvery time.Duration
 	recheckMu    sync.Mutex
+	backupMu     sync.Mutex // one backup or restore at a time
 	recheckKick  chan struct{}
 	ldapEnv      config.LDAP    // the settings the environment gave at start
 	box          *secrets.Box   // seals the saved lookup password

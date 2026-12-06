@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTheme } from "../theme.jsx";
 import { AuthAPI } from "../api.js";
 import { nickColor } from "../helpers.jsx";
+import { BackupPanel } from "../components/BackupPanel.jsx";
 
 // ─── Admin Panel ──────────────────────────────────────────────────────────────
 export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
@@ -123,6 +124,11 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
               No users yet
             </div>
           )}
+        </div>
+
+        <div style={{marginTop:28}}>
+          <div style={{fontSize:17,fontWeight:800,color:T.textBright,marginBottom:10}}>Backup and restore</div>
+          <BackupPanel scope="instance" T={T} MONO={MONO}/>
         </div>
       </div>
 

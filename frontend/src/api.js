@@ -68,3 +68,25 @@ export const AuthAPI = {
   ldapReset:    ()    => fetch(`${API_BASE}/admin/ldap/settings`,{method:"DELETE",credentials:"include"}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"could not remove");return j;}),
   ldapTest:     (username) => fetch(`${API_BASE}/admin/ldap/test`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username}),credentials:"include"}).then(r=>r.json()),
 };
+
+// ─── Backup and restore ──────────────────────────────────────────────────────
+// Downloads come back as a file, so they are not JSON. The passphrase travels
+// in the request body, never in a URL.
+export const BackupAPI = {
+  download: async (admin, body) => {
+    const r = await fetch(`${API_BASE}/${admin ? "admin/" : ""}backup/export`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), credentials: "include" });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "could not make the backup"); }
+    return { blob: await r.blob(), disposition: r.headers.get("Content-Disposition"), note: r.headers.get("X-Backup-Note") };
+  },
+  // The file goes last: the server reads the other fields before it starts on the file.
+  restore: async (admin, fields, file) => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(fields)) fd.append(k, String(v));
+    fd.append("file", file);
+    const r = await fetch(`${API_BASE}/${admin ? "admin/" : ""}backup/restore`, { method: "POST", body: fd, credentials: "include" });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "the restore failed");
+    return j;
+  },
+};
