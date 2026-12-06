@@ -5,6 +5,7 @@ import { AuthAPI } from "./api.js";
 import { LoginPage, SetupPage } from "./pages/AuthPages.jsx";
 import { KoreChat } from "./KoreChat.jsx";
 import { AdminPanel } from "./pages/AdminPanel.jsx";
+import { UpdateBanner } from "./components/UpdateBanner.jsx";
 
 // ─── Root App ─────────────────────────────────────────────────────────────────
 // Handles the top-level routing: setup → login → chat (+ admin panel)
@@ -79,6 +80,7 @@ export default function App() {
           {T.label}
         </button>
         {children}
+        <UpdateBanner T={T}/>
       </div>
     </ThemeCtx.Provider>
   );
@@ -98,6 +100,7 @@ export default function App() {
             <AdminPanel currentUser={me} onBack={()=>setView("chat")} theme={theme} toggleTheme={toggleTheme}/>
           </div>
         )}
+        <UpdateBanner T={T}/>
       </div>
     </ThemeCtx.Provider>
   );

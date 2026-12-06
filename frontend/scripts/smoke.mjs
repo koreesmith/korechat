@@ -1968,6 +1968,51 @@ for (const on of [false, true]) {
   if (errors.length) failed = true;
   await page.close();
 }
+// A newer build on the server: a bar offers a reload, and nothing reloads by itself.
+{
+  const errors = [];
+  const run = async (name, served) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page.on("pageerror", e => errors.push(String(e)));
+    await installFixture(page);
+    // The page itself loads as built. Only the update check's own request sees `served`.
+    await page.route(base + "/", async route => {
+      if (route.request().resourceType() === "document") return route.continue();
+      const r = await route.fetch();
+      return route.fulfill({ response: r, body: served ? served(await r.text()) : await r.text() });
+    });
+    let loads = 0;
+    page.on("load", () => loads++);
+    await page.goto(base);
+    await page.getByText("ameth", { exact: true }).first().waitFor({ timeout: 8000 });
+    return { page, loads: () => loads };
+  };
+  try {
+    let r = await run("same");
+    await r.page.waitForTimeout(1500);
+    if (await r.page.getByTestId("update-banner").count()) errors.push("the bar showed for the same build");
+    await r.page.close();
+
+    r = await run("newer", html => html.replace(/\/assets\/index-[A-Za-z0-9_-]+\.js/, "/assets/index-NEWBUILD.js"));
+    const bar = r.page.getByTestId("update-banner");
+    await bar.waitFor({ timeout: 5000 });
+    if (!/new version/i.test(await bar.innerText())) errors.push("bar text: " + (await bar.innerText()));
+    await r.page.waitForTimeout(800);
+    if (r.loads() !== 1) errors.push("the page reloaded by itself: " + r.loads());
+    await bar.getByRole("button", { name: "Dismiss" }).click();
+    if (await bar.count()) errors.push("dismiss did not close the bar");
+    await r.page.close();
+
+    r = await run("reload", html => html.replace(/\/assets\/index-[A-Za-z0-9_-]+\.js/, "/assets/index-NEWBUILD.js"));
+    await r.page.getByTestId("update-banner").waitFor({ timeout: 5000 });
+    await Promise.all([r.page.waitForEvent("load", { timeout: 8000 }), r.page.getByRole("button", { name: "Reload" }).click()]);
+    await r.page.close();
+  } catch (e) {
+    errors.push("update bar: " + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} update bar${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+}
 await browser.close();
 await server.close();
 process.exit(failed ? 1 : 0);
