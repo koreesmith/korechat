@@ -32,6 +32,7 @@ import { queueNickCheck } from "./nickCheck.js";
 import { loadOlderHistory as loadOlderHistoryImpl, loadNewerHistory as loadNewerHistoryImpl, jumpToMessage as jumpToMessageImpl, jumpToLatest as jumpToLatestImpl } from "./chatHistory.js";
 import { handleIrcLine as handleIrcLineImpl } from "./ircHandler.js";
 import { handleSendText as handleSendTextImpl } from "./sendHandler.js";
+import { reactionNotice } from "./capsReport.js";
 import { handleCodeUpload as handleCodeUploadImpl, handlePhotoUpload as handlePhotoUploadImpl } from "./uploads.js";
 import { ContextMenus } from "./components/ContextMenus.jsx";
 import { ChatHeader } from "./components/ChatHeader.jsx";
@@ -272,6 +273,8 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
   const connections  = useRef({});  // networkId → WS handle
   const networksRef  = useRef({});  // always-current mirror of state.networks
+  const capsRef      = useRef({ caps:{}, offered:{} }); // always-current mirror of what the servers offered and granted
+  const reactWarned  = useRef({});                      // networks already told that reactions are not being sent
   const myNickRef    = useRef({});  // always-current mirror of state.myNick
   const channelsRef  = useRef({});  // always-current mirror of state.channels
   const messagesRef  = useRef({});  // always-current mirror of state.messages
@@ -739,7 +742,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
   const [thread, setThread] = useState(null);     // { netId, msgid }
   const [showSaved, setShowSaved] = useState(false);
   useEffect(() => { loadSaved(); }, []);
-  const handleSend = useCallback((...a) => handleSendTextImpl({ replyRef, clearReply, checkNick, activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory }, ...a), [activeNet, activeChanName, addSys, ensureChan, connectNetwork, reconnectNetwork, disconnectNetwork, clearReply]);
+  const handleSend = useCallback((...a) => handleSendTextImpl({ capsInfo: id => ({ offered: capsRef.current.offered?.[id] || [], acked: capsRef.current.caps?.[id] || [] }), replyRef, clearReply, checkNick, activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory }, ...a), [activeNet, activeChanName, addSys, ensureChan, connectNetwork, reconnectNetwork, disconnectNetwork, clearReply]);
   // Note: reads networks/myNick/channels via refs — not in dep array on purpose
 
   const handlePhotoUpload = useCallback((...a) => handlePhotoUploadImpl({ addSys, activeNet, activeChanName, handleSend }, ...a), [activeNet, activeChanName, addSys, handleSend]);
@@ -772,6 +775,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     setTimeout(() => setHighlightId(h => (h === id ? "" : h)), 4000);
   }, [activeNet, activeChanName, jumpToMessage]);
 
+  capsRef.current = { caps: state.caps, offered: state.offered };
   const caps = state.caps?.[activeNet] || EMPTY_CAPS;
   const ownMsg = useCallback(msg => (msg.nick || "").toLowerCase() === (myNickRef.current[activeNet] || "").toLowerCase(), [activeNet]);
 
@@ -781,6 +785,10 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       const conn = connections.current[activeNet];
       if (!conn?.ready || !msg.msgid || !activeChanName) return;
       const me = myNickRef.current[activeNet];
+      // Without message-tags the bouncer cannot pass a reaction on. Say so once
+      // per network instead of showing a count only this person sees.
+      const unsent = reactionNotice(capsRef.current.caps?.[activeNet]);
+      if (unsent && !reactWarned.current[activeNet]) { reactWarned.current[activeNet] = true; addSys(activeNet, activeChanName, unsent); }
       const remove = mine(reactionsFor(activeNet, msg.msgid), emoji, me);
       conn.send(reactionLine(activeChanName, msg.msgid, emoji, remove));
       // Shown at once. A server that echoes it back changes nothing.

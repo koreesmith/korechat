@@ -44,6 +44,7 @@ export const INIT = {
   seenMsgIds:{}, // msgid→true for dedup of server history replay
   seenCount:0,   // approximate size of seenMsgIds, drives pruning
   caps:{},       // { [netId]: ["message-tags", "draft/message-redaction", ...] } the server granted
+  offered:{},    // { [netId]: ["message-tags", "sasl=PLAIN", ...] } everything the server offered
   isupport:{},   // { [netId]: { CHANTYPES, CASEMAPPING, PREFIX, NETWORK, ... } } from the BNC
   replaying:new Set(), // netIds currently in BNC ring buffer replay — suppress unread
   presence:{}, // { [netId]: { [nick]: "online"|"offline" } }
@@ -262,6 +263,9 @@ export function reducer(s, a) {
     }
     case "SET_CAPS": {
       return { ...s, caps:{...s.caps, [a.netId]:a.caps} };
+    }
+    case "SET_OFFERED": {
+      return { ...s, offered:{...s.offered, [a.netId]:a.offered} };
     }
     // An edit or deletion of a message already shown. Only the author may edit.
     case "MODIFY_MSG": {

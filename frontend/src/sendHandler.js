@@ -1,5 +1,6 @@
 import { STATUS_CHAN, isChanName } from "./state.js";
 import { CMDS } from "./commands.js";
+import { describeCaps } from "./capsReport.js";
 
 export function handleSendText(c, text) {
   const { checkNick, activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory } = c;
@@ -372,6 +373,13 @@ export function handleSendText(c, text) {
         conn.send(rest);
         sys(`→ ${rest}`);
         break;
+
+      case "/caps": {
+        if (!netId) { sys("No network selected."); break; }
+        const info = c.capsInfo ? c.capsInfo(netId) : { offered: [], acked: [] };
+        describeCaps(info.offered, info.acked).forEach(sys);
+        break;
+      }
 
       case "/clear":
         // Clear by flooding with an empty visual marker — simplest approach

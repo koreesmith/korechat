@@ -130,3 +130,36 @@ func TestCap_AckAfterRegistrationDoesNotRestartSASLOrEnd(t *testing.T) {
 		t.Errorf("a post-registration ACK must not trigger AUTHENTICATE or CAP END, got %v", lines)
 	}
 }
+
+// /caps reads what the server offered, including capabilities KoreChat does
+// not ask for, and the values some of them carry.
+func TestCap_OfferedNoticeListsEverythingTheServerOffered(t *testing.T) {
+	c := &Conn{
+		serverCaps: map[string]bool{"message-tags": true, "sasl": true, "some-vendor-cap": true},
+		capValues:  map[string]string{"sasl": "PLAIN,EXTERNAL"},
+	}
+	want := ":*bnc* NOTICE * :offered:message-tags sasl=PLAIN,EXTERNAL some-vendor-cap"
+	if got := c.offeredNotice(); got != want {
+		t.Errorf("offeredNotice = %q, want %q", got, want)
+	}
+	if got := (&Conn{serverCaps: map[string]bool{}}).offeredNotice(); got != "" {
+		t.Errorf("with nothing offered the notice is %q, want none", got)
+	}
+}
+
+func TestCap_PageIsToldWhatWasOfferedAndWhatWasGranted(t *testing.T) {
+	p := ergoProfile()
+	p.caps = append(p.caps, "some-vendor-cap")
+	f := startFakeIRCd(t, p)
+	c := harnessConn(t, f, nil, "#test")
+	if !f.WaitFor("JOIN #test") {
+		t.Fatal("never joined")
+	}
+	waitFor(t, "the offered list", func() bool { return strings.Contains(c.offeredNotice(), "some-vendor-cap") })
+	if strings.Contains(c.capsNotice(), "some-vendor-cap") {
+		t.Errorf("a capability that was never asked for is listed as granted: %q", c.capsNotice())
+	}
+	if !strings.Contains(c.capsNotice(), "message-tags") {
+		t.Errorf("message-tags is not listed as granted: %q", c.capsNotice())
+	}
+}
