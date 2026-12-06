@@ -2,6 +2,7 @@ import { STATUS_CHAN, isChanName } from "./state.js";
 import { CMDS } from "./commands.js";
 import { describeCaps } from "./capsReport.js";
 import { passThrough, clonesProblem } from "./serverCommands.js";
+import { buildMetadata, expectMetadata } from "./metadataCmd.js";
 
 export function handleSendText(c, text) {
   const { checkNick, activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory } = c;
@@ -395,7 +396,22 @@ export function handleSendText(c, text) {
         if (!rest) { sys("Usage: /raw <IRC command>"); break; }
         conn.send(rest);
         sys(`→ ${rest}`);
+        // A hand-typed METADATA command wants its answer shown too.
+        if (/^metadata\s/i.test(rest) && netId && chan) expectMetadata(netId, chan);
         break;
+
+      case "/metadata": {
+        // IRCv3 user metadata. The server's answers are shown where this was typed.
+        const info = c.capsInfo ? c.capsInfo(netId) : { acked: [] };
+        const r = buildMetadata(args, rest, myNickRef.current[netId] || "", info.acked);
+        if (r.error) { sys(r.error); break; }
+        if (r.info) { sys(r.info); break; }
+        if (!conn?.ready) { sys("Not connected."); break; }
+        conn.send(r.line);
+        sys(`→ ${r.line}`);
+        expectMetadata(netId, chan);
+        break;
+      }
 
       case "/caps": {
         if (!netId) { sys("No network selected."); break; }
