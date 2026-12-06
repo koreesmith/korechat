@@ -17,6 +17,8 @@
     /* Nothing on a phone scrolls sideways. */
     @media (max-width: 768px) { #root { overflow-x: hidden; } .kc-header, .kc-inputbar { max-width: 100vw; } }
     /* Bigger targets for a finger. */
+    .kc-send { display: none; }
+    @media (pointer: coarse) { .kc-send { display: flex; } }
     @media (pointer: coarse) {
       .kc-header button, .kc-inputbar button, .kc-drawer button, .kc-actionbar button { min-height: 40px; min-width: 40px; }
     }

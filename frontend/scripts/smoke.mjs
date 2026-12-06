@@ -1799,6 +1799,24 @@ for (const on of [false, true]) {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(300);
 
+    step = "send button on a touch screen";
+    {
+      const send = page.getByTestId("send");
+      if (!(await send.isVisible())) errors.push("no send button on a touch screen");
+      else {
+        if (!(await send.isDisabled())) errors.push("the send button was usable with an empty box");
+        const area = page.getByPlaceholder(/^Message/).first();
+        await area.fill("hello from the send button");
+        if (await send.isDisabled()) errors.push("the send button stayed disabled with text in the box");
+        const bb = await send.boundingBox();
+        if (!bb || bb.width < 40 - 1 && bb.height < 40 - 1) errors.push("the send button is too small to tap");
+        await send.tap();
+        await page.getByText("hello from the send button").first().waitFor({ timeout: 5000 });
+        if ((await area.inputValue()) !== "") errors.push("the box was not emptied after sending");
+        if (!(await send.isDisabled())) errors.push("the send button stayed usable with an empty box");
+      }
+    }
+
     step = "install card";
     await page.getByText("☰").first().tap();
     await page.getByText("Add network").waitFor({ timeout: 3000 });
@@ -2031,8 +2049,8 @@ for (const on of [false, true]) {
     await page.getByText(/Metadata is on for this network \(draft\/metadata\)/).first().waitFor({ timeout: 3000 });
 
     step = "raw METADATA is shown too";
-    await sayOn(page, "/raw METADATA koree LIST");
-    await page.waitForFunction(() => document.body.innerText.split("koree avatar = https://irc.test/avatars/me.jpg").length > 2, null, { timeout: 5000 });
+    await sayOn(page, "/raw METADATA carol LIST");
+    await page.getByText("carol avatar = https://irc.test/avatars/me.jpg?v=1").first().waitFor({ timeout: 5000 });
 
     step = "updates nobody asked for stay silent";
     await page.waitForTimeout(13000); // the window for answers closes
