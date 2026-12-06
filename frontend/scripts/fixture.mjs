@@ -266,8 +266,8 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
     const online = new Set(["alice", "bob", "chanserv", "nickserv", "betamax", "amethbot", "koree"]);
     ws.onMessage(raw => {
       for (const line of String(raw).split(/\r?\n/).filter(Boolean)) {
-        // UnrealIRCd's clones and plainusers modules. The reply shapes are WHOIS-style
-        // lines about a nick (inferred from what a real server printed), and a notice.
+        // UnrealIRCd's clones and plainusers modules, as a real server answered:
+        // one notice per clone ("IP (nick!user@host)") and a count, and a notice for plainusers.
         const cm = line.match(/^(CLONES|PLAINUSERS)\b/i);
         if (cm) {
           sentCommands.push(line);
@@ -275,10 +275,8 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
             send(`:irc.test NOTICE koree :*** Help on /clones ***`);
             send(`:irc.test NOTICE koree :CLONES <min-num-of-sessions|nickname> [server]`);
           } else if (cm[1].toUpperCase() === "CLONES") {
-            for (const [n, host, ip] of [["sig11", "helmsley.irccloud.com", "5.254.36.58"], ["sig11", "hampstead.irccloud.com", "5.254.36.61"]]) {
-              send(`:irc.test 379 koree ${n} :is using modes +iwxz`);
-              send(`:irc.test 378 koree ${n} :is connecting from *@${host} ${ip}`);
-            }
+            for (const n of ["AmethBot", "AmethRelay", "kasabot"]) send(`:irc.test NOTICE koree :139.94.6.85 (${n}!${n.toLowerCase()}@139.94.6.85)`);
+            send(`:irc.test NOTICE koree :3 clones found`);
           } else {
             send(`:irc.test NOTICE koree :[plainusers] Found: sig11`);
           }

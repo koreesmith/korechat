@@ -166,7 +166,7 @@ Mentions, direct messages and reminders can reach a device when KoreChat is clos
 - `/clones <min-sessions|nick> [server]` lists users sharing an address: with a number, those with at least that many sessions; with a nick, that person's clones; optionally on another server. `/clones` on its own makes the module show its built-in help. Needs the `third/clones` module, and the server may limit it to operators.
 - `/plainusers` lists users who are not connected over TLS. Needs the `third/plainusers` module; the server limits it to operators.
 
-KoreChat checks the arguments to `/clones`, sends the command, switches to the network's status window, and shows the replies there. Replies that say "is ..." about a person (for example `is using modes +iwxz`) now name the person, so a list of several people can be read. If the server does not have a module, its own "unknown command" reply is shown. `/help clones` and `/help plainusers` give the short form.
+KoreChat checks the arguments to `/clones`, sends the command, switches to the network's status window, and shows the replies there. On UnrealIRCd the module answers with one notice per clone in the form `IP (nick!user@host)` followed by a count such as `3 clones found`. If the server does not have a module, its own "unknown command" reply is shown. `/help clones` and `/help plainusers` give the short form.
 
 ## Backup and restore
 
