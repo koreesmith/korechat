@@ -68,6 +68,14 @@ type TestResult struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// refused is ErrInvalidCredentials with the reason attached. The person is only
+// ever told "invalid username or password"; the reason is for the server log,
+// so an administrator can tell a wrong search from a wrong password from a
+// missing group. It never holds a password.
+func refused(format string, args ...interface{}) error {
+	return fmt.Errorf("%w: %s", ErrInvalidCredentials, fmt.Sprintf(format, args...))
+}
+
 // validName is what a directory value must look like to become a KoreChat
 // username. It keeps odd characters out of URLs, logs and the user list.
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$`)
@@ -232,12 +240,16 @@ func (c *Client) lookup(conn *ldap.Conn, username string) (*found, error) {
 	if err != nil {
 		var le *ldap.Error
 		if errors.As(err, &le) && le.ResultCode == ldap.LDAPResultSizeLimitExceeded {
-			return nil, ErrInvalidCredentials // more than one match: ambiguous, refuse
+			return nil, refused("more than one entry matches the search filter under %s, so it is refused", c.cfg.UserBase) // ambiguous
 		}
 		return nil, fmt.Errorf("%w: search: %v", ErrUnavailable, err)
 	}
-	if len(res.Entries) != 1 {
-		return nil, ErrInvalidCredentials
+	switch len(res.Entries) {
+	case 1:
+	case 0:
+		return nil, refused("no entry matches the search filter %s under %s", Fill(c.cfg.UserFilter, username, ""), c.cfg.UserBase)
+	default:
+		return nil, refused("more than one entry matches the search filter under %s, so it is refused", c.cfg.UserBase)
 	}
 	e := res.Entries[0]
 	name := e.GetAttributeValue(c.cfg.UsernameAttr)
@@ -290,7 +302,7 @@ func (c *Client) Authenticate(ctx context.Context, username, password string) (*
 		if unavailable(err) {
 			return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 		}
-		return nil, ErrInvalidCredentials
+		return nil, refused("the directory did not accept that password for %s", f.dn)
 	}
 
 	// Group checks use the lookup account, which may be able to read what the
@@ -305,7 +317,7 @@ func (c *Client) Authenticate(ctx context.Context, username, password string) (*
 			return nil, err
 		}
 		if !ok {
-			return nil, ErrInvalidCredentials
+			return nil, refused("the password is right, but %s does not match the allow filter %s", f.dn, Fill(c.cfg.AllowFilter, username, f.dn))
 		}
 	}
 	if c.cfg.AdminFilter != "" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/koree/korechat/internal/config"
@@ -188,4 +189,37 @@ func TestRealDirectoryTLS(t *testing.T) {
 			t.Errorf("%s: err = %v, want the connection refused", name, err)
 		}
 	}
+}
+
+// A refusal says why, for the server log. The person is told nothing of it.
+func TestRealDirectoryRefusalsSayWhy(t *testing.T) {
+	c := realDir(t, nil)
+	ctx := context.Background()
+	for name, tc := range map[string]struct{ user, pass, want string }{
+		"unknown":        {"nobody", "x", "no entry matches the search filter (uid=nobody)"},
+		"wrong password": {"alice", "nope", "did not accept that password for uid=alice,"},
+	} {
+		_, err := c.Authenticate(ctx, tc.user, tc.pass)
+		if !errors.Is(err, ErrInvalidCredentials) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want a refusal containing %q", name, err, tc.want)
+		}
+		if strings.Contains(err.Error(), tc.pass) && tc.pass != "x" {
+			t.Errorf("%s: the password is in the message: %v", name, err)
+		}
+	}
+	amb := realDir(t, func(l *config.LDAP) { l.UserFilter = "(|(uid={username})(mail={username}))" })
+	if _, err := amb.Authenticate(ctx, "twin@example.org", "twin-pass"); err == nil || !strings.Contains(err.Error(), "more than one entry") {
+		t.Errorf("ambiguous: %v", err)
+	}
+	grp := realDir(t, func(l *config.LDAP) {
+		l.GroupBase = "ou=groups,dc=example,dc=org"
+		l.AllowFilter = "(&(cn=chat-admins)(member={dn}))"
+	})
+	// a person who is not in the group
+	for _, u := range [][2]string{{"bob", "bob-pass"}, {"carol", "carol-pass"}} {
+		if _, err := grp.Authenticate(ctx, u[0], u[1]); err != nil && strings.Contains(err.Error(), "does not match the allow filter") {
+			return
+		}
+	}
+	t.Error("no one outside the group got the allow-filter reason")
 }
