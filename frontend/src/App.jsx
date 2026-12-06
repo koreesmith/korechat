@@ -1,3 +1,4 @@
+import { disablePush } from "./push.js";
 import { useEffect, useState } from "react";
 import { THEMES, ThemeCtx } from "./theme.jsx";
 import { AuthAPI } from "./api.js";
@@ -59,6 +60,7 @@ export default function App() {
   }, []);
 
   const handleLogout = async () => {
+    await disablePush(); // this device stops receiving push for the account that is signing out
     await AuthAPI.logout();
     setMe(null);
     setView("login");

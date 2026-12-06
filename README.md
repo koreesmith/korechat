@@ -137,6 +137,19 @@ scripts/rehearse-upgrade.sh korechat.dump
 
 It loads your `pg_dump` into a throwaway Postgres, upgrades it with the current code and reports row counts before and after. The full checklist, including what to check by hand and how to roll back, is in [docs/release-checklist.md](docs/release-checklist.md).
 
+## Push notifications
+
+Mentions, direct messages and reminders can reach a device when KoreChat is closed, through the browser's own push service (Web Push). Turn it on per device in Settings, Notifications, "Push notifications on this device", and use "Send a test" to check it.
+
+- **Needs https.** Browsers only allow push on secure pages (or `localhost`). Over plain http the section explains that and offers nothing. On iPhone and iPad it also needs KoreChat added to the Home Screen first.
+- **Only when no page is open.** A push is sent only if none of your browser tabs is connected to that network; with a tab open, that tab notifies you as before, so you are not told twice. A tab that is open but in the background still gets the push.
+- **Your settings apply.** Pause, quiet hours, muted windows and per-window levels are copied to the server whenever you change them and are checked for every push. Quiet hours use the time zone of the device. A window set to "Every message" still only pushes mentions and direct messages, not every channel line.
+- **Short by default.** A push says who wrote and where ("bob mentioned you" in the title of the channel), never the message, unless you tick "Show the message text in the notification" for that device. The payload is encrypted for the device; the browser's push service cannot read it.
+- **Keys.** The server makes its VAPID keys on first start and keeps them in `PUSH_KEY_DIR` (`./data/keys` in docker compose, mounted as `/data/keys`). Keep that folder: if it is lost, every device has to turn push on again. `PUSH_CONTACT` is the contact (`mailto:` or `https://`) sent to the push services; it defaults to `https://SERVER_NAME`. `PUSH_ENABLED=false` turns the feature off.
+- **Devices.** Each browser is one device (up to 10 per person, the oldest is dropped beyond that). A device is removed when you turn it off, sign out, delete the account, or the browser's push service says it is gone; one that keeps failing is dropped after 10 failures in a row. Signing in on a browser that another person used takes that browser over.
+- **Safety.** The server contacts the address the browser gave it, so it only talks to public https addresses (never loopback, private or link-local ones) and never follows redirects. At most one push per device and window every 10 seconds.
+- Clicking a notification opens the window it was about.
+
 ## Backup and restore
 
 Two kinds of backup can be made from the web interface, each a single compressed file.
@@ -278,6 +291,9 @@ To try this against a throwaway directory, run `make test-ldap`.
 | `GET` | `/api/v1/logs/export` | Export logs |
 | `GET/PATCH` | `/api/v1/logs/settings` | Log settings |
 | `GET` | `/api/v1/export/user-data` | Export all user data |
+| `GET` | `/api/v1/push/config` | Whether push is available and the key a browser subscribes with |
+| `PUT` `DELETE` | `/api/v1/push/subscription` | Register or update this device (`endpoint`, `keys`, `prefs`, `include_text`), or remove it |
+| `POST` | `/api/v1/push/test` | Send a test push to this device and report what the push service answered |
 | `POST` | `/api/v1/backup/export` | Download your own backup (`{history, passphrase}`) |
 | `POST` | `/api/v1/backup/restore` | Restore your own backup (form upload: `passphrase`, `history`, `apply_settings`, `dry_run`, then `file` last) |
 | `POST` | `/api/v1/admin/backup/export` | Download a whole-server backup; a passphrase is required (admin) |

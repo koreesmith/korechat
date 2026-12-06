@@ -68,11 +68,12 @@ export const markAllCalls = [];
 export const recheckCalls = [];
 export const ldapSettingsCalls = [];
 export const backupCalls = [];
+export const pushCalls = [];
 export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
-export async function installFixture(page, { authed = true, theme = "dark", unread = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
+export async function installFixture(page, { pushOff = false, pushTestGone = false, authed = true, theme = "dark", unread = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
   // Pictures other users publish live on their own hosts.
   await page.route(/^https:\/\/avatars\.test\//, route => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
   await page.route("**/api/v1/**", route => {
@@ -192,6 +193,19 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
       return json(b.username === "carol"
         ? { connected: true, bound: true, found: true, dn: "uid=carol,ou=people,dc=example,dc=org", admin: false }
         : { connected: true, bound: true });
+    }
+    if (path === "/push/config") {
+      return json(pushOff ? { enabled: false, reason: "Push notifications are not set up on this server." }
+        : { enabled: true, public_key: "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE", max_devices: 10 });
+    }
+    if (path === "/push/subscription") {
+      const m = route.request().method();
+      pushCalls.push({ method: m, body: route.request().postDataJSON() });
+      return json({ ok: true });
+    }
+    if (path === "/push/test") {
+      pushCalls.push({ method: "TEST", body: route.request().postDataJSON() });
+      return json(pushTestGone ? { ok: false, gone: true, error: "The browser's push service no longer knows this device. Turn push notifications off and on again." } : { ok: true });
     }
     if (path === "/backup/export" || path === "/admin/backup/export") {
       backupCalls.push({ kind: "export", admin: path.startsWith("/admin"), body: route.request().postDataJSON() });

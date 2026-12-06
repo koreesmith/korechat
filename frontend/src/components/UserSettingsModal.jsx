@@ -1,5 +1,6 @@
 import React from "react";
 import { BackupPanel } from "./BackupPanel.jsx";
+import { PushSettings } from "./PushSettings.jsx";
 import { THEMES, useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { Avatar, _avatarCache } from "./Avatar.jsx";
@@ -11,7 +12,7 @@ import { externalAvatarsEnabled, setExternalAvatarsEnabled } from "../avatars.js
 import { requestNotifPermission } from "../config.js";
 
 // ─── Logs Modal ───────────────────────────────────────────────────────────────
-export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPrefs, saveNotifPrefs, compactMode, setCompactMode, msgSize, setMsgSize, currentUser, onUpdated, onLogout, theme, onSelectTheme, initialTab, onOpenSearch }) {
+export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPrefs, saveNotifPrefs, compactMode, setCompactMode, msgSize, setMsgSize, currentUser, onUpdated, onLogout, theme, onSelectTheme, initialTab, onOpenSearch, muted }) {
   const T = useTheme();
   const MONO = { fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" };
   const IS = {
@@ -793,6 +794,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
           {tab==="notifications"&&(
             <div style={{flex:1,overflowY:"auto",padding:"24px 28px"}}>
               <div style={{maxWidth:440,display:"flex",flexDirection:"column",gap:20}}>
+                <PushSettings T={T} MONO={MONO} notifPrefs={notifPrefs} muted={muted}/>
                 {/* ── Do not disturb ── */}
                 <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
                   <div style={{...MONO,fontSize:14,fontWeight:700,color:T.textBright,marginBottom:4}}>Pause notifications</div>

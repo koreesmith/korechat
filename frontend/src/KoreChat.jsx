@@ -33,6 +33,7 @@ import { loadOlderHistory as loadOlderHistoryImpl, loadNewerHistory as loadNewer
 import { handleIrcLine as handleIrcLineImpl } from "./ircHandler.js";
 import { handleSendText as handleSendTextImpl } from "./sendHandler.js";
 import { reactionNotice } from "./capsReport.js";
+import { parseOpenParam, syncPush } from "./push.js";
 import { handleCodeUpload as handleCodeUploadImpl, handlePhotoUpload as handlePhotoUploadImpl } from "./uploads.js";
 import { ContextMenus } from "./components/ContextMenus.jsx";
 import { ChatHeader } from "./components/ChatHeader.jsx";
@@ -343,6 +344,37 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     loadChannelHistory(netId, nick);
     checkNick(netId, nick);
   };
+
+  // The server decides about push notifications while the page is closed, so
+  // it keeps a copy of the notification settings and muted windows.
+  useEffect(() => {
+    const t = setTimeout(() => { syncPush(notifPrefs, muted, localStorage.getItem("kc_push_text") === "1"); }, 1000);
+    return () => clearTimeout(t);
+  }, [notifPrefs, muted]);
+
+  // Clicking a push notification opens the window it is about, in this page if
+  // it is open, or in a new one (?open=) that was started by the click.
+  const openFromPush = useCallback((netId, win) => {
+    if (!netId || !win || !networksRef.current[netId]) return false;
+    ensureChan(netId, win);
+    dispatch({ type:"SET_ACTIVE_NET", id:netId });
+    dispatch({ type:"SET_ACTIVE_CHAN", netId, chan:win });
+    return true;
+  }, [ensureChan]);
+  const pendingOpen = useRef(typeof location !== "undefined" ? parseOpenParam(location.search) : null);
+  useEffect(() => {
+    if (!navigator.serviceWorker) return;
+    const onMsg = e => { if (e.data?.type === "kc-open") openFromPush(e.data.net, e.data.window); };
+    navigator.serviceWorker.addEventListener("message", onMsg);
+    return () => navigator.serviceWorker.removeEventListener("message", onMsg);
+  }, [openFromPush]);
+  useEffect(() => {
+    const p = pendingOpen.current;
+    if (p && openFromPush(p.net, p.window)) {
+      pendingOpen.current = null;
+      history.replaceState(null, "", location.pathname);
+    }
+  }, [state.networks, openFromPush]);
 
   // ── History loading ─────────────────────────────────────────────────────────
   // replayDoneRef: tracks which networks have finished BNC replay so we know
@@ -888,7 +920,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       {showLogs&&(
         <UserSettingsModal onClose={()=>setShowLogs(false)}
           notifPerms={notifPerms} setNotifPerms={setNotifPerms}
-          notifPrefs={notifPrefs} saveNotifPrefs={saveNotifPrefs}
+          notifPrefs={notifPrefs} saveNotifPrefs={saveNotifPrefs} muted={muted}
           compactMode={compactMode} setCompactMode={setCompactMode}
           msgSize={msgSize} setMsgSize={setMsgSize}
           currentUser={me}

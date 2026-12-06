@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, recheckCalls, ldapSettingsCalls, backupCalls, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -1552,6 +1552,131 @@ for (const on of [false, true]) {
   console.log(`${errors.length ? "FAIL" : "ok  "} backup and restore${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
+}
+
+// Push notifications: turning them on for this device, sending a test, keeping
+// the server's copy of the settings current, and turning them off. Headless
+// Chromium has no push service, so the browser's push API is replaced by a
+// fake; the server calls and the page's behaviour are the real ones.
+{
+  const errors = [];
+  let step = "";
+  const stub = () => {
+    let sub = null;
+    let perm = "default";
+    Object.defineProperty(Notification, "permission", { get: () => perm, configurable: true });
+    Notification.requestPermission = async () => { perm = "granted"; return perm; };
+    const mk = () => ({
+      endpoint: "https://push.example.test/send/abc",
+      toJSON() { return { endpoint: this.endpoint, keys: { p256dh: "BDEVICEKEY", auth: "AUTHSECRET" } }; },
+      unsubscribe: async () => { sub = null; return true; },
+    });
+    const reg = { pushManager: { getSubscription: async () => sub, subscribe: async o => { window.__subscribedWith = Array.from(o.applicationServerKey).length; sub = mk(); return sub; } } };
+    navigator.serviceWorker.getRegistration = async () => reg;
+    navigator.serviceWorker.register = async () => reg;
+    Object.defineProperty(navigator.serviceWorker, "ready", { get: () => Promise.resolve(reg), configurable: true });
+  };
+  const open = async page => {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await page.getByTitle("Settings, admin, sign out").click();
+    await page.getByText("Settings", { exact: true }).click();
+    await page.getByRole("button", { name: "Notifications", exact: true }).click();
+    return page.getByTestId("push-settings");
+  };
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.on("pageerror", e => errors.push(String(e)));
+  await page.addInitScript(stub);
+  await installFixture(page);
+  await page.goto(base);
+  try {
+    step = "off to start with";
+    const box = await open(page);
+    await box.getByText("Status: off for this device").waitFor({ timeout: 5000 });
+    await box.getByText("Show the message text in the notification").waitFor({ timeout: 3000 });
+    if (await box.getByLabel("Show the message text in the notification").isChecked()) errors.push("message text is on by default");
+
+    step = "turn on";
+    pushCalls.length = 0;
+    await box.getByRole("button", { name: "Turn on" }).click();
+    await box.getByText("Push notifications are on for this device.").waitFor({ timeout: 5000 });
+    await box.getByText("Status: on for this device").waitFor({ timeout: 3000 });
+    const put = pushCalls.find(c => c.method === "PUT");
+    if (!put) errors.push("turning on did not register the device");
+    else {
+      if (put.body.endpoint !== "https://push.example.test/send/abc" || put.body.keys.p256dh !== "BDEVICEKEY") errors.push("the device was registered wrongly: " + JSON.stringify(put.body));
+      if (put.body.include_text !== false) errors.push("the text was included without being asked");
+      if (put.body.prefs.mentions !== true || put.body.prefs.dms !== true || typeof put.body.prefs.tz !== "string") errors.push("the settings sent were wrong: " + JSON.stringify(put.body.prefs));
+      if (!/ on /.test(put.body.label) && put.body.label !== "Browser") errors.push("label: " + put.body.label);
+    }
+    if ((await page.evaluate(() => window.__subscribedWith)) !== 65) errors.push("subscribed with a key that is not 65 bytes");
+
+    step = "test";
+    await box.getByRole("button", { name: "Send a test" }).click();
+    await box.getByText(/Sent\. A notification should appear/).waitFor({ timeout: 5000 });
+    if (!pushCalls.some(c => c.method === "TEST" && c.body.endpoint === "https://push.example.test/send/abc")) errors.push("the test was not asked for");
+
+    step = "settings follow";
+    pushCalls.length = 0;
+    await box.getByLabel("Show the message text in the notification").check();
+    await page.waitForFunction(() => localStorage.getItem("kc_push_text") === "1", null, { timeout: 3000 });
+    await page.waitForTimeout(400);
+    const upd = pushCalls.find(c => c.method === "PUT");
+    if (!upd || upd.body.include_text !== true) errors.push("choosing to show the text was not sent to the server: " + JSON.stringify(upd));
+    pushCalls.length = 0;
+    await page.getByRole("button", { name: "1 hour" }).click();
+    await page.waitForFunction(() => true);
+    await page.waitForTimeout(1600);
+    const dnd = pushCalls.filter(c => c.method === "PUT").pop();
+    if (!dnd || !(dnd.body.prefs.dndUntil > Date.now())) errors.push("pausing notifications was not sent to the server: " + JSON.stringify(dnd?.body?.prefs));
+
+    step = "turn off";
+    pushCalls.length = 0;
+    await box.getByRole("button", { name: "Turn off" }).click();
+    await box.getByText("Push notifications are off for this device.").waitFor({ timeout: 5000 });
+    if (!pushCalls.some(c => c.method === "DELETE" && c.body.endpoint === "https://push.example.test/send/abc")) errors.push("turning off did not remove the device on the server");
+    await box.getByText("Status: off for this device").waitFor({ timeout: 3000 });
+    await page.waitForTimeout(1500);
+    if (pushCalls.some(c => c.method === "PUT")) errors.push("settings were sent for a device that is off");
+  } catch (e) {
+    errors.push(`push settings (${step}): ` + e.message.split("\n")[0]);
+  }
+  await page.close();
+
+  // A device the push service has forgotten says so, and goes back to off.
+  const gone = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  gone.on("pageerror", e => errors.push(String(e)));
+  await gone.addInitScript(stub);
+  await installFixture(gone, { pushTestGone: true });
+  await gone.goto(base);
+  try {
+    step = "a forgotten device";
+    const box = await open(gone);
+    await box.getByRole("button", { name: "Turn on" }).click();
+    await box.getByRole("button", { name: "Send a test" }).click();
+    await box.getByText(/no longer knows this device/).waitFor({ timeout: 5000 });
+    await box.getByText("Status: off for this device").waitFor({ timeout: 5000 });
+  } catch (e) {
+    errors.push(`push settings (${step}): ` + e.message.split("\n")[0]);
+  }
+  await gone.close();
+
+  // The server has no push set up: the section says so and offers nothing.
+  const off = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  off.on("pageerror", e => errors.push(String(e)));
+  await off.addInitScript(stub);
+  await installFixture(off, { pushOff: true });
+  await off.goto(base);
+  try {
+    step = "server without push";
+    const box = await open(off);
+    await box.getByText("Push notifications are not set up on this server.").waitFor({ timeout: 5000 });
+    if (await box.getByRole("button", { name: "Turn on" }).count()) errors.push("a button to turn on is offered when the server has no push");
+  } catch (e) {
+    errors.push(`push settings (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} push settings${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await off.close();
 }
 
 // Phone-sized window: the sidebar is a drawer that opens from the menu button

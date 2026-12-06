@@ -17,6 +17,8 @@ import (
 	"github.com/koree/korechat/internal/hub"
 	"github.com/koree/korechat/internal/logging"
 	"github.com/koree/korechat/internal/networks"
+	"github.com/koree/korechat/internal/preview"
+	"github.com/koree/korechat/internal/push"
 	"github.com/koree/korechat/internal/reminders"
 	"github.com/koree/korechat/internal/secrets"
 	"github.com/koree/korechat/internal/store"
@@ -142,8 +144,35 @@ func main() {
 	})
 	go api.RunRecheck(context.Background())
 
+	// Browser push: mentions, direct messages and reminders reach a person's
+	// devices when no KoreChat page is open. A failure here only turns push off.
+	var pushSvc *push.Service
+	if cfg.PushEnabled {
+		if keys, err := push.LoadOrCreateKeys(cfg.PushDir); err != nil {
+			log.Printf("push: notifications are OFF: %v", err)
+		} else {
+			contact := cfg.PushContact
+			if contact == "" {
+				contact = "https://" + cfg.ServerName
+			}
+			pushSvc = push.New(db, keys, preview.SafeClient(15*time.Second), contact, func(userID string) bool {
+				st, err := db.SessionState(userID)
+				return err != nil || !st.Exists || st.Disabled
+			})
+			api.SetPush(pushSvc)
+			bm.SetPushFn(pushSvc.Handle)
+			log.Printf("push: notifications are on")
+		}
+	}
+
 	// Reminders set on saved messages are delivered to open browser sessions.
-	go reminders.Run(context.Background(), db, bm.Notify, 20*time.Second)
+	var remindPush reminders.Pusher
+	if pushSvc != nil {
+		remindPush = func(userID string, it *store.SavedItem) bool {
+			return pushSvc.Reminder(userID, it.NetworkID, it.Target, it.Nick, it.Text)
+		}
+	}
+	go reminders.Run(context.Background(), db, bm.Notify, remindPush, 20*time.Second)
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -225,6 +254,12 @@ func main() {
 		// ── Backup and restore of a person's own data ────────────────────────
 		r.Post("/api/v1/backup/export", api.ExportMyBackup)
 		r.Post("/api/v1/backup/restore", api.RestoreMyBackup)
+
+		// ── Browser push notifications ────────────────────────────────────────
+		r.Get("/api/v1/push/config", api.PushConfig)
+		r.Put("/api/v1/push/subscription", api.PushSubscribe)
+		r.Delete("/api/v1/push/subscription", api.PushUnsubscribe)
+		r.Post("/api/v1/push/test", api.PushTest)
 
 		// ── User data export ──────────────────────────────────────────────────
 		r.Get("/api/v1/export/user-data", api.ExportUserData)
