@@ -1,3 +1,4 @@
+import { numericText } from "./serverCommands.js";
 import { offlineNotice, noSuchNickNotice, resolveNickCheck } from "./nickCheck.js";
 import React from "react";
 import { applyReactionTags } from "./reactions.js";
@@ -599,7 +600,7 @@ export function handleIrcLine(c, netId, raw) {
           // Suppress uninteresting numerics; show everything else as plain text
           // (no [NNN] prefix — the number is IRC protocol noise, not useful to users).
           if (!["333","005","004","002","003","001","730","731","732","733"].includes(command)&&text&&text!==me) {
-            ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN, text);
+            ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN, numericText(params, me));
           }
         }
         break;

@@ -69,6 +69,7 @@ export const recheckCalls = [];
 export const ldapSettingsCalls = [];
 export const backupCalls = [];
 export const pushCalls = [];
+export const sentCommands = []; // CLONES and PLAINUSERS lines the page sent
 export const avatarShareCalls = [];
 export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
 
@@ -265,6 +266,21 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
     const online = new Set(["alice", "bob", "chanserv", "nickserv", "betamax", "amethbot", "koree"]);
     ws.onMessage(raw => {
       for (const line of String(raw).split(/\r?\n/).filter(Boolean)) {
+        // UnrealIRCd's clones and plainusers modules. The reply shapes are WHOIS-style
+        // lines about a nick (inferred from what a real server printed), and a notice.
+        const cm = line.match(/^(CLONES|PLAINUSERS)\b/i);
+        if (cm) {
+          sentCommands.push(line);
+          if (cm[1].toUpperCase() === "CLONES") {
+            for (const [n, host, ip] of [["sig11", "helmsley.irccloud.com", "5.254.36.58"], ["sig11", "hampstead.irccloud.com", "5.254.36.61"]]) {
+              send(`:irc.test 379 koree ${n} :is using modes +iwxz`);
+              send(`:irc.test 378 koree ${n} :is connecting from *@${host} ${ip}`);
+            }
+          } else {
+            send(`:irc.test NOTICE koree :[plainusers] Found: sig11`);
+          }
+          continue;
+        }
         const wm = line.match(/^WHOIS (\S+)/i);
         if (wm) {
           const n = wm[1];

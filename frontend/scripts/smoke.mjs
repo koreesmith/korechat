@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, sentCommands, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -1869,6 +1869,58 @@ for (const on of [false, true]) {
   console.log(`${errors.length ? "FAIL" : "ok  "} avatar sharing${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await off.close();
+}
+
+// /clones and /plainusers: commands from UnrealIRCd modules. Arguments are
+// checked before anything is sent, and each person in a reply is named.
+{
+  const errors = [];
+  let step = "";
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.on("pageerror", e => errors.push(String(e)));
+  sentCommands.length = 0;
+  await installFixture(page);
+  await page.goto(base);
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const box = page.getByPlaceholder(/^Message/).first();
+    const say = async t => { await box.fill(t); await box.press("Enter"); };
+
+    step = "no arguments";
+    await say("/clones");
+    await page.getByText(/^Usage: \/clones <min-sessions\|nick> \[server\]/).first().waitFor({ timeout: 5000 });
+    await say("/clones #ameth");
+    await page.getByText(/That is not a nick or a number of sessions/).first().waitFor({ timeout: 5000 });
+    await say("/clones 0");
+    await page.getByText(/between 1 and 100000/).first().waitFor({ timeout: 5000 });
+    if (sentCommands.length) errors.push("something was sent for bad arguments: " + sentCommands.join(" | "));
+
+    step = "a number of sessions";
+    await say("/clones 2");
+    await page.getByText("sig11 is using modes +iwxz").first().waitFor({ timeout: 5000 });
+    await page.getByText("sig11 is connecting from *@helmsley.irccloud.com 5.254.36.58").first().waitFor({ timeout: 3000 });
+    await page.getByText("sig11 is connecting from *@hampstead.irccloud.com 5.254.36.61").first().waitFor({ timeout: 3000 });
+    if (sentCommands.at(-1) !== "CLONES 2") errors.push("sent " + JSON.stringify(sentCommands.at(-1)));
+
+    step = "a nick on another server";
+    await say("/clones sig11 hub.test.com");
+    await page.waitForTimeout(300);
+    if (sentCommands.at(-1) !== "CLONES sig11 hub.test.com") errors.push("sent " + JSON.stringify(sentCommands.at(-1)));
+
+    step = "plainusers";
+    await say("/plainusers");
+    await page.getByText("[plainusers] Found: sig11").first().waitFor({ timeout: 5000 });
+    if (sentCommands.at(-1) !== "PLAINUSERS") errors.push("sent " + JSON.stringify(sentCommands.at(-1)));
+
+    step = "help";
+    await say("/help clones");
+    await page.getByText(/needs the clones module/).first().waitFor({ timeout: 5000 });
+  } catch (e) {
+    errors.push(`clones (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} clones and plainusers${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
 }
 
 // Phone-sized window: the sidebar is a drawer that opens from the menu button

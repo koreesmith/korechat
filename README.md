@@ -161,6 +161,13 @@ Mentions, direct messages and reminders can reach a device when KoreChat is clos
 - **Safety.** The server contacts the address the browser gave it, so it only talks to public https addresses (never loopback, private or link-local ones) and never follows redirects. At most one push per device and window every 10 seconds.
 - Clicking a notification opens the window it was about.
 
+## Commands from UnrealIRCd modules
+
+- `/clones <min-sessions|nick> [server]` lists users sharing an address: with a number, those with at least that many sessions; with a nick, that person's clones; optionally on another server. Needs the `third/clones` module, and the server may limit it to operators.
+- `/plainusers` lists users who are not connected over TLS. Needs the `third/plainusers` module; the server limits it to operators.
+
+KoreChat checks the arguments to `/clones`, sends the command, switches to the network's status window, and shows the replies there. Replies that say "is ..." about a person (for example `is using modes +iwxz`) now name the person, so a list of several people can be read. If the server does not have a module, its own "unknown command" reply is shown. `/help clones` and `/help plainusers` give the short form.
+
 ## Backup and restore
 
 Two kinds of backup can be made from the web interface, each a single compressed file.
