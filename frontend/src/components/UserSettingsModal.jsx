@@ -1,6 +1,7 @@
 import React from "react";
 import { BackupPanel } from "./BackupPanel.jsx";
 import { PushSettings } from "./PushSettings.jsx";
+import { InstallApp } from "./InstallApp.jsx";
 import { THEMES, useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { Avatar, _avatarCache } from "./Avatar.jsx";
@@ -794,6 +795,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
           {tab==="notifications"&&(
             <div style={{flex:1,overflowY:"auto",padding:"24px 28px"}}>
               <div style={{maxWidth:440,display:"flex",flexDirection:"column",gap:20}}>
+                <InstallApp T={T} MONO={MONO}/>
                 <PushSettings T={T} MONO={MONO} notifPrefs={notifPrefs} muted={muted}/>
                 {/* ── Do not disturb ── */}
                 <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>

@@ -137,6 +137,17 @@ scripts/rehearse-upgrade.sh korechat.dump
 
 It loads your `pg_dump` into a throwaway Postgres, upgrades it with the current code and reports row counts before and after. The full checklist, including what to check by hand and how to roll back, is in [docs/release-checklist.md](docs/release-checklist.md).
 
+## Phones and installing
+
+KoreChat works as an installed app on phones and tablets (a "progressive web app").
+
+- **Install.** Settings, Notifications, "Install as an app" shows an Install button when the browser offers one. On iPhone and iPad use Share, then Add to Home Screen. Browsers only offer installing over https (or `localhost`).
+- **Opens quickly.** The service worker keeps the app's files (they have a hash in their name, so a kept file never goes stale). The page itself is fetched from the network first, so a new version shows on the next open; if the network is slow (over 2.5 seconds) or gone, the copy from your last visit opens instead. Messages, the API, the websocket, avatars and uploads are never kept: what you read always comes from the server. Offline you get the app, not your history.
+- **Layout.** The sidebar is a drawer (menu button, or swipe right from the left part of the screen; swipe left to close). The message box stays above the on-screen keyboard, and the app keeps clear of notches and the home bar. Nothing scrolls sideways; long links wrap.
+- **Fingers.** Buttons in the header, message box, drawer and message actions are at least 40 pixels. Tap a message to show its actions (react, reply, save, remind, edit, delete); tap elsewhere to put them away. Taps on links, pictures and buttons inside a message do what they say instead.
+- The swipe leaves the very edge of the screen alone, since phones use it for "back".
+- Do not unregister the service worker: browsers drop the push subscription with it.
+
 ## Push notifications
 
 Mentions, direct messages and reminders can reach a device when KoreChat is closed, through the browser's own push service (Web Push). Turn it on per device in Settings, Notifications, "Push notifications on this device", and use "Send a test" to check it.

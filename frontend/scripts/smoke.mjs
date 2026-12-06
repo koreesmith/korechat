@@ -1620,7 +1620,7 @@ for (const on of [false, true]) {
     await box.getByLabel("Show the message text in the notification").check();
     await page.waitForFunction(() => localStorage.getItem("kc_push_text") === "1", null, { timeout: 3000 });
     await page.waitForTimeout(400);
-    const upd = pushCalls.find(c => c.method === "PUT");
+    const upd = pushCalls.filter(c => c.method === "PUT").pop();
     if (!upd || upd.body.include_text !== true) errors.push("choosing to show the text was not sent to the server: " + JSON.stringify(upd));
     pushCalls.length = 0;
     await page.getByRole("button", { name: "1 hour" }).click();
@@ -1677,6 +1677,135 @@ for (const on of [false, true]) {
   console.log(`${errors.length ? "FAIL" : "ok  "} push settings${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await off.close();
+}
+
+// A real phone: touch screen, narrow window. No sideways scroll, fingertip-sized
+// buttons, swipe to open and close the menu, tap a message for its actions, the
+// message box staying above a shrunken (keyboard) screen, and installing.
+{
+  const errors = [];
+  let step = "";
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  const cdp = await ctx.newCDPSession(page);
+  const swipe = async (x0, y0, x1, y1) => {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y: y0 }] });
+    for (let i = 1; i <= 6; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + ((x1 - x0) * i) / 6, y: y0 + ((y1 - y0) * i) / 6 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  const overflow = () => page.evaluate(() => ({ doc: document.documentElement.scrollWidth - innerWidth, body: document.body.scrollWidth - innerWidth }));
+  try {
+    step = "swipe opens the menu";
+    await page.getByText("☰").first().waitFor({ timeout: 8000 }); // the app has loaded
+    // The page is busy for a moment after it loads and touches queue behind that:
+    // wait until it draws smoothly.
+    await page.evaluate(() => new Promise(done => {
+      let last = performance.now(), calm = 0;
+      const tick = now => { calm = now - last < 40 ? calm + 1 : 0; last = now; calm >= 12 ? done() : requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    }));
+    await swipe(40, 400, 230, 410);
+    await page.getByText("Add network").waitFor({ timeout: 3000 });
+
+    step = "swipe closes the menu";
+    await swipe(260, 500, 60, 505);
+    await page.getByText("Add network").waitFor({ state: "hidden", timeout: 3000 });
+
+    step = "a swipe from the middle of the screen leaves the menu shut";
+    await swipe(200, 400, 360, 405);
+    await page.waitForTimeout(300);
+    if (await page.getByText("Add network").count()) errors.push("the menu opened from a swipe that did not start at the edge");
+
+    step = "a downward drag does not open it";
+    await swipe(40, 300, 90, 600);
+    await page.waitForTimeout(300);
+    if (await page.getByText("Add network").count()) errors.push("scrolling opened the menu");
+
+    step = "the channel is showing";
+    await page.locator('[data-mid="story1"]').waitFor({ timeout: 15000 });
+
+    step = "no sideways scroll";
+    let o = await overflow();
+    if (o.doc > 0 || o.body > 0) errors.push(`the page scrolls sideways by ${Math.max(o.doc, o.body)}px at 390 wide`);
+    for (const w of [360, 320]) {
+      await page.setViewportSize({ width: w, height: 700 });
+      await page.waitForTimeout(250);
+      o = await overflow();
+      if (o.doc > 0 || o.body > 0) errors.push(`the page scrolls sideways by ${Math.max(o.doc, o.body)}px at ${w} wide`);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(250);
+
+    step = "buttons are big enough";
+    const small = await page.evaluate(() => [...document.querySelectorAll(".kc-header button, .kc-inputbar button")]
+      .map(b => ({ b, r: b.getBoundingClientRect() })).filter(x => x.r.width > 0 && (x.r.height < 40 || x.r.width < 40))
+      .map(x => (x.b.getAttribute("aria-label") || x.b.title || x.b.textContent || "?").trim().slice(0, 20) + " " + Math.round(x.r.width) + "x" + Math.round(x.r.height)));
+    if (small.length) errors.push("buttons under 40px: " + small.join(", "));
+
+    step = "tap a message";
+    await page.locator('[data-mid="story2"]').tap({ position: { x: 150, y: 6 } });
+    const bar = page.getByRole("toolbar", { name: "Message actions" });
+    await bar.waitFor({ timeout: 3000 });
+    const tiny = await bar.getByRole("button").evaluateAll(bs => bs.map(b => b.getBoundingClientRect()).filter(r => r.width < 40 || r.height < 40).length);
+    if (tiny) errors.push(`${tiny} message action buttons are under 40px`);
+    const edge = await bar.evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right }; });
+    if (edge.left < 0 || edge.right > 390) errors.push(`the action bar is cut off: ${Math.round(edge.left)} to ${Math.round(edge.right)}`);
+    // The bar can sit over its own message, so a tap elsewhere puts it away.
+    await page.locator(".kc-header").tap({ position: { x: 100, y: 30 } });
+    await bar.waitFor({ state: "hidden", timeout: 3000 });
+    await page.locator('[data-mid="story2"]').tap({ position: { x: 150, y: 6 } });
+    await bar.waitFor({ timeout: 3000 });
+    await page.locator('[data-mid="own1"]').tap({ position: { x: 150, y: 4 } });
+    await page.waitForTimeout(300);
+    if ((await page.getByRole("toolbar", { name: "Message actions" }).count()) !== 1) errors.push("action bars piled up on several messages");
+    await page.locator(".kc-header").tap({ position: { x: 100, y: 30 } });
+    await bar.waitFor({ state: "hidden", timeout: 3000 });
+
+    step = "tapping a link does not open the actions";
+    await page.locator('[data-mid="story1"] a').first().tap();
+    await page.getByText("Open external link?").waitFor({ timeout: 3000 }); // the link was what got tapped
+    if (await bar.count()) errors.push("tapping a link showed the message actions");
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await page.getByText("Open external link?").waitFor({ state: "hidden", timeout: 3000 });
+
+    step = "the message box stays above a shorter screen";
+    await page.setViewportSize({ width: 390, height: 420 });
+    await page.waitForTimeout(400);
+    const box = await page.evaluate(() => { const r = document.querySelector(".kc-inputbar").getBoundingClientRect(); return { bottom: r.bottom, h: innerHeight, vh: getComputedStyle(document.documentElement).getPropertyValue("--kc-vh") }; });
+    if (box.bottom > box.h + 1) errors.push(`the message box is below the visible screen (${Math.round(box.bottom)} > ${box.h})`);
+    if (!/px$/.test(box.vh)) errors.push("the visible height was not tracked: " + JSON.stringify(box.vh));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(300);
+
+    step = "install card";
+    await page.getByText("☰").first().tap();
+    await page.getByText("Add network").waitFor({ timeout: 3000 });
+    await page.getByTitle("Settings, admin, sign out").tap();
+    await page.getByText("Settings", { exact: true }).tap();
+    await page.getByRole("button", { name: "Notifications", exact: true }).tap();
+    const card = page.getByTestId("install-app");
+    await card.getByText("Install as an app").waitFor({ timeout: 3000 });
+    if (await card.getByRole("button", { name: "Install" }).count()) errors.push("an Install button is shown before the browser offered one");
+    await page.evaluate(() => {
+      const e = new Event("beforeinstallprompt", { cancelable: true });
+      e.prompt = async () => { window.__installPrompted = true; };
+      e.userChoice = Promise.resolve({ outcome: "accepted" });
+      window.dispatchEvent(e);
+    });
+    await card.getByRole("button", { name: "Install" }).tap();
+    await card.getByText("Installing…").waitFor({ timeout: 3000 });
+    if (!(await page.evaluate(() => window.__installPrompted))) errors.push("the browser's install dialog was not asked for");
+    if (await card.getByRole("button", { name: "Install" }).count()) errors.push("Install is still offered after it was used");
+  } catch (e) {
+    errors.push(`phone (${step}): ` + e.message.split("\n").slice(0, 12).join(" | "));
+  }
+  if (shots) await page.screenshot({ path: `${shots}/phone.png` });
+  console.log(`${errors.length ? "FAIL" : "ok  "} phone layout and touch${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await ctx.close();
 }
 
 // Phone-sized window: the sidebar is a drawer that opens from the menu button

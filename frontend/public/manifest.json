@@ -1,16 +1,48 @@
 {
   "name": "KoreChat",
   "short_name": "KoreChat",
-  "description": "IRC bouncer client",
+  "description": "IRC client and bouncer",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#080f1e",
   "theme_color": "#080f1e",
   "orientation": "any",
   "icons": [
-    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
-    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
   ],
-  "categories": ["productivity", "utilities"],
-  "scope": "/"
+  "categories": [
+    "productivity",
+    "utilities"
+  ],
+  "scope": "/",
+  "id": "/"
 }

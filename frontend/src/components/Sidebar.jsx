@@ -49,10 +49,11 @@ export function Sidebar(props) {
   const openSettings = tab => { setSettingsInitTab(tab); setShowLogs(true); setMenuOpen(false); };
 
   return (
-    <div style={{
-      width:isMobile?280:leftWidth,flexShrink:0,background:T.bgSide,borderRight:`1px solid ${T.border}`,
+    <div className={isMobile?"kc-drawer":undefined} style={{
+      width:isMobile?"min(280px, 86vw)":leftWidth,flexShrink:0,background:T.bgSide,borderRight:`1px solid ${T.border}`,
       display:"flex",flexDirection:"column",overflow:"hidden",
-      ...(isMobile?{position:"fixed",top:0,left:0,height:"100dvh",zIndex:210,boxShadow:"4px 0 24px #00000060"}:{}),
+      ...(isMobile?{position:"fixed",top:0,left:0,height:"var(--kc-vh, 100dvh)",zIndex:210,boxShadow:"4px 0 24px #00000060",
+        paddingTop:"env(safe-area-inset-top)",paddingBottom:"env(safe-area-inset-bottom)",paddingLeft:"env(safe-area-inset-left)"}:{}),
     }}>
       <style>{SIDEBAR_CSS}</style>
 

@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import { useTheme } from "../theme.jsx";
 import { fmtTime, nickColor, renderText } from "../helpers.jsx";
 import { mentionsNick } from "../mentions.js";
@@ -6,6 +6,7 @@ import { useMsgSize } from "../prefs.js";
 import { Avatar } from "./Avatar.jsx";
 import { LinkPreview } from "./LinkPreview.jsx";
 import { ActionBar, ReactionChips } from "./MessageActions.jsx";
+import { wantsActionTap } from "../touch.js";
 import { MsgActionsContext } from "./msgActions.js";
 import { quoteText, repliesLabel } from "../threads.js";
 import { reminderOptions, useSaved } from "../saved.js";
@@ -163,6 +164,14 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
   const [pendingLink, setPendingLink] = useState(null);
   const [imgModal, setImgModal] = useState(null);
   const [tapped, setTapped] = useState(false); // touch screens have no hover
+  const rowRef = useRef(null);
+  // The bar can cover its own message on a phone, so a tap anywhere else puts it away.
+  useEffect(() => {
+    if (!tapped) return;
+    const away = e => { if (rowRef.current && !rowRef.current.contains(e.target)) setTapped(false); };
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [tapped]);
   const actions = useContext(MsgActionsContext);
   const [editing, setEditing] = useState(null);   // text being edited, or null
   const [confirmDel, setConfirmDel] = useState(false);
@@ -179,12 +188,12 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
   const mentioned=msg.nick!==myNick&&mentionsNick(msg.text,myNick);
   return (
     <React.Fragment>
-      <div data-mid={msg.id} style={{position:"relative",display:"flex",gap:12,padding:cont?"2px 16px":"8px 16px 3px",
+      <div ref={rowRef} data-mid={msg.id} style={{position:"relative",display:"flex",gap:12,padding:cont?"2px 16px":"8px 16px 3px",
         background:highlight?T.accentBg:mentioned?(hov?T.mentionBg2:T.mentionBg):hov?T.msgHover:"transparent",
         transition:"background 0.6s",
         borderLeft:highlight?`3px solid ${T.accent}`:mentioned?`3px solid ${T.mentionBdr}`:"3px solid transparent"}}
-        onMouseEnter={()=>setHov(true)} onMouseLeave={()=>setHov(false)}
-        onClick={()=>{ if (actions && msg.msgid && window.matchMedia?.("(hover: none)").matches) setTapped(t=>!t); }}>
+        onMouseEnter={()=>{ if (!window.matchMedia?.("(hover: none)").matches) setHov(true); }} onMouseLeave={()=>setHov(false)}
+        onClick={e=>{ if (actions && msg.msgid && window.matchMedia?.("(hover: none)").matches && wantsActionTap(e.target, window.getSelection?.()?.toString())) setTapped(t=>!t); }}>
         {actions&&msg.msgid&&!msg.deleted&&editing===null&&(hov||tapped)&&(
           <ActionBar onReact={emoji=>{ actions.react(msg, emoji); setTapped(false); }}>
             {!msg.deleted&&actions.canEdit(msg)&&(
