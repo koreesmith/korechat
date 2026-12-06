@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -141,7 +142,7 @@ func main() {
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
-	r.Use(middleware.Timeout(30 * time.Second))
+	r.Use(timeoutExcept(30*time.Second, "/api/v1/backup/", "/api/v1/admin/backup/"))
 	r.Use(corsMiddleware)
 
 	// ── Public routes (no auth required) ─────────────────────────────────────
@@ -213,6 +214,10 @@ func main() {
 			r.Get("/channels", api.GetLogChannels)
 		})
 
+		// ── Backup and restore of a person's own data ────────────────────────
+		r.Post("/api/v1/backup/export", api.ExportMyBackup)
+		r.Post("/api/v1/backup/restore", api.RestoreMyBackup)
+
 		// ── User data export ──────────────────────────────────────────────────
 		r.Get("/api/v1/export/user-data", api.ExportUserData)
 
@@ -223,6 +228,8 @@ func main() {
 			r.Post("/api/v1/admin/users", api.AdminCreateUser)
 			r.Patch("/api/v1/admin/users/{id}", api.AdminUpdateUser)
 			r.Delete("/api/v1/admin/users/{id}", api.AdminDeleteUser)
+			r.Post("/api/v1/admin/backup/export", api.AdminExportBackup)
+			r.Post("/api/v1/admin/backup/restore", api.AdminRestoreBackup)
 			r.Get("/api/v1/admin/ldap", api.AdminLDAPStatus)
 			r.Post("/api/v1/admin/ldap/test", api.AdminLDAPTest)
 			r.Post("/api/v1/admin/ldap/recheck", api.AdminLDAPRecheck)
@@ -244,6 +251,24 @@ func main() {
 	log.Printf("Listening on %s", cfg.HTTPAddr)
 	if err := http.ListenAndServe(cfg.HTTPAddr, r); err != nil {
 		log.Fatalf("server error: %v", err)
+	}
+}
+
+// timeoutExcept is the usual request timeout, except for paths that move whole
+// backups, which run as long as the data takes.
+func timeoutExcept(d time.Duration, prefixes ...string) func(http.Handler) http.Handler {
+	with := middleware.Timeout(d)
+	return func(next http.Handler) http.Handler {
+		limited := with(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, p := range prefixes {
+				if strings.HasPrefix(r.URL.Path, p) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+			limited.ServeHTTP(w, r)
+		})
 	}
 }
 

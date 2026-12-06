@@ -137,6 +137,25 @@ scripts/rehearse-upgrade.sh korechat.dump
 
 It loads your `pg_dump` into a throwaway Postgres, upgrades it with the current code and reports row counts before and after. The full checklist, including what to check by hand and how to roll back, is in [docs/release-checklist.md](docs/release-checklist.md).
 
+## Backup and restore
+
+Two kinds of backup can be made from the web interface, each a single compressed file.
+
+- **My data and settings** (Settings, Profile, Data): your networks, theme and sidebar settings, saved messages, typing history, reactions, read positions, and optionally your message history. Anyone can make and restore their own, and a restore can only ever go into the account that uploads it.
+- **The whole server** (Admin panel, Backup and restore, administrators only): every account with its networks and data, and the directory sign-in settings.
+
+Things to know:
+
+- **Passwords.** A passphrase locks the secrets in a file (account password hashes, network and SASL passwords, client certificate keys, the directory lookup password). Without one, a personal backup leaves them out and you re-enter them after restoring. A server backup always needs one. The passphrase cannot be recovered. Use at least 10 characters.
+- **Restoring adds, it never deletes.** Networks are matched by name and address, so restoring twice does not duplicate anything. Messages already in the history are skipped. Accounts that already exist are left alone unless you choose to add the file's data to them.
+- **Preview first.** Every restore shows exactly what it would add before anything changes, and a file that is damaged, from a newer version, or for the wrong purpose is refused without changing anything. A restore is one transaction: it all happens or none of it does.
+- **Settings are only replaced when you tick the box.** Restored networks connect at once, as if you had just added them (except for accounts that are switched off).
+- **The directory lookup password** is re-sealed with this server's `SETTINGS_KEY` when restored. Without a key on the new server it is not restored and the preview says so. `SETTINGS_KEY` itself is never in a backup.
+- **Size.** A backup of 200,000 messages is about 2 MB and takes seconds; restoring runs at roughly 6,000 messages a second (a million-message history takes a few minutes). One backup or restore runs at a time per server.
+- **Not included:** uploaded photos, avatar images and code snippets (they live in the data folder; copy it with your usual file backup), session state, and anything outside the database.
+
+This does not replace a database backup (`pg_dump`, see Upgrading). Take both before an upgrade.
+
 ## Environment Variables
 
 | Variable | Default | Description |
@@ -250,6 +269,10 @@ To try this against a throwaway directory, run `make test-ldap`.
 | `GET` | `/api/v1/logs/export` | Export logs |
 | `GET/PATCH` | `/api/v1/logs/settings` | Log settings |
 | `GET` | `/api/v1/export/user-data` | Export all user data |
+| `POST` | `/api/v1/backup/export` | Download your own backup (`{history, passphrase}`) |
+| `POST` | `/api/v1/backup/restore` | Restore your own backup (form upload: `passphrase`, `history`, `apply_settings`, `dry_run`, then `file` last) |
+| `POST` | `/api/v1/admin/backup/export` | Download a whole-server backup; a passphrase is required (admin) |
+| `POST` | `/api/v1/admin/backup/restore` | Restore a whole-server backup; also takes `existing_users` of `skip` or `merge` (admin) |
 | `GET/POST/PATCH/DELETE` | `/api/v1/admin/users` | Admin user management |
 | `GET` | `/health` | Health check |
 | `WS` | `/ws` | IRC WebSocket connection |

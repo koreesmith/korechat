@@ -67,6 +67,7 @@ export const markerPuts = [];
 export const markAllCalls = [];
 export const recheckCalls = [];
 export const ldapSettingsCalls = [];
+export const backupCalls = [];
 export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -191,6 +192,24 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
       return json(b.username === "carol"
         ? { connected: true, bound: true, found: true, dn: "uid=carol,ou=people,dc=example,dc=org", admin: false }
         : { connected: true, bound: true });
+    }
+    if (path === "/backup/export" || path === "/admin/backup/export") {
+      backupCalls.push({ kind: "export", admin: path.startsWith("/admin"), body: route.request().postDataJSON() });
+      return route.fulfill({ status: 200, contentType: "application/gzip",
+        headers: { "Content-Disposition": 'attachment; filename="korechat-test-2026-12-05.korechat-backup.gz"' }, body: "backup-bytes" });
+    }
+    if (path === "/backup/restore" || path === "/admin/backup/restore") {
+      const raw = route.request().postData() || "";
+      const field = n => (new RegExp(`name="${n}"\\r\\n\\r\\n([^\\r]*)`).exec(raw) || [])[1];
+      const call = { kind: "restore", admin: path.startsWith("/admin"), dry: field("dry_run") === "true", passphrase: field("passphrase"),
+        history: field("history"), apply: field("apply_settings"), existing: field("existing_users"),
+        fileLast: raw.lastIndexOf('name="file"') > raw.lastIndexOf('name="passphrase"') };
+      backupCalls.push(call);
+      if (call.passphrase === "wrong-wrong-wrong") return json({ error: "the passphrase is wrong, or one is needed" }, 400);
+      return json({ scope: call.admin ? "instance" : "user", created_at: "2026-11-01T10:00:00Z", file_has_history: true, file_has_secrets: true, dry_run: call.dry,
+        accounts_created: call.admin ? 2 : 0, accounts_skipped: call.admin ? 1 : 0, networks_created: 1, networks_matched: 1, messages_added: 1200, messages_already_there: 3,
+        saved_added: 1, settings_applied: call.apply === "true", directory_settings_applied: call.admin && call.apply === "true",
+        warnings: ["2 records referred to a network that is not in the file and were left out"] });
     }
     if (path === "/admin/ldap/recheck") {
       recheckCalls.push(route.request().url());

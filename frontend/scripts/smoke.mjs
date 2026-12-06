@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, recheckCalls, ldapSettingsCalls, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, recheckCalls, ldapSettingsCalls, backupCalls, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -1389,6 +1389,104 @@ for (const on of [false, true]) {
     errors.push(`sepia (${step}): ` + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} sepia theme${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
+// Backup and restore: a person's own, and the whole server's.
+{
+  const errors = [];
+  let step = "";
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  const file = { name: "backup.gz", mimeType: "application/gzip", buffer: Buffer.from("not really a backup") };
+  try {
+    step = "my data";
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await page.getByTitle("Settings, admin, sign out").click();
+    await page.getByText("Settings", { exact: true }).click();
+    await page.getByRole("button", { name: "Data", exact: true }).click();
+    const mine = page.getByTestId("backup-user");
+    await mine.waitFor({ timeout: 4000 });
+
+    step = "download";
+    backupCalls.length = 0;
+    await mine.getByLabel("Passphrase (optional)").fill("short");
+    if (!(await mine.getByRole("button", { name: /Download backup/ }).isDisabled())) errors.push("a short passphrase can be used");
+    await mine.getByLabel("Passphrase (optional)").fill("");
+    const dl = page.waitForEvent("download", { timeout: 4000 });
+    await mine.getByRole("button", { name: /Download backup/ }).click();
+    const d = await dl;
+    if (d.suggestedFilename() !== "korechat-test-2026-12-05.korechat-backup.gz") errors.push("the download has the wrong name: " + d.suggestedFilename());
+    const ex = backupCalls.find(c => c.kind === "export");
+    if (!ex || ex.admin || ex.body.history !== true || ex.body.passphrase !== "") errors.push("the export request was wrong: " + JSON.stringify(ex));
+
+    step = "preview first";
+    await mine.getByTestId("backup-file-user").setInputFiles(file);
+    if (!(await mine.getByRole("button", { name: "Restore", exact: true }).isDisabled())) errors.push("Restore can be pressed before a preview");
+    await mine.getByLabel("Passphrase (if the file has one)").fill("wrong-wrong-wrong");
+    await mine.getByRole("button", { name: "Preview" }).click();
+    await mine.getByRole("alert").getByText(/passphrase is wrong/).waitFor({ timeout: 4000 });
+    if (!(await mine.getByRole("button", { name: "Restore", exact: true }).isDisabled())) errors.push("Restore is enabled after a failed preview");
+
+    await mine.getByLabel("Passphrase (if the file has one)").fill("right-right-right");
+    await mine.getByRole("button", { name: "Preview" }).click();
+    const pv = mine.getByTestId("backup-preview");
+    await pv.getByText(/Nothing has been changed yet/).waitFor({ timeout: 4000 });
+    for (const t of [/1,200 messages added/, /1 network added/, /1 network already there/, /left out/]) {
+      if (!(await pv.getByText(t).count())) errors.push("the preview does not say " + t);
+    }
+    const pc = backupCalls.filter(c => c.kind === "restore").pop();
+    if (!pc.dry || !pc.fileLast || pc.passphrase !== "right-right-right") errors.push("the preview request was wrong: " + JSON.stringify(pc));
+
+    step = "changing an option clears the preview";
+    await mine.getByLabel(/Replace my settings/).check();
+    if (await mine.getByTestId("backup-preview").count()) errors.push("an old preview is still shown after an option changed");
+    if (!(await mine.getByRole("button", { name: "Restore", exact: true }).isDisabled())) errors.push("Restore stayed enabled after an option changed");
+
+    step = "restore";
+    await mine.getByRole("button", { name: "Preview" }).click();
+    await mine.getByTestId("backup-preview").waitFor({ timeout: 4000 });
+    await mine.getByRole("button", { name: "Restore", exact: true }).click();
+    await mine.getByTestId("backup-done").getByText(/your settings were replaced/).waitFor({ timeout: 4000 });
+    const rc = backupCalls.filter(c => c.kind === "restore").pop();
+    if (rc.dry || rc.apply !== "true") errors.push("the real restore request was wrong: " + JSON.stringify(rc));
+    if (await mine.getByTestId("backup-preview").count()) errors.push("the preview stays after restoring");
+    await page.keyboard.press("Escape");
+  } catch (e) {
+    errors.push(`backup, own data (${step}): ` + e.message.split("\n")[0]);
+  }
+  try {
+    step = "admin";
+    await page.reload();
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await page.getByTitle("Settings, admin, sign out").click();
+    await page.getByText("Admin panel", { exact: true }).click();
+    const inst = page.getByTestId("backup-instance");
+    await inst.waitFor({ timeout: 5000 });
+    backupCalls.length = 0;
+    if (!(await inst.getByRole("button", { name: /Download backup/ }).isDisabled())) errors.push("a server backup can be made without a passphrase");
+    await inst.getByLabel("Passphrase (required)").fill("a long passphrase");
+    const dl = page.waitForEvent("download", { timeout: 4000 });
+    await inst.getByRole("button", { name: /Download backup/ }).click();
+    await dl;
+    const ex = backupCalls.find(c => c.kind === "export");
+    if (!ex || !ex.admin || ex.body.passphrase !== "a long passphrase") errors.push("the server export request was wrong: " + JSON.stringify(ex));
+
+    await inst.getByTestId("backup-file-instance").setInputFiles(file);
+    await inst.locator("select").selectOption("merge");
+    await inst.getByRole("button", { name: "Preview" }).click();
+    const pv = inst.getByTestId("backup-preview");
+    await pv.getByText(/2 accounts added/).waitFor({ timeout: 4000 });
+    if (!(await pv.getByText(/1 account left alone because they already exist/).count())) errors.push("skipped accounts are not reported");
+    const pc = backupCalls.filter(c => c.kind === "restore").pop();
+    if (!pc.admin || !pc.dry || pc.existing !== "merge") errors.push("the server restore request was wrong: " + JSON.stringify(pc));
+  } catch (e) {
+    errors.push(`backup, server (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} backup and restore${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
 }
