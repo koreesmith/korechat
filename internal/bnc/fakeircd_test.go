@@ -350,7 +350,17 @@ func harnessConn(t *testing.T, f *fakeIRCd, setup func(*Conn), autoJoin ...strin
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	waitForWithin(t, 5*time.Second, what, cond)
+}
+
+// waitForWithin is waitFor with its own limit. Work that grows with the
+// number of rows written (logging hundreds of lines to Postgres takes about
+// 1.6s idle and over 3s on a busy machine) needs far more than the default,
+// and a generous limit costs nothing because the wait ends as soon as the
+// condition holds.
+func waitForWithin(t *testing.T, limit time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

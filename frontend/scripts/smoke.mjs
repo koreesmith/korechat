@@ -136,6 +136,11 @@ for (const size of ["medium", "large"]) {
   await page.goto(base);
   const box = name => page.getByPlaceholder(new RegExp("Message " + name));
   let step = "";
+  // Waits for the window's saved history to come back from the server and be
+  // drawn, instead of guessing how long that takes.
+  const historyLoaded = (target) => page.waitForResponse(r => r.request().method() === "GET" && r.url().includes("/input-history?") && r.url().includes(encodeURIComponent(target)), { timeout: 8000 });
+  const settled = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const until = async (what, cond) => { for (let i = 0; !cond() && i < 100; i++) await page.waitForTimeout(50); if (!cond()) throw new Error("never happened: " + what); };
   const val = async name => { return box(name).inputValue({ timeout: 3000 }); };
   const expectVal = async (name, want, why) => {
     step = why;
@@ -145,9 +150,10 @@ for (const size of ["medium", "large"]) {
     if (got !== want) errors.push(`${why}: got "${got}", want "${want}"`);
   };
   try {
+    const first = historyLoaded("#ameth");
     await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
     await box("#ameth").waitFor({ timeout: 5000 });
-    await page.waitForTimeout(400); // the server list arrives after the window opens
+    await first; await settled(); // the server list arrives after the window opens
     await box("#ameth").click();
     await page.keyboard.press("ArrowUp");
     await expectVal("#ameth", "last thing I typed", "up from the server history");
@@ -177,7 +183,8 @@ for (const size of ["medium", "large"]) {
     await page.keyboard.press("Enter");
     await box("#ameth").fill("/msg NickServ identify hunter2");
     await page.keyboard.press("Enter");
-    await page.waitForTimeout(300);
+    await until("the sent line is saved", () => historyPosts.some(p => p.text === "brand new line"));
+    await settled();
     // The command opened a NickServ window; go back to the channel.
     await page.getByText("ameth", { exact: true }).first().click();
     await box("#ameth").click();
@@ -186,10 +193,11 @@ for (const size of ["medium", "large"]) {
     if (historyPosts.some(p => /hunter2/.test(p.text))) errors.push("a credential was sent to the history API");
 
     // A reload (a new session) still has it.
+    const again = historyLoaded("#ameth");
     await page.reload();
     await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
     await box("#ameth").waitFor({ timeout: 5000 });
-    await page.waitForTimeout(400);
+    await again; await settled();
     await box("#ameth").click();
     await page.keyboard.press("ArrowUp");
     await expectVal("#ameth", "brand new line", "history after a reload");
