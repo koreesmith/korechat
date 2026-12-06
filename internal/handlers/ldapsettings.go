@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/koree/korechat/internal/auth"
+	"github.com/koree/korechat/internal/certs"
 	"github.com/koree/korechat/internal/config"
 	"github.com/koree/korechat/internal/ldapauth"
 	"github.com/koree/korechat/internal/secrets"
@@ -110,6 +111,7 @@ type ldapSettingsView struct {
 	SavedBy          string          `json:"saved_by,omitempty"`
 	AllowPlaintext   bool            `json:"allow_plaintext"` // environment only
 	HasCAFile        bool            `json:"has_ca_file"`     // environment only
+	CACerts          []certs.Info    `json:"ca_certs"`        // what the pasted certificate says about itself
 	HasSavedSettings bool            `json:"has_saved_settings"`
 }
 
@@ -120,6 +122,7 @@ func viewOf(eff config.LDAP) config.LDAPSaved {
 		URL: eff.URL, BindDN: eff.BindDN, UserBase: eff.UserBase, UserFilter: eff.UserFilter,
 		UsernameAttr: eff.UsernameAttr, DisplayAttr: eff.DisplayAttr, AllowFilter: eff.AllowFilter,
 		AdminFilter: eff.AdminFilter, GroupBase: eff.GroupBase, StartTLS: &tls, RecheckSecond: &secs,
+		CACert: eff.CACertPEM,
 	}
 }
 
@@ -137,6 +140,11 @@ func (a *API) AdminLDAPSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if v.Locked == nil {
 		v.Locked = map[string]bool{}
+	}
+	if parsed, err := certs.Parse(eff.CACertPEM, time.Now()); err == nil {
+		v.CACerts = certs.Describe(parsed)
+	} else {
+		v.CACerts = []certs.Info{} // saved earlier, expired since: shown as none
 	}
 	switch {
 	case a.ldapEnv.Locked["bind_password"] && a.ldapEnv.BindPassword != "":
@@ -178,7 +186,7 @@ func (a *API) candidate(b ldapSettingsBody) (config.LDAP, config.LDAPSaved, stri
 
 func decodeSettings(w http.ResponseWriter, r *http.Request) (ldapSettingsBody, bool) {
 	var b ldapSettingsBody
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&b); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&b); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return b, false
 	}
@@ -304,6 +312,7 @@ func changedFields(before, after config.LDAP) string {
 		"display_attr": {before.DisplayAttr, after.DisplayAttr}, "allow_filter": {before.AllowFilter, after.AllowFilter},
 		"admin_filter": {before.AdminFilter, after.AdminFilter}, "group_base": {before.GroupBase, after.GroupBase},
 		"starttls": {before.StartTLS, after.StartTLS}, "recheck": {before.RecheckEvery, after.RecheckEvery},
+		"ca_cert": {before.CACertPEM, after.CACertPEM},
 	}
 	for k, v := range pairs {
 		if !reflect.DeepEqual(v[0], v[1]) {
