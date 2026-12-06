@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, recheckCalls, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, recheckCalls, ldapSettingsCalls, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -1266,6 +1266,47 @@ for (const on of [false, true]) {
     await held.getByText(/switched off: ann, ben, cat/).waitFor({ timeout: 4000 });
     if (recheckCalls.length !== 2 || !recheckCalls[1].includes("force=1")) errors.push("accepting did not force the re-check");
 
+    step = "edit settings";
+    ldapSettingsCalls.length = 0;
+    await card.getByRole("button", { name: "Edit settings" }).click();
+    const form = admin.getByTestId("directory-form");
+    await form.waitFor({ timeout: 4000 });
+    if ((await form.getByLabel("Server address").inputValue()) !== "ldaps://ldap.example.org:636") errors.push("the form is not filled with the current settings");
+    if (!(await form.getByLabel("Search filter").isDisabled())) errors.push("a setting fixed by the environment can be edited");
+    if (!(await form.getByText(/set by the environment/).count())) errors.push("a locked setting is not labelled");
+    const pwInput = form.getByLabel("Lookup password");
+    if ((await pwInput.inputValue()) !== "") errors.push("the saved lookup password is shown");
+    if (!(await pwInput.getAttribute("placeholder"))?.includes("saved")) errors.push("the form does not say a password is saved");
+
+    await form.getByLabel("People are found in").fill("ou=staff,dc=example,dc=org");
+    await form.getByLabel("Person to try").fill("carol");
+    await form.getByRole("button", { name: "Test these settings" }).click();
+    await form.getByTestId("directory-form-test").getByText(/Found uid=carol/).waitFor({ timeout: 4000 });
+    const tried = ldapSettingsCalls.find(c => c.method === "TEST");
+    if (!tried || tried.body.user_base !== "ou=staff,dc=example,dc=org" || tried.body.username !== "carol") errors.push("testing did not send the edited settings");
+    if (ldapSettingsCalls.some(c => c.method === "PUT")) errors.push("testing saved the settings");
+
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await admin.waitForFunction(() => !document.querySelector('[data-testid="directory-form"]'), null, { timeout: 4000 });
+    const put = ldapSettingsCalls.find(c => c.method === "PUT");
+    if (!put || put.body.user_base !== "ou=staff,dc=example,dc=org" || put.body.recheck_seconds !== 3600) errors.push("save sent the wrong settings: " + JSON.stringify(put));
+    if (put && put.body.bind_password) errors.push("a password was sent although none was typed");
+
+    await card.getByRole("button", { name: "Edit settings" }).click();
+    const form2 = admin.getByTestId("directory-form");
+    await form2.getByLabel("Lookup password").fill("new-secret");
+    await form2.getByLabel("Confirm people again every (minutes, 0 = never)").fill("30");
+    await form2.getByRole("button", { name: "Save", exact: true }).click();
+    await admin.waitForFunction(() => !document.querySelector('[data-testid="directory-form"]'), null, { timeout: 4000 });
+    const put2 = ldapSettingsCalls.filter(c => c.method === "PUT")[1];
+    if (!put2 || put2.body.bind_password !== "new-secret" || put2.body.recheck_seconds !== 1800) errors.push("a typed password or interval was not sent: " + JSON.stringify(put2));
+
+    await card.getByRole("button", { name: "Edit settings" }).click();
+    admin.once("dialog", d => d.accept());
+    await admin.getByTestId("directory-form").getByRole("button", { name: "Remove saved settings" }).click();
+    await admin.waitForFunction(() => !document.querySelector('[data-testid="directory-form"]'), null, { timeout: 4000 });
+    if (!ldapSettingsCalls.some(c => c.method === "DELETE")) errors.push("removing the saved settings did not call the server");
+
     step = "list and form";
     await admin.getByText("switched off", { exact: true }).waitFor({ timeout: 3000 });
     await admin.getByText(/confirmed by the directory 20 min ago/).waitFor({ timeout: 3000 });
@@ -1334,7 +1375,7 @@ for (const on of [false, true]) {
     if (cardBg !== "rgb(244, 236, 216)") errors.push("the Sepia preview is not drawn in Sepia colours: " + cardBg);
 
     step = "chosen";
-    const patch = page.waitForRequest(r => r.url().endsWith("/api/v1/profile") && r.method() === "PATCH", { timeout: 4000 });
+    const patch = page.waitForRequest(r => r.url().endsWith("/api/v1/profile") && r.method() === "PATCH" && (r.postData() || "").includes("\"theme\""), { timeout: 4000 });
     await card.click();
     const sent = JSON.parse((await patch).postData() || "{}");
     if (sent.theme !== "sepia") errors.push("the choice was not saved to the profile: " + JSON.stringify(sent));

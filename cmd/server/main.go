@@ -14,10 +14,10 @@ import (
 	"github.com/koree/korechat/internal/config"
 	"github.com/koree/korechat/internal/handlers"
 	"github.com/koree/korechat/internal/hub"
-	"github.com/koree/korechat/internal/ldapauth"
 	"github.com/koree/korechat/internal/logging"
 	"github.com/koree/korechat/internal/networks"
 	"github.com/koree/korechat/internal/reminders"
+	"github.com/koree/korechat/internal/secrets"
 	"github.com/koree/korechat/internal/store"
 	"github.com/koree/korechat/internal/ws"
 )
@@ -90,14 +90,20 @@ func main() {
 	snippetDir := "/data/snippets"
 	api := handlers.NewAPI(h, db, bm, msgLogger, cfg.JWTSecret, cfg.ServerName, avatarDir, uploadDir, snippetDir)
 
-	// Sign in with a directory account, when LDAP_URL is set.
-	if cfg.LDAP.Enabled() {
-		dir, err := ldapauth.New(cfg.LDAP)
-		if err != nil {
-			log.Fatalf("refusing to start: LDAP: %v", err)
-		}
-		api.SetDirectory(dir)
-		log.Printf("LDAP sign-in enabled (%s, %s)", cfg.LDAP.URL, dir.Describe().TLS)
+	// Sign in with a directory account. The settings come from the environment
+	// and from what an administrator saved in the admin panel (the environment
+	// wins). A saved lookup password is sealed with SETTINGS_KEY.
+	box, err := secrets.New(cfg.SettingsKey)
+	if err != nil {
+		log.Fatalf("refusing to start: %v", err)
+	}
+	if err := api.SetLDAPSettings(cfg.LDAP, box); err != nil {
+		// The environment alone was already checked above; this is a saved
+		// setting that does not work. Start with directory sign-in off so an
+		// administrator can still sign in and fix it.
+		log.Printf("LDAP: the settings in force do not work, directory sign-in is OFF: %v", err)
+	} else if cfg.LDAP.Enabled() || api.DirectoryEnabled() {
+		log.Printf("LDAP sign-in enabled")
 	}
 
 	// Sessions are signed cookies; this is what lets a removal or a switch-off
@@ -125,10 +131,7 @@ func main() {
 			}
 		},
 	})
-	if cfg.LDAP.Enabled() {
-		api.SetRecheckInterval(cfg.LDAP.RecheckEvery)
-		go api.RunRecheck(context.Background(), cfg.LDAP.RecheckEvery)
-	}
+	go api.RunRecheck(context.Background())
 
 	// Reminders set on saved messages are delivered to open browser sessions.
 	go reminders.Run(context.Background(), db, bm.Notify, 20*time.Second)
@@ -223,6 +226,10 @@ func main() {
 			r.Get("/api/v1/admin/ldap", api.AdminLDAPStatus)
 			r.Post("/api/v1/admin/ldap/test", api.AdminLDAPTest)
 			r.Post("/api/v1/admin/ldap/recheck", api.AdminLDAPRecheck)
+			r.Get("/api/v1/admin/ldap/settings", api.AdminLDAPSettings)
+			r.Put("/api/v1/admin/ldap/settings", api.AdminLDAPSave)
+			r.Delete("/api/v1/admin/ldap/settings", api.AdminLDAPReset)
+			r.Post("/api/v1/admin/ldap/settings/test", api.AdminLDAPTestSettings)
 		})
 	})
 

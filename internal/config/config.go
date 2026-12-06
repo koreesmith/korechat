@@ -22,6 +22,10 @@ type Config struct {
 
 	// Auth
 	JWTSecret string
+
+	// SettingsKey seals secrets kept in the database (the directory lookup
+	// password saved from the admin panel). 32 random bytes as hex or base64.
+	SettingsKey string
 	// CookieSecure controls the Secure flag on the session cookie: "auto"
 	// (default) sets it when the request arrived over TLS or through a proxy
 	// that reported https, "true" always sets it, "false" never does.
@@ -47,17 +51,38 @@ type LDAP struct {
 	URL            string // ldaps://host:636 or ldap://host:389
 	BindDN         string // account used to search; empty searches anonymously
 	BindPassword   string
-	UserBase       string        // where people are searched for
-	UserFilter     string        // must contain {username}
-	UsernameAttr   string        // becomes the KoreChat username
-	DisplayAttr    string        // becomes the display name
-	AllowFilter    string        // optional: only people matching this may sign in
-	AdminFilter    string        // optional: people matching this are admins
-	GroupBase      string        // where AllowFilter and AdminFilter search; default UserBase
-	StartTLS       bool          // upgrade ldap:// connections to TLS
-	AllowPlaintext bool          // permit ldap:// without TLS (testing only)
-	RecheckEvery   time.Duration // how often directory accounts are confirmed; 0 turns it off
-	CAFile         string        // extra trusted certificate authority (PEM)
+	UserBase       string          // where people are searched for
+	UserFilter     string          // must contain {username}
+	UsernameAttr   string          // becomes the KoreChat username
+	DisplayAttr    string          // becomes the display name
+	AllowFilter    string          // optional: only people matching this may sign in
+	AdminFilter    string          // optional: people matching this are admins
+	GroupBase      string          // where AllowFilter and AdminFilter search; default UserBase
+	StartTLS       bool            // upgrade ldap:// connections to TLS
+	AllowPlaintext bool            // permit ldap:// without TLS (testing only)
+	Locked         map[string]bool // settings fixed by the environment (see ldapEnv)
+	RecheckEvery   time.Duration   // how often directory accounts are confirmed; 0 turns it off
+	CAFile         string          // extra trusted certificate authority (PEM)
+}
+
+// ldapEnv maps each setting an administrator can edit to the environment
+// variable that sets it. A variable that is set locks the setting: the
+// environment wins over anything saved from the admin panel.
+var ldapEnv = map[string]string{
+	"url": "LDAP_URL", "bind_dn": "LDAP_BIND_DN", "bind_password": "LDAP_BIND_PASSWORD",
+	"user_base": "LDAP_USER_BASE", "user_filter": "LDAP_USER_FILTER", "username_attr": "LDAP_USERNAME_ATTR",
+	"display_attr": "LDAP_DISPLAY_NAME_ATTR", "allow_filter": "LDAP_ALLOW_FILTER", "admin_filter": "LDAP_ADMIN_FILTER",
+	"group_base": "LDAP_GROUP_BASE", "starttls": "LDAP_STARTTLS", "recheck_seconds": "LDAP_RECHECK_INTERVAL",
+}
+
+func lockedLDAPFields() map[string]bool {
+	out := map[string]bool{}
+	for field, env := range ldapEnv {
+		if strings.TrimSpace(os.Getenv(env)) != "" {
+			out[field] = true
+		}
+	}
+	return out
 }
 
 // Enabled reports whether directory sign-in is configured.
@@ -92,7 +117,9 @@ func Load() *Config {
 			AllowPlaintext: getEnvBool("LDAP_ALLOW_PLAINTEXT", false),
 			RecheckEvery:   getEnvDuration("LDAP_RECHECK_INTERVAL", time.Hour),
 			CAFile:         getEnv("LDAP_CA_FILE", ""),
+			Locked:         lockedLDAPFields(),
 		},
+		SettingsKey: getEnv("SETTINGS_KEY", ""),
 	}
 }
 

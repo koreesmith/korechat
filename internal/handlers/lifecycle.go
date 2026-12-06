@@ -40,9 +40,23 @@ func (h SessionHooks) resume(id string) {
 // here takes effect on the very next request.
 func (a *API) SetSessions(c *auth.SessionCache) { a.sessions = c }
 
-// SetRecheckInterval records how often the directory is re-checked, for the
-// status page. RunRecheck does the work.
-func (a *API) SetRecheckInterval(d time.Duration) { a.recheckEvery = d }
+// SetRecheckInterval sets how often the directory is re-checked (0 turns the
+// schedule off) and wakes the schedule so the change applies at once.
+func (a *API) SetRecheckInterval(d time.Duration) {
+	a.recheckMu.Lock()
+	a.recheckEvery = d
+	a.recheckMu.Unlock()
+	select {
+	case a.recheckKick <- struct{}{}:
+	default:
+	}
+}
+
+func (a *API) recheckInterval() time.Duration {
+	a.recheckMu.Lock()
+	defer a.recheckMu.Unlock()
+	return a.recheckEvery
+}
 
 // SetSessionHooks connects the API to live connections.
 func (a *API) SetSessionHooks(h SessionHooks) { a.hooks = h }
@@ -81,11 +95,11 @@ func (a *API) RecheckDirectory(ctx context.Context, force bool) RecheckReport {
 	defer a.recheck.mu.Unlock()
 	rep := RecheckReport{At: time.Now().UTC(), Disabled: []string{}, Enabled: []string{}, WouldHold: []string{}}
 	defer func() { a.recheck.last = &rep }()
-	if a.dir == nil {
+	if !a.hasDirectory() {
 		return rep
 	}
 	// Can the directory be asked at all? If not, say nothing about anyone.
-	if probe := a.dir.Test(ctx, ""); !probe.Connected || !probe.Bound {
+	if probe := a.directory().Test(ctx, ""); !probe.Connected || !probe.Bound {
 		rep.Unavailable = true
 		log.Printf("ldap: re-check skipped, directory not reachable")
 		return rep
@@ -110,7 +124,7 @@ func (a *API) RecheckDirectory(ctx context.Context, force bool) RecheckReport {
 			return rep
 		}
 		rep.Checked++
-		res := a.dir.Test(ctx, u.Username)
+		res := a.directory().Test(ctx, u.Username)
 		switch {
 		case !res.Connected || !res.Bound:
 			rep.Unavailable = true // lost the directory part way through
@@ -186,18 +200,20 @@ func (a *API) RecheckDirectory(ctx context.Context, force bool) RecheckReport {
 	return rep
 }
 
-// RunRecheck checks the directory accounts every interval until ctx ends.
-func (a *API) RunRecheck(ctx context.Context, interval time.Duration) {
-	if interval <= 0 {
-		return
-	}
-	t := time.NewTicker(interval)
-	defer t.Stop()
+// RunRecheck checks the directory accounts on the schedule set by
+// SetRecheckInterval until ctx ends. A change to the interval restarts the wait.
+func (a *API) RunRecheck(ctx context.Context) {
 	for {
+		var tick <-chan time.Time
+		if d := a.recheckInterval(); d > 0 {
+			tick = time.After(d)
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-a.recheckKick:
+			continue
+		case <-tick:
 			cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 			a.RecheckDirectory(cctx, false)
 			cancel()
@@ -207,7 +223,7 @@ func (a *API) RunRecheck(ctx context.Context, interval time.Duration) {
 
 // AdminLDAPRecheck POST /api/v1/admin/ldap/recheck[?force=1]
 func (a *API) AdminLDAPRecheck(w http.ResponseWriter, r *http.Request) {
-	if a.dir == nil {
+	if !a.hasDirectory() {
 		writeErr(w, http.StatusConflict, "directory sign-in is not turned on")
 		return
 	}

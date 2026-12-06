@@ -29,7 +29,7 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
   };
 
   return (
-    <div style={{minHeight:"100dvh",background:T.bg,color:T.text,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
+    <div style={{height:"100dvh",overflowY:"auto",background:T.bg,color:T.text,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
       {/* Header */}
       <div style={{background:T.bgSide,borderBottom:`1px solid ${T.borderFaint}`,padding:"12px 24px",
         display:"flex",alignItems:"center",gap:16}}>
@@ -178,14 +178,17 @@ function DirectoryCard({ info, T, MONO, onChanged }) {
     finally { setBusy(false); }
   };
   const card = {background:T.bgPanel,border:`1px solid ${T.borderFaint}`,borderRadius:10,padding:"16px 18px",marginBottom:20};
+  const [editing, setEditing] = useState(false);
+  const afterSave = () => { setEditing(false); onChanged?.(); };
   if (!info.enabled) {
     return (
       <div style={card} data-testid="directory-card">
         <div style={{fontWeight:700,color:T.textBright,marginBottom:4}}>Directory sign-in</div>
         <div style={{fontSize:13,color:T.textFaint,lineHeight:1.5}}>
-          Off. To let people sign in with an LDAP directory account, set <code>LDAP_URL</code> and the related
-          settings in the server's environment and restart (see the README).
+          Off. People can sign in with an LDAP directory account once a server address and search base are set.
         </div>
+        {!editing&&<button onClick={()=>setEditing(true)} style={{...MONO,marginTop:10,background:T.accentBg,border:`1px solid ${T.accentDim}`,borderRadius:6,color:T.accent,padding:"7px 14px",fontSize:13,cursor:"pointer"}}>Set up directory sign-in</button>}
+        {editing&&<DirectorySettingsForm T={T} MONO={MONO} onDone={afterSave} onCancel={()=>setEditing(false)}/>}
       </div>
     );
   }
@@ -214,6 +217,8 @@ function DirectoryCard({ info, T, MONO, onChanged }) {
           {busy?"Testing…":"Test connection"}
         </button>
       </div>
+      {!editing&&<button onClick={()=>setEditing(true)} style={{...MONO,marginTop:12,background:"transparent",border:`1px solid ${T.border}`,borderRadius:6,color:T.textDim,padding:"6px 12px",fontSize:12,cursor:"pointer"}}>Edit settings</button>}
+      {editing&&<DirectorySettingsForm T={T} MONO={MONO} onDone={afterSave} onCancel={()=>setEditing(false)}/>}
       <div style={{marginTop:16,paddingTop:12,borderTop:`1px solid ${T.border}`}}>
         <div style={{fontSize:13,color:T.textDim,lineHeight:1.5}}>
           {info.recheck_seconds>0
@@ -258,6 +263,104 @@ function DirectoryCard({ info, T, MONO, onChanged }) {
             </div>
           )}
           {res.error&&<div>{res.error}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Edits the directory settings. Anything the server's environment sets is
+// shown but cannot be changed here; the lookup password is never sent back.
+function DirectorySettingsForm({ T, MONO, onDone, onCancel }) {
+  const [cur, setCur] = useState(null);
+  const [f, setF] = useState(null);
+  const [pw, setPw] = useState("");
+  const [clearPw, setClearPw] = useState(false);
+  const [who, setWho] = useState("");
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState(null);       // {ok, text}
+  const [test, setTest] = useState(null);
+  useEffect(() => {
+    AuthAPI.ldapSettings().then(s => {
+      setCur(s);
+      setF({ url: s.url||"", bind_dn: s.bind_dn||"", user_base: s.user_base||"", user_filter: s.user_filter||"",
+        username_attr: s.username_attr||"", display_attr: s.display_attr||"", allow_filter: s.allow_filter||"",
+        admin_filter: s.admin_filter||"", group_base: s.group_base||"", starttls: s.starttls!==false,
+        recheck_minutes: Math.round((s.recheck_seconds||0)/60) });
+    }).catch(e => setMsg({ ok:false, text:String(e.message||e) }));
+  }, []);
+  if (!f || !cur) return <div style={{marginTop:12,fontSize:13,color:T.textFaint}}>{msg?msg.text:"Loading…"}</div>;
+  const locked = cur.locked || {};
+  const body = () => ({
+    url: f.url, bind_dn: f.bind_dn, user_base: f.user_base, user_filter: f.user_filter, username_attr: f.username_attr,
+    display_attr: f.display_attr, allow_filter: f.allow_filter, admin_filter: f.admin_filter, group_base: f.group_base,
+    starttls: f.starttls, recheck_seconds: Math.max(0, Math.round(Number(f.recheck_minutes)||0)) * 60,
+    bind_password: pw, clear_bind_password: clearPw,
+  });
+  const run = async (kind) => {
+    setBusy(kind); setMsg(null); setTest(null);
+    try {
+      if (kind === "test") setTest(await AuthAPI.ldapTrySettings({ ...body(), username: who.trim() }));
+      else if (kind === "save") { await AuthAPI.ldapSave(body()); onDone(); }
+      else if (kind === "reset") {
+        if (!window.confirm("Remove everything saved here and go back to the server's environment settings?")) return;
+        await AuthAPI.ldapReset(); onDone();
+      }
+    } catch (e) { setMsg({ ok:false, text:String(e.message||e) }); }
+    finally { setBusy(""); }
+  };
+  const input = { background:T.bg, border:`1px solid ${T.border}`, borderRadius:6, color:T.text, padding:"6px 9px", fontSize:13, outline:"none", width:"100%", boxSizing:"border-box" };
+  const field = (key, label, hint, extra={}) => (
+    <label style={{display:"block",marginTop:10}}>
+      <span style={{...MONO,fontSize:11,color:T.textFaint}}>{label}{locked[extra.lockKey||key]&&<span title="Set by the server's environment" style={{color:T.amber}}> · set by the environment</span>}</span>
+      <input aria-label={label} value={f[key]} disabled={!!locked[extra.lockKey||key]} type={extra.type||"text"}
+        onChange={e=>setF({...f,[key]:e.target.value})}
+        style={{...input,opacity:locked[extra.lockKey||key]?0.6:1}}/>
+      {hint&&<span style={{fontSize:11,color:T.textFaint}}>{hint}</span>}
+    </label>
+  );
+  const pwLocked = !!locked.bind_password;
+  return (
+    <div data-testid="directory-form" style={{marginTop:14,paddingTop:12,borderTop:`1px solid ${T.border}`}}>
+      <div style={{fontWeight:600,color:T.textBright,fontSize:14}}>Directory settings</div>
+      {field("url","Server address","for example ldaps://ldap.example.org:636")}
+      {field("user_base","People are found in","for example ou=people,dc=example,dc=org")}
+      {field("bind_dn","Lookup account","leave empty to search without signing in")}
+      <label style={{display:"block",marginTop:10}}>
+        <span style={{...MONO,fontSize:11,color:T.textFaint}}>Lookup password{pwLocked&&<span style={{color:T.amber}}> · set by the environment</span>}</span>
+        <input aria-label="Lookup password" type="password" autoComplete="new-password" value={pw} disabled={pwLocked||!cur.can_save_password||clearPw}
+          placeholder={cur.bind_password_set?(cur.bind_password_from==="environment"?"set by the environment":"saved (type to replace)"):"none"}
+          onChange={e=>setPw(e.target.value)} style={{...input,opacity:pwLocked||!cur.can_save_password?0.6:1}}/>
+        {!cur.can_save_password&&!pwLocked&&<span style={{fontSize:11,color:T.textFaint}}>To save a password here, set SETTINGS_KEY on the server (openssl rand -hex 32) and restart. Or set LDAP_BIND_PASSWORD.</span>}
+        {cur.bind_password_from==="saved"&&!pwLocked&&<label style={{display:"flex",gap:6,alignItems:"center",fontSize:12,color:T.textDim,marginTop:4}}>
+          <input type="checkbox" checked={clearPw} onChange={e=>{setClearPw(e.target.checked);setPw("");}}/> Remove the saved password</label>}
+      </label>
+      {field("user_filter","Search filter","must contain {username}")}
+      {field("username_attr","Username field")}
+      {field("display_attr","Display name field")}
+      {field("allow_filter","Who may sign in","empty means everyone the search finds; {username} and {dn} are available")}
+      {field("admin_filter","Who is an admin","empty means set by hand in the user list")}
+      {field("group_base","Where the two filters above search","empty means the same place as people")}
+      <label style={{display:"flex",gap:8,alignItems:"center",marginTop:10,fontSize:13,color:locked.starttls?T.textFaint:T.text}}>
+        <input type="checkbox" checked={f.starttls} disabled={!!locked.starttls} onChange={e=>setF({...f,starttls:e.target.checked})}/>
+        Upgrade a plain ldap:// connection to TLS (StartTLS){locked.starttls&&<span style={{color:T.amber}}> · set by the environment</span>}
+      </label>
+      {field("recheck_minutes","Confirm people again every (minutes, 0 = never)",null,{type:"number",lockKey:"recheck_seconds"})}
+      <div style={{fontSize:11,color:T.textFaint,marginTop:8}}>Plain ldap:// without TLS and extra certificate authorities can only be set in the server's environment.</div>
+
+      <div style={{display:"flex",gap:8,alignItems:"center",marginTop:14,flexWrap:"wrap"}}>
+        <input aria-label="Person to try" value={who} onChange={e=>setWho(e.target.value)} placeholder="Username to try (optional)" style={{...input,width:220}}/>
+        <button onClick={()=>run("test")} disabled={!!busy} style={{...MONO,background:"transparent",border:`1px solid ${T.border}`,borderRadius:6,color:T.textDim,padding:"7px 12px",fontSize:13,cursor:"pointer"}}>{busy==="test"?"Testing…":"Test these settings"}</button>
+        <button onClick={()=>run("save")} disabled={!!busy} style={{...MONO,background:T.accentBg,border:`1px solid ${T.accentDim}`,borderRadius:6,color:T.accent,padding:"7px 14px",fontSize:13,cursor:"pointer"}}>{busy==="save"?"Saving…":"Save"}</button>
+        <button onClick={onCancel} disabled={!!busy} style={{...MONO,background:"transparent",border:"none",color:T.textFaint,padding:"7px 8px",fontSize:13,cursor:"pointer"}}>Cancel</button>
+        {cur.has_saved_settings&&<button onClick={()=>run("reset")} disabled={!!busy} style={{...MONO,marginLeft:"auto",background:"transparent",border:`1px solid ${T.redBorder}`,borderRadius:6,color:T.red,padding:"6px 10px",fontSize:12,cursor:"pointer"}}>Remove saved settings</button>}
+      </div>
+      {msg&&<div data-testid="directory-form-message" style={{marginTop:8,fontSize:13,color:msg.ok?T.green:T.red}}>{msg.text}</div>}
+      {test&&(
+        <div data-testid="directory-form-test" style={{marginTop:8,fontSize:13,lineHeight:1.6,color:test.error?T.red:T.text}}>
+          <div>Connected: {test.connected?"yes":"no"} · Lookup account signed in: {test.bound?"yes":"no"}</div>
+          {test.found!==undefined&&<div>{test.found?<>Found {test.dn}. May sign in: {test.allowed===false?"no":"yes"}{test.admin!==undefined&&<> · Would be admin: {test.admin?"yes":"no"}</>}</>:"That person was not found."}</div>}
+          {test.error&&<div>{test.error}</div>}
         </div>
       )}
     </div>
