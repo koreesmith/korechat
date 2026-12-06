@@ -1872,7 +1872,7 @@ for (const on of [false, true]) {
 }
 
 // /clones and /plainusers: commands from UnrealIRCd modules. Arguments are
-// checked before anything is sent, and each person in a reply is named.
+// checked before anything is sent, and the replies are shown.
 {
   const errors = [];
   let step = "";
@@ -1902,9 +1902,9 @@ for (const on of [false, true]) {
 
     step = "a number of sessions";
     await say("/clones 2");
-    await page.getByText("sig11 is using modes +iwxz").first().waitFor({ timeout: 5000 });
-    await page.getByText("sig11 is connecting from *@helmsley.irccloud.com 5.254.36.58").first().waitFor({ timeout: 3000 });
-    await page.getByText("sig11 is connecting from *@hampstead.irccloud.com 5.254.36.61").first().waitFor({ timeout: 3000 });
+    await page.getByText("139.94.6.85 (AmethBot!amethbot@139.94.6.85)").first().waitFor({ timeout: 5000 });
+    await page.getByText("139.94.6.85 (kasabot!kasabot@139.94.6.85)").first().waitFor({ timeout: 3000 });
+    await page.getByText("3 clones found").first().waitFor({ timeout: 3000 });
     if (sentCommands.at(-1) !== "CLONES 2") errors.push("sent " + JSON.stringify(sentCommands.at(-1)));
 
     step = "a nick on another server";
