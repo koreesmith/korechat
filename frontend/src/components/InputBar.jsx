@@ -332,7 +332,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
         <span style={{fontSize:14,color:T.textMono,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
           flexShrink:0,userSelect:"none",lineHeight:LINE_H+"px"}}>{label}</span>
         <span style={{color:T.textFaint,flexShrink:0,fontSize:16,lineHeight:LINE_H+"px"}}>›</span>
-        <textarea ref={inputRef} value={val} disabled={disabled} rows={1}
+        <textarea ref={inputRef} value={val} disabled={disabled} rows={1} enterKeyHint="send"
           onChange={e=>{setVal(e.target.value);updateSuggest(e.target.value);updateEmojiSug(e.target.value,e.target.selectionStart);typingSender.input(e.target.value);if(pending)setPending(null);}}
           onPaste={e=>{
             const files=Array.from(e.clipboardData?.files||[]);
@@ -417,6 +417,26 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
             </svg>
           </button>
         )}
+        {/* Touch screens: the Return key is not a reliable way to send (it can also be
+            part of typing with predictive text), so there is a button. Shown only
+            where the main pointer is a finger; a keyboard has Enter. */}
+        <button className="kc-send" type="button" title="Send" aria-label="Send message" data-testid="send"
+          disabled={disabled||uploading||(!val.trim()&&!attachment)}
+          onMouseDown={e=>e.preventDefault()}
+          onClick={()=>{
+            if (suggest.length>0&&val.trim()!==suggest[sugIdx]) { setVal(suggest[sugIdx]+" "); setSuggest([]); return; }
+            if (pending) { confirmPending(); return; }
+            if (attachment&&!val.trim()) { sendAttachment(); return; }
+            submit();
+            inputRef.current?.focus();
+          }}
+          style={{background:T.accent,border:"none",color:"#0a1628",borderRadius:"50%",width:36,height:36,
+            alignItems:"center",justifyContent:"center",flexShrink:0,cursor:"pointer",padding:0,
+            opacity:(disabled||uploading||(!val.trim()&&!attachment))?0.4:1}}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
+          </svg>
+        </button>
       </div>
     </div>
   );
