@@ -306,7 +306,7 @@ export function handleSendText(c, text) {
         if (!conn?.ready) { sys("Not connected."); break; }
         const why = clonesProblem(args);
         if (why) { sys(why); break; }
-        conn.send(`CLONES ${args.join(" ")}`);
+        conn.send(args.length?`CLONES ${args.join(" ")}`:"CLONES"); // alone: the module shows its own help
         ensureChan(netId,STATUS_CHAN);
         dispatch({ type:"SET_ACTIVE_CHAN", netId, chan:STATUS_CHAN });
         break;

@@ -3,9 +3,11 @@
 export const CLONES_USAGE = "Usage: /clones <min-sessions|nick> [server]   (needs the clones module on the server)";
 
 // Why these arguments to /clones cannot be sent, or "" when they can. The
-// server's own syntax is CLONES <min-num-of-sessions|nickname> [server].
+// server's own syntax is CLONES <min-num-of-sessions|nickname> [server], and
+// CLONES alone makes the module show its own help, so no arguments is fine.
 export function clonesProblem(args) {
-  if (args.length < 1 || args.length > 2) return CLONES_USAGE;
+  if (args.length === 0) return "";
+  if (args.length > 2) return CLONES_USAGE;
   const [what, server] = args;
   if (/^\d+$/.test(what)) {
     const n = Number(what);

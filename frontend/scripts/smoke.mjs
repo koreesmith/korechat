@@ -1886,9 +1886,14 @@ for (const on of [false, true]) {
     const box = page.getByPlaceholder(/^Message/).first();
     const say = async t => { await box.fill(t); await box.press("Enter"); };
 
-    step = "no arguments";
+    step = "no arguments: the module's own help";
     await say("/clones");
+    await page.getByText("*** Help on /clones ***").first().waitFor({ timeout: 5000 });
+    if (sentCommands.at(-1) !== "CLONES") errors.push("bare /clones sent " + JSON.stringify(sentCommands.at(-1)));
+    await say("/clones 1 2 3");
     await page.getByText(/^Usage: \/clones <min-sessions\|nick> \[server\]/).first().waitFor({ timeout: 5000 });
+    sentCommands.length = 0;
+    step = "bad arguments";
     await say("/clones #ameth");
     await page.getByText(/That is not a nick or a number of sessions/).first().waitFor({ timeout: 5000 });
     await say("/clones 0");

@@ -41,7 +41,7 @@ export const CMDS = {
   "/ctcp":        "Send CTCP:  /ctcp <nick> <command> [args]",
   "/ignore":      "Ignore nick (client-side):  /ignore <nick>",
   "/unignore":    "Remove ignore:  /unignore <nick>",
-  "/clones":      "List users sharing an address (needs the clones module):  /clones <min-sessions|nick> [server]",
+  "/clones":      "List users sharing an address (needs the clones module):  /clones <min-sessions|nick> [server]   (/clones alone: the module's help)",
   "/plainusers":  "List users not on TLS (needs the plainusers module, operators):  /plainusers",
   "/caps":        "Show what the server offered and what is enabled on this network",
   "/raw":         "Send raw IRC:  /raw <command>",
