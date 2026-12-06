@@ -5,9 +5,22 @@ import (
 	"strings"
 )
 
-// metadataCap is the IRCv3 user metadata capability. Servers that lack it
-// are simply not asked, and their users fall back to generated avatars.
-const metadataCap = "draft/metadata-2"
+// The IRCv3 user metadata capability has gone by two names. Current servers
+// offer draft/metadata-2; some, such as UnrealIRCd's third/metadata module,
+// still offer draft/metadata. Either one lets us subscribe to avatars, and
+// draft/metadata-notify-2 is what delivers other people's changes. Servers
+// with none of them are simply not asked, and their users fall back to
+// generated avatars.
+const (
+	metadataCap       = "draft/metadata-2"
+	metadataCapOld    = "draft/metadata"
+	metadataNotifyCap = "draft/metadata-notify-2"
+)
+
+// hasMetadata reports whether metadata was agreed with the server.
+func (c *Conn) hasMetadata() bool {
+	return c.hasAckedCap(metadataCap) || c.hasAckedCap(metadataCapOld)
+}
 
 // parseAvatarMetadata reads a METADATA event or an RPL_KEYVALUE (761) reply
 // for the avatar key. It returns the nick the value belongs to (lowercase)

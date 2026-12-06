@@ -71,3 +71,65 @@ func TestMetadata_NotRequestedWhenServerLacksIt(t *testing.T) {
 		t.Errorf("sent METADATA to a server without the capability: %v", f.Received())
 	}
 }
+
+func TestMetadata_CapabilityNameChoice(t *testing.T) {
+	has := func(l []string, c string) bool {
+		for _, x := range l {
+			if x == c {
+				return true
+			}
+		}
+		return false
+	}
+	cases := []struct {
+		name    string
+		offered []string
+		want    []string
+		wantNot []string
+	}{
+		{"current name", []string{"draft/metadata-2", "draft/metadata-notify-2"}, []string{"draft/metadata-2", "draft/metadata-notify-2"}, []string{"draft/metadata"}},
+		{"older name, as UnrealIRCd offers", []string{"draft/metadata", "draft/metadata-notify-2"}, []string{"draft/metadata", "draft/metadata-notify-2"}, []string{"draft/metadata-2"}},
+		{"both: the current one only", []string{"draft/metadata", "draft/metadata-2"}, []string{"draft/metadata-2"}, []string{"draft/metadata"}},
+		{"neither", []string{"draft/metadata-notify-2", "batch"}, []string{"batch"}, []string{"draft/metadata", "draft/metadata-2"}},
+	}
+	for _, c := range cases {
+		offered := map[string]bool{}
+		for _, o := range c.offered {
+			offered[o] = true
+		}
+		got := wantedCaps(offered, false)
+		for _, w := range c.want {
+			if !has(got, w) {
+				t.Errorf("%s: %q not requested: %v", c.name, w, got)
+			}
+		}
+		for _, w := range c.wantNot {
+			if has(got, w) {
+				t.Errorf("%s: %q requested but should not be: %v", c.name, w, got)
+			}
+		}
+	}
+}
+
+func TestMetadata_WorksWithTheOlderCapabilityName(t *testing.T) {
+	p := ergoProfile()
+	p.caps = append(p.caps, "draft/metadata", "draft/metadata-notify-2")
+	f := startFakeIRCd(t, p)
+	c := harnessConn(t, f, nil, "#test")
+	if !f.WaitFor("JOIN #test") {
+		t.Fatal("never joined")
+	}
+	req := hasLine(f.Received(), "CAP REQ")
+	if !strings.Contains(req, "draft/metadata") || strings.Contains(req, "draft/metadata-2") {
+		t.Errorf("expected the older name only in %q", req)
+	}
+	if !f.WaitFor("METADATA * SUB avatar") {
+		t.Fatalf("did not subscribe to avatars: %v", f.Received())
+	}
+	f.Send(":irc.test METADATA Bob avatar * :https://e.org/b.png")
+	waitFor(t, "avatar stored", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.avatars["bob"] == "https://e.org/b.png"
+	})
+}

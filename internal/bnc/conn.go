@@ -1419,7 +1419,7 @@ func (c *Conn) intercept(line string) {
 				}
 				c.mu.Unlock()
 			}
-			if c.hasAckedCap(metadataCap) {
+			if c.hasMetadata() {
 				c.mu.Lock()
 				first := !c.avatarSub
 				c.avatarSub = true
@@ -1960,11 +1960,12 @@ var desiredCaps = []string{
 	"setname",
 	"cap-notify",
 	"draft/message-redaction",
-	metadataCap,
+	metadataNotifyCap,
 }
 
 // wantedCaps returns the caps from desiredCaps (plus sasl when useSASL) that
-// the server offers, preferring the draft name for chathistory.
+// the server offers, preferring the draft name for chathistory and choosing
+// whichever name of the metadata capability the server has.
 func wantedCaps(offered map[string]bool, useSASL bool) []string {
 	want := append([]string(nil), desiredCaps...)
 	if useSASL {
@@ -1977,6 +1978,12 @@ func wantedCaps(offered map[string]bool, useSASL bool) []string {
 		} else if cap == "chathistory" && offered["draft/chathistory"] {
 			out = append(out, "draft/chathistory")
 		}
+	}
+	// Metadata: the current name if the server has it, else the older one.
+	if offered[metadataCap] {
+		out = append(out, metadataCap)
+	} else if offered[metadataCapOld] {
+		out = append(out, metadataCapOld)
 	}
 	return out
 }
