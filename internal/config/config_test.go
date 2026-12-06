@@ -200,14 +200,14 @@ func TestPushContactMustBeAMailtoOrHTTPSAddress(t *testing.T) {
 
 func TestPublicURLMustBeAnHTTPSSiteAddress(t *testing.T) {
 	base := Config{JWTSecret: strings.Repeat("a", 40), CookieSecure: "auto"}
-	for _, ok := range []string{"", "https://chat.example.org", "https://chat.example.org:8443"} {
+	for _, ok := range []string{"", "https://chat.example.org", "https://chat.example.org:8443", "http://localhost", "http://localhost:8080"} {
 		c := base
 		c.PublicURL = ok
 		if err := c.Validate(); err != nil {
 			t.Errorf("%q refused: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"http://chat.example.org", "chat.example.org", "https://", "https://u:p@chat.example.org", "https://chat.example.org/app", "https://chat.example.org?x=1", "ftp://x"} {
+	for _, bad := range []string{"http://chat.example.org", "http://127.0.0.1:8080", "http://localhost.evil.net", "http://localhost/app", "chat.example.org", "https://", "https://u:p@chat.example.org", "https://chat.example.org/app", "https://chat.example.org?x=1", "ftp://x"} {
 		c := base
 		c.PublicURL = bad
 		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "PUBLIC_URL") {

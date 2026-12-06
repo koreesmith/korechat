@@ -71,11 +71,12 @@ export const backupCalls = [];
 export const pushCalls = [];
 export const sentCommands = []; // CLONES and PLAINUSERS lines the page sent
 export const avatarShareCalls = [];
+export const passkeyCalls = []; // what the page sent about passkeys
 export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
-export async function installFixture(page, { shareAvailable = true, pushOff = false, pushTestGone = false, authed = true, theme = "dark", unread = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
+export async function installFixture(page, { shareAvailable = true, pushOff = false, pushTestGone = false, authed = true, theme = "dark", unread = null, passkeys = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
   let shareState = true; // the person's choice about publishing their picture
   // Pictures other users publish live on their own hosts.
   await page.route(/^https:\/\/avatars\.test\//, route => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
@@ -196,6 +197,45 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
       return json(b.username === "carol"
         ? { connected: true, bound: true, found: true, dn: "uid=carol,ou=people,dc=example,dc=org", admin: false }
         : { connected: true, bound: true });
+    }
+    // Passkeys, when a test asks for them: { available, allowed, max, list, beginError, loginFails }
+    if (path === "/auth/passkeys/config") return json({ available: !!(passkeys && passkeys.available) });
+    if (passkeys && path === "/auth/passkeys/login/begin") {
+      passkeyCalls.push({ what: "login-begin" });
+      return json({ session: "S1", options: { publicKey: { challenge: "AQID", userVerification: "required", timeout: 60000 } } });
+    }
+    if (passkeys && path === "/auth/passkeys/login/finish") {
+      passkeyCalls.push({ what: "login-finish", session: new URL(route.request().url()).searchParams.get("session"), answer: route.request().postDataJSON() });
+      return passkeys.loginFails ? json({ error: "passkey sign-in failed" }, 401) : json(user);
+    }
+    if (passkeys && path.startsWith("/profile/passkeys")) {
+      const m = route.request().method(), id = path.split("/")[3];
+      if (m === "GET") return json({ available: passkeys.available, allowed: passkeys.allowed, max: passkeys.max, passkeys: passkeys.list });
+      if (path === "/profile/passkeys/begin") {
+        passkeyCalls.push({ what: "register-begin", body: route.request().postDataJSON() });
+        if (passkeys.beginError) return json({ error: passkeys.beginError }, 403);
+        return json({ options: { publicKey: { challenge: "AQID", rp: { id: "localhost", name: "KoreChat" }, user: { id: "BAUG", name: "alice", displayName: "Alice" },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }], excludeCredentials: [{ type: "public-key", id: "Bw" }], authenticatorSelection: { residentKey: "required", userVerification: "required" } } } });
+      }
+      if (path === "/profile/passkeys/finish") {
+        const name = new URL(route.request().url()).searchParams.get("name");
+        passkeyCalls.push({ what: "register-finish", name, answer: route.request().postDataJSON() });
+        const p = { id: "pk" + (passkeys.list.length + 1), name, created_at: "2026-12-06T10:00:00Z", last_used_at: null, synced: false };
+        passkeys.list.push(p);
+        return json(p, 201);
+      }
+      if (m === "PATCH") {
+        const body = route.request().postDataJSON();
+        passkeyCalls.push({ what: "rename", id, body });
+        const p = passkeys.list.find(x => x.id === id);
+        if (p) p.name = body.name;
+        return json({ name: body.name });
+      }
+      if (m === "DELETE") {
+        passkeyCalls.push({ what: "remove", id });
+        passkeys.list = passkeys.list.filter(x => x.id !== id);
+        return json({ status: "removed" });
+      }
     }
     if (path === "/profile/avatar-sharing") {
       if (route.request().method() === "PUT") {

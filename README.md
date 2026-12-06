@@ -178,6 +178,25 @@ A `/command` that KoreChat does not know is sent to the server as typed (in capi
 - A command with a line break or control character, or longer than 400 characters, is refused.
 - With `IRC_DEBUG=true` the raw send log hides anything that could be a password: `PASS`, `AUTHENTICATE`, `OPER`, services shortcuts such as `/ns identify ...`, and private messages to services.
 
+## Passkeys
+
+People can sign in with a passkey (a fingerprint, face, PIN or a security key) instead of typing a password. The password keeps working.
+
+- **Turn it on:** set `PUBLIC_URL` in `.env` (for example `https://chat.example.org`). Passkeys are tied to that host name, so people have to open KoreChat at that exact address, and changing the address makes existing passkeys stop working. Without `PUBLIC_URL` passkeys are off and nothing is shown. For trying it on your own machine `http://localhost:8080` also works; browsers allow passkeys on localhost.
+- **Add one:** Settings, Profile, Password, Passkeys, "Add a passkey". You confirm with your current password and then with your device. You can name, rename and remove passkeys there (up to 20 each).
+- **Sign in:** on the sign-in page choose "Sign in with a passkey". You are not asked for a username, the device offers the passkeys it has for this site.
+- **Device checks:** the device must verify you (PIN, fingerprint or face); a passkey that only proves the device is present is refused. If a passkey's counter goes backwards (a sign that it was copied) that sign-in is refused and logged, and the person can still use their password.
+- **Local accounts only for now:** accounts signed in through the directory (LDAP) cannot add or use passkeys, because the directory is what decides whether someone may still sign in and a passkey cannot ask it. A switched-off account cannot sign in with a passkey either.
+- **Backups:** passkeys are not part of backups. After restoring onto a new server, people sign in with their password and add their passkeys again. A restore onto the same server leaves existing passkeys alone.
+- **What is stored:** only the public half of each key, with its name, when it was made and last used. The private key never leaves the person's device.
+- **Limits:** starting a sign-in is limited to 30 a minute per address, and failed sign-ins to 10 per five minutes, as with passwords. Behind a proxy that hides the address, that limit is shared by everyone.
+
+Test it end to end (real server, real browser with a virtual authenticator, a throwaway database that is dropped afterwards):
+
+```bash
+TEST_DATABASE_URL='postgres://korechat:test@127.0.0.1:54329/postgres?sslmode=disable' scripts/e2e-passkeys.sh
+```
+
 ## Backup and restore
 
 Two kinds of backup can be made from the web interface, each a single compressed file.
@@ -290,6 +309,13 @@ To try this against a throwaway directory, run `make test-ldap`.
 | `POST` | `/api/v1/setup` | First-run admin account creation |
 | `POST` | `/api/v1/auth/login` | Login |
 | `POST` | `/api/v1/auth/logout` | Logout |
+| `GET` | `/api/v1/auth/passkeys/config` | Whether passkeys are on (`{available}`) |
+| `POST` | `/api/v1/auth/passkeys/login/begin` | Start a passkey sign-in; returns `{session, options}` |
+| `POST` | `/api/v1/auth/passkeys/login/finish?session=` | Finish it with the device's answer; sets the session |
+| `GET` | `/api/v1/profile/passkeys` | Your passkeys (names and dates only) |
+| `POST` | `/api/v1/profile/passkeys/begin` | Start adding one (`{password}`) |
+| `POST` | `/api/v1/profile/passkeys/finish?name=` | Finish adding it with the device's answer |
+| `PATCH/DELETE` | `/api/v1/profile/passkeys/:id` | Rename / remove one of your passkeys |
 | `GET` | `/api/v1/auth/me` | Current user info |
 | `GET/PATCH` | `/api/v1/profile` | User profile & password change |
 | `DELETE` | `/api/v1/profile` | Delete own account |

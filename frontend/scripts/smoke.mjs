@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, sentCommands, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, passkeyCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, sentCommands, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -2027,6 +2027,162 @@ for (const on of [false, true]) {
   console.log(`${errors.length ? "FAIL" : "ok  "} unknown commands${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await page.close();
+}
+
+// Passkeys: the settings card and the sign-in button, with a fake device that
+// records what the page asks of it.
+{
+  const errors = [];
+  const fakeDevice = ({ supported = true } = {}) => {
+    if (!supported) { delete window.PublicKeyCredential; return; }
+    const buf = (...n) => new Uint8Array(n).buffer;
+    const fail = name => Object.assign(new Error(name), { name });
+    window.PublicKeyCredential = function () {};
+    window.__pk = { mode: "ok", seen: [] };
+    Object.defineProperty(navigator, "credentials", { configurable: true, value: {
+      create: async o => {
+        const k = o.publicKey;
+        window.__pk.seen.push({ create: { challenge: [...new Uint8Array(k.challenge)], userId: [...new Uint8Array(k.user.id)], exclude: k.excludeCredentials.map(c => [...new Uint8Array(c.id)]) } });
+        if (window.__pk.mode === "cancel") throw fail("NotAllowedError");
+        return { id: "Bw", rawId: buf(7), type: "public-key", response: { clientDataJSON: buf(1, 2), attestationObject: buf(3, 4), getTransports: () => ["internal"] } };
+      },
+      get: async o => {
+        window.__pk.seen.push({ get: { challenge: [...new Uint8Array(o.publicKey.challenge)], hasList: "allowCredentials" in o.publicKey } });
+        if (window.__pk.mode === "cancel") throw fail("NotAllowedError");
+        return { id: "Bw", rawId: buf(7), type: "public-key", response: { clientDataJSON: buf(1), authenticatorData: buf(2), signature: buf(3), userHandle: buf(65) } };
+      },
+    } });
+  };
+  const open = async (passkeys, { supported = true, authed = true, viewport = { width: 1280, height: 900 } } = {}) => {
+    const page = await browser.newPage({ viewport });
+    page.on("pageerror", e => errors.push(String(e)));
+    await page.addInitScript(fakeDevice, { supported });
+    await installFixture(page, { passkeys, authed });
+    passkeyCalls.length = 0;
+    await page.goto(base);
+    return page;
+  };
+  const toCard = async page => {
+    await page.getByTitle("Settings, admin, sign out").click({ timeout: 8000 });
+    await page.getByText("Settings", { exact: true }).click();
+    await page.getByRole("button", { name: "Password", exact: true }).click();
+    return page.getByTestId("passkeys");
+  };
+  let step = "";
+  try {
+    step = "add, rename, remove";
+    let state = { available: true, allowed: true, max: 20, list: [], beginError: "that password is not right" };
+    let page = await open(state);
+    let card = await toCard(page);
+    await card.getByText("You have no passkeys yet.").waitFor({ timeout: 5000 });
+    await card.getByRole("button", { name: "Add a passkey" }).click();
+    await card.getByPlaceholder("Work laptop").fill("My phone");
+    await card.locator('input[type="password"]').fill("nope");
+    await card.getByRole("button", { name: "Continue" }).click();
+    await card.getByRole("alert").getByText("that password is not right").waitFor({ timeout: 5000 });
+    if (await card.locator('input[type="password"]').inputValue() !== "") errors.push("the password stayed in the box after a refusal");
+    if (passkeyCalls.some(c => c.what === "register-finish")) errors.push("the device was asked after a wrong password");
+    state.beginError = "";
+    await card.locator('input[type="password"]').fill("right");
+    await card.getByRole("button", { name: "Continue" }).click();
+    await card.getByTestId("passkey-row").waitFor({ timeout: 5000 });
+    await card.getByText("Passkey added.").waitFor({ timeout: 3000 });
+    const fin = passkeyCalls.find(c => c.what === "register-finish");
+    if (!fin || fin.name !== "My phone") errors.push("name sent: " + JSON.stringify(fin && fin.name));
+    const want = { id: "Bw", rawId: "Bw", type: "public-key", response: { clientDataJSON: "AQI", attestationObject: "AwQ", transports: ["internal"] } };
+    if (JSON.stringify(fin && fin.answer) !== JSON.stringify(want)) errors.push("answer sent: " + JSON.stringify(fin && fin.answer));
+    if (!passkeyCalls.some(c => c.what === "register-begin" && c.body.password === "right")) errors.push("the password was not sent to start");
+    const seen = await page.evaluate(() => window.__pk.seen[0].create);
+    if (JSON.stringify(seen) !== JSON.stringify({ challenge: [1, 2, 3], userId: [4, 5, 6], exclude: [[7]] })) errors.push("the device was given: " + JSON.stringify(seen));
+
+    await card.getByRole("button", { name: "Rename My phone" }).click();
+    await card.getByLabel("Passkey name").fill("Pocket");
+    await card.getByRole("button", { name: "Save" }).click();
+    await card.getByText("Pocket").waitFor({ timeout: 5000 });
+    if (!passkeyCalls.some(c => c.what === "rename" && c.body.name === "Pocket")) errors.push("rename was not sent");
+    await card.getByRole("button", { name: "Remove Pocket" }).click();
+    await card.getByText("Remove it?").waitFor({ timeout: 3000 });
+    await card.getByRole("button", { name: "Keep" }).click();
+    if (passkeyCalls.some(c => c.what === "remove")) errors.push("Keep still removed it");
+    await card.getByRole("button", { name: "Remove Pocket" }).click();
+    await card.getByRole("button", { name: "Remove", exact: true }).click();
+    await card.getByText("You have no passkeys yet.").waitFor({ timeout: 5000 });
+    if (!passkeyCalls.some(c => c.what === "remove" && c.id === "pk1")) errors.push("remove was not sent");
+
+    step = "cancelled prompt";
+    await page.evaluate(() => { window.__pk.mode = "cancel"; });
+    const before = passkeyCalls.filter(c => c.what === "register-finish").length;
+    await card.getByRole("button", { name: "Add a passkey" }).click();
+    await card.locator('input[type="password"]').fill("right");
+    await card.getByRole("button", { name: "Continue" }).click();
+    await card.getByRole("alert").getByText(/cancelled or timed out/).waitFor({ timeout: 5000 });
+    if (passkeyCalls.filter(c => c.what === "register-finish").length !== before) errors.push("a cancelled prompt still sent an answer");
+    await page.close();
+
+    step = "directory account and unavailable";
+    for (const [label, st] of [["directory", { available: true, allowed: false, max: 20, list: [] }], ["off", { available: false, allowed: true, max: 20, list: [] }]]) {
+      page = await open(st);
+      await page.getByTitle("Settings, admin, sign out").click({ timeout: 8000 });
+      await page.getByText("Settings", { exact: true }).click();
+      await page.getByRole("button", { name: "Password", exact: true }).click();
+      await page.getByRole("button", { name: "Change Password" }).waitFor({ timeout: 5000 });
+      await page.waitForTimeout(500);
+      if (await page.getByTestId("passkeys").count()) errors.push(`the card showed for: ${label}`);
+      await page.close();
+    }
+
+    step = "browser without passkeys";
+    page = await open({ available: true, allowed: true, max: 20, list: [] }, { supported: false });
+    card = await toCard(page);
+    await card.getByText(/cannot make passkeys/).waitFor({ timeout: 5000 });
+    if (await card.getByRole("button", { name: "Add a passkey" }).count()) errors.push("Add was offered in a browser that cannot");
+    await page.close();
+
+    step = "the limit";
+    const full = Array.from({ length: 3 }, (_, i) => ({ id: "k" + i, name: "Key " + i, created_at: "2026-12-06T10:00:00Z", last_used_at: i ? "2026-12-06T11:00:00Z" : null, synced: i === 1 }));
+    page = await open({ available: true, allowed: true, max: 3, list: full });
+    card = await toCard(page);
+    await card.getByText(/most passkeys allowed/).waitFor({ timeout: 5000 });
+    if (await card.getByRole("button", { name: "Add a passkey" }).count()) errors.push("Add was offered at the limit");
+    if (!(await card.innerText()).includes("never used") || !(await card.innerText()).includes("Key 1 (synced)")) errors.push("rows lack use or sync info");
+    await page.close();
+
+    step = "sign-in button";
+    page = await open({ available: true, allowed: true, max: 20, list: [] }, { authed: false });
+    await page.getByTestId("passkey-signin").click({ timeout: 8000 });
+    await page.getByText("houston").first().waitFor({ timeout: 10000 });
+    const fl = passkeyCalls.find(c => c.what === "login-finish");
+    if (!fl || fl.session !== "S1") errors.push("session sent back: " + JSON.stringify(fl && fl.session));
+    const wantIn = { id: "Bw", rawId: "Bw", type: "public-key", response: { clientDataJSON: "AQ", authenticatorData: "Ag", signature: "Aw", userHandle: "QQ" } };
+    if (JSON.stringify(fl && fl.answer) !== JSON.stringify(wantIn)) errors.push("sign-in answer: " + JSON.stringify(fl && fl.answer));
+    const gotG = await page.evaluate(() => window.__pk.seen.find(x => x.get).get);
+    if (JSON.stringify(gotG) !== JSON.stringify({ challenge: [1, 2, 3], hasList: false })) errors.push("the device was asked: " + JSON.stringify(gotG));
+    await page.close();
+
+    step = "sign-in refused";
+    page = await open({ available: true, allowed: true, max: 20, list: [], loginFails: true }, { authed: false });
+    await page.getByTestId("passkey-signin").click({ timeout: 8000 });
+    await page.getByText("passkey sign-in failed").waitFor({ timeout: 5000 });
+    if (!(await page.getByText("Sign in to your account").count())) errors.push("left the sign-in page after a refusal");
+    await page.getByTestId("passkey-signin").waitFor({ timeout: 3000 }); // and can try again
+    await page.evaluate(() => { window.__pk.mode = "cancel"; });
+    await page.getByTestId("passkey-signin").click();
+    await page.getByText(/cancelled or timed out/).waitFor({ timeout: 5000 });
+    await page.close();
+
+    step = "sign-in button hidden";
+    for (const [label, st, sup] of [["not set up", { available: false, allowed: true, max: 20, list: [] }, true], ["browser cannot", { available: true, allowed: true, max: 20, list: [] }, false]]) {
+      page = await open(st, { supported: sup, authed: false });
+      await page.getByText("Sign in to your account").waitFor({ timeout: 8000 });
+      await page.waitForTimeout(600);
+      if (await page.getByTestId("passkey-signin").count()) errors.push(`the passkey button showed when ${label}`);
+      await page.close();
+    }
+  } catch (e) {
+    errors.push(`passkeys (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} passkeys${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
 }
 
 // A newer build on the server: a bar offers a reload, and nothing reloads by itself.

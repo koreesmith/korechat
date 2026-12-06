@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTheme } from "../theme.jsx";
-import { AuthAPI } from "../api.js";
+import { AuthAPI, PasskeyAPI } from "../api.js";
+import { supported } from "../passkeys.js";
+import { signInWithPasskey } from "../passkeyFlow.js";
 
 // ─── Setup Wizard ─────────────────────────────────────────────────────────────
 export function SetupPage({ onDone }) {
@@ -95,6 +97,19 @@ export function LoginPage({ onLogin }) {
   const LS = {display:"block",fontSize:12,color:T.textMono,marginBottom:6,
     fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",textTransform:"uppercase",letterSpacing:"0.07em"};
 
+  // Passkeys are offered when the server has them set up and this browser can use them.
+  const [passkeys, setPasskeys] = useState(false);
+  useEffect(() => { if (supported()) PasskeyAPI.available().then(setPasskeys); }, []);
+  const usePasskey = async () => {
+    setErr(""); setBusy(true);
+    try {
+      const res = await signInWithPasskey();
+      if (res.error) { setErr(res.error); return; }
+      onLogin(res);
+    } catch(e) { setErr(e.message); }
+    finally { setBusy(false); }
+  };
+
   const submit = async () => {
     setErr("");
     if (!form.username || !form.password) { setErr("Username and password are required."); return; }
@@ -142,6 +157,14 @@ export function LoginPage({ onLogin }) {
               fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",opacity:busy?0.7:1}}>
             {busy?"Signing in…":"Sign In"}
           </button>
+          {passkeys && (
+            <button onClick={usePasskey} disabled={busy} data-testid="passkey-signin"
+              style={{width:"100%",marginTop:12,padding:"11px 0",background:"transparent",border:`1px solid ${T.accentDim}`,
+                borderRadius:8,color:T.accent,fontWeight:700,fontSize:15,cursor:busy?"wait":"pointer",
+                fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",opacity:busy?0.7:1}}>
+              Sign in with a passkey
+            </button>
+          )}
         </div>
       </div>
     </div>

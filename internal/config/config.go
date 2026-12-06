@@ -38,8 +38,10 @@ type Config struct {
 	LDAP LDAP
 
 	// PublicURL is the address people reach KoreChat at (https://chat.example.org).
-	// Avatars are published to IRC networks as links under it, so it must be
-	// https; without it nothing is published.
+	// Avatars are published to IRC networks as links under it, and passkeys
+	// are tied to its host name, so it must be https (http://localhost is
+	// accepted for development, where avatars are not published); without it
+	// nothing is published and passkeys are off.
 	PublicURL string
 
 	// Browser push notifications (on by default; works only over https).
@@ -166,7 +168,10 @@ func (c *Config) Validate() error {
 	}
 	if c.PublicURL != "" {
 		u, err := url.Parse(c.PublicURL)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		// http is accepted for localhost only, so passkeys can be tried on a
+		// development machine. Avatars are published only over https.
+		localhost := err == nil && u.Scheme == "http" && u.Hostname() == "localhost"
+		if err != nil || (u.Scheme != "https" && !localhost) || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 			return fmt.Errorf("PUBLIC_URL must be an https address with no path, like https://chat.example.org, got %q", c.PublicURL)
 		}
 	}

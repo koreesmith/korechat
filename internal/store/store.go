@@ -494,6 +494,27 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v29 (share_avatar): %w", err)
 	}
 
+	// v30: passkeys (WebAuthn credentials). Only the public half is kept. The
+	// credential id is unique across everyone, so one credential can never sign
+	// in as two people, and a person's passkeys go with their account.
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS passkeys (
+		id              TEXT PRIMARY KEY,
+		user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		credential_id   BYTEA NOT NULL UNIQUE,
+		public_key      BYTEA NOT NULL,
+		sign_count      BIGINT NOT NULL DEFAULT 0,
+		aaguid          BYTEA NOT NULL DEFAULT ''::bytea,
+		transports      TEXT NOT NULL DEFAULT '',
+		backup_eligible BOOLEAN NOT NULL DEFAULT FALSE,
+		backup_state    BOOLEAN NOT NULL DEFAULT FALSE,
+		name            TEXT NOT NULL DEFAULT '',
+		created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		last_used_at    TIMESTAMPTZ
+	);
+	CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys (user_id)`); err != nil {
+		return fmt.Errorf("migrate v30 (passkeys): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
