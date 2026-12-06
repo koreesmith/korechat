@@ -17,6 +17,7 @@ type Manager struct {
 	replayFn  ReplayFunc // may be nil
 	ircDebug  bool
 	pushFn    PushFunc // may be nil
+	avatarFn  AvatarFunc // may be nil
 
 	// persistChansFn is called after every JOIN/PART to save the channel list.
 	// Set via SetPersistChannelsFn before Start(). May be nil (no persistence).

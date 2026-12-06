@@ -144,6 +144,17 @@ func main() {
 	})
 	go api.RunRecheck(context.Background())
 
+	// Publishing our people's avatars to the IRC networks they use needs the
+	// address the site is reached at.
+	api.SetPublicURL(cfg.PublicURL)
+	api.SetAvatarRepublisher(bm.RepublishAvatar)
+	if cfg.PublicURL != "" {
+		bm.SetAvatarFn(api.PublishedAvatarURL)
+		log.Printf("avatars: published to IRC networks that support it, as links under %s", cfg.PublicURL)
+	} else {
+		log.Printf("avatars: not published to IRC networks (set PUBLIC_URL to turn this on)")
+	}
+
 	// Browser push: mentions, direct messages and reminders reach a person's
 	// devices when no KoreChat page is open. A failure here only turns push off.
 	var pushSvc *push.Service
@@ -207,6 +218,8 @@ func main() {
 		r.Patch("/api/v1/profile", api.UpdateProfile)
 		r.Delete("/api/v1/profile", api.DeleteAccount)
 		r.Post("/api/v1/profile/avatar", api.UploadAvatar)
+		r.Get("/api/v1/profile/avatar-sharing", api.GetAvatarSharing)
+		r.Put("/api/v1/profile/avatar-sharing", api.PutAvatarSharing)
 
 		// Photo and snippet uploads for channel messages
 		r.Post("/api/v1/upload/photo", api.UploadPhoto)

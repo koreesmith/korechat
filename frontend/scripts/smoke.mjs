@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -1725,6 +1725,13 @@ for (const on of [false, true]) {
     if (await page.getByText("Add network").count()) errors.push("scrolling opened the menu");
 
     step = "the channel is showing";
+    // Depending on timing the phone starts on the network's own window: pick the channel.
+    if (!(await page.locator('[data-mid="story1"]').waitFor({ timeout: 4000 }).then(() => true, () => false))) {
+      await page.getByText("☰").first().tap();
+      await page.getByText("Add network").waitFor({ timeout: 3000 });
+      await page.getByText("ameth", { exact: true }).first().tap();
+      await page.getByText("Add network").waitFor({ state: "hidden", timeout: 3000 });
+    }
     await page.locator('[data-mid="story1"]').waitFor({ timeout: 15000 });
 
     step = "no sideways scroll";
@@ -1806,6 +1813,62 @@ for (const on of [false, true]) {
   console.log(`${errors.length ? "FAIL" : "ok  "} phone layout and touch${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await ctx.close();
+}
+
+// Publishing my picture to IRC networks: a switch in Settings, Appearance.
+{
+  const errors = [];
+  let step = "";
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.on("pageerror", e => errors.push(String(e)));
+  avatarShareCalls.length = 0;
+  await installFixture(page);
+  await page.goto(base);
+  try {
+    step = "shown";
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await page.getByTitle("Settings, admin, sign out").click();
+    await page.getByText("Settings", { exact: true }).click();
+    await page.getByText("Appearance", { exact: true }).click();
+    const card = page.getByTestId("avatar-sharing");
+    await card.getByText("Share my picture").waitFor({ timeout: 5000 });
+    await card.getByRole("button", { name: "ON" }).waitFor({ timeout: 3000 });
+
+    step = "switch off";
+    await card.getByRole("button", { name: "ON" }).click();
+    await card.getByRole("button", { name: "OFF" }).waitFor({ timeout: 3000 });
+    if (!avatarShareCalls.some(b => b.share === false)) errors.push("switching off was not sent to the server");
+
+    step = "switch on";
+    await card.getByRole("button", { name: "OFF" }).click();
+    await card.getByRole("button", { name: "ON" }).waitFor({ timeout: 3000 });
+    if (avatarShareCalls.at(-1)?.share !== true) errors.push("switching on was not sent to the server");
+  } catch (e) {
+    errors.push(`avatar sharing (${step}): ` + e.message.split("\n")[0]);
+  }
+  await page.close();
+
+  // The server has no PUBLIC_URL: the switch is there but cannot be used, and says why.
+  const off = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  off.on("pageerror", e => errors.push(String(e)));
+  avatarShareCalls.length = 0;
+  await installFixture(off, { shareAvailable: false });
+  await off.goto(base);
+  try {
+    step = "not set up";
+    await off.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await off.getByTitle("Settings, admin, sign out").click();
+    await off.getByText("Settings", { exact: true }).click();
+    await off.getByText("Appearance", { exact: true }).click();
+    const card = off.getByTestId("avatar-sharing");
+    await card.getByText(/administrator needs to set PUBLIC_URL/).waitFor({ timeout: 5000 });
+    if (!(await card.getByRole("button").isDisabled())) errors.push("the switch can be used although nothing can be published");
+  } catch (e) {
+    errors.push(`avatar sharing (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} avatar sharing${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await off.close();
 }
 
 // Phone-sized window: the sidebar is a drawer that opens from the menu button

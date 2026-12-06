@@ -285,7 +285,14 @@ To try this against a throwaway directory, run `make test-ldap`.
 | `GET` | `/api/v1/history` | One page of a conversation by keyset cursor (`before`, `after`, `around`, `around_msgid`), oldest first |
 | `GET` | `/api/v1/networks/{id}/avatars` | Avatar URLs other users publish through IRCv3 metadata |
 
-Avatars from other people need the server to offer IRCv3 metadata: `draft/metadata-2`, or the older `draft/metadata` (UnrealIRCd with the `third/metadata` module), plus `draft/metadata-notify-2` for changes. `/caps` shows what the server agreed to. KoreChat reads avatars that others publish; it does not yet publish its own users' avatars to the server.
+Avatars from other people need the server to offer IRCv3 metadata: `draft/metadata-2`, or the older `draft/metadata` (UnrealIRCd with the `third/metadata` module), plus `draft/metadata-notify-2` for changes. `/caps` shows what the server agreed to. KoreChat reads avatars that others publish.
+
+**Publishing your own users' avatars.** When the server agreed to metadata, KoreChat also publishes each person's uploaded picture with `METADATA * SET avatar`, so people on other clients (IRCCloud, and so on) see it next to their nick.
+- Set `PUBLIC_URL` (for example `https://chat.example.org`, https only, no path) in `.env`. Without it nothing is published, and Settings, Appearance says so.
+- It is on for everyone with a picture, and each person can switch it off in Settings, Appearance, "Your picture on IRC networks". Switching off takes down the picture KoreChat set.
+- The published address is `PUBLIC_URL/avatars/<file>?v=<time>`. The file name contains the account's internal id, and anyone on the IRC network can open the address. The `?v=` part changes when the picture does.
+- It publishes when a connection is made, when a picture is uploaded, and when the switch changes. It never clears a picture on a plain reconnect, so one set from another client is left alone.
+- Your picture is not removed from the server when you delete your account or lose the connection for good; ask the network's staff, or clear it from another client.
 | `GET` | `/api/v1/unread` | Windows with unread lines, from synced read markers |
 | `PUT` | `/api/v1/read-markers` | Mark a window read up to a time |
 | `POST` | `/api/v1/read-markers/all` | Mark every window read |

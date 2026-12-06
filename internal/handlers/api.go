@@ -56,6 +56,8 @@ type API struct {
 	backupMu     sync.Mutex // one backup or restore at a time
 	push         *push.Service // nil unless browser push is set up
 	pushTests    pushLimiter
+	publicURL    string                          // https address of this site; empty: avatars are not published
+	republish    func(userID string, force bool) // tells the IRC connections to refresh the person's avatar
 	recheckKick  chan struct{}
 	ldapEnv      config.LDAP    // the settings the environment gave at start
 	box          *secrets.Box   // seals the saved lookup password
@@ -697,6 +699,7 @@ func (a *API) UploadAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("avatar: user %s uploaded %s", claims.UserID, filename)
+	a.refreshPublishedAvatar(claims.UserID, false)
 	writeJSON(w, http.StatusOK, updated.Safe())
 }
 

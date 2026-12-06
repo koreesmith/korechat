@@ -193,6 +193,7 @@ type Conn struct {
 	capInflight bool              // true when a CAP REQ has been sent but not yet ACK/NAK'd
 	avatarSub   bool              // METADATA SUB avatar already sent on this connection
 	avatars     map[string]string // lowercase nick -> avatar URL, from IRCv3 metadata
+	avatarPub   *string           // the avatar value we last published here (empty string: cleared); nil when none yet
 	capValues   map[string]string // cap name -> value from CAP LS ("sasl" -> "PLAIN,EXTERNAL")
 	capEnded    bool              // CAP END has been sent (or negotiation is not applicable)
 }
@@ -1091,6 +1092,7 @@ func (c *Conn) dial() {
 	c.capValues = make(map[string]string)
 	c.avatars = make(map[string]string)
 	c.avatarSub = false
+	c.avatarPub = nil
 	c.capEnded = false
 	c.saslMech, c.scram, c.scramStep, c.authBuf = "", nil, 0, ""
 	c.ackedCaps = make(map[string]bool)
@@ -1337,6 +1339,11 @@ func (c *Conn) intercept(line string) {
 			c.mu.Unlock()
 		}
 
+	case "FAIL":
+		if len(parts) > idx+1 && strings.EqualFold(parts[idx+1], "METADATA") {
+			log.Printf("bnc[%s]: the server refused a metadata change: %s", c.net.ID, line)
+		}
+
 	case "PONG":
 		// Server replied to our keepalive PING — connection is alive
 		c.mu.Lock()
@@ -1426,6 +1433,7 @@ func (c *Conn) intercept(line string) {
 				c.mu.Unlock()
 				if first {
 					c.sendRaw("METADATA * SUB avatar")
+					go c.publishAvatar(false) // agreed after we registered: publish now
 				}
 			}
 			c.mu.Lock()
@@ -1646,6 +1654,7 @@ func (c *Conn) intercept(line string) {
 		// stays stuck showing "disconnected" even though the WS is alive.
 		c.fanOut(fmt.Sprintf(":*bnc* NOTICE * :status:connected"))
 		c.fanOut(fmt.Sprintf(":*bnc* NOTICE * :replay-done nick:%s", nick))
+		c.publishAvatar(false)
 
 		// Execute OnConnect perform commands, then rejoin all channels.
 		// Small initial delay lets the server finish its welcome burst.

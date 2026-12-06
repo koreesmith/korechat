@@ -90,3 +90,19 @@ export const BackupAPI = {
     return j;
   },
 };
+
+// Whether KoreChat publishes this person's picture to IRC networks that can
+// show it. `available` is false until the administrator sets PUBLIC_URL.
+export const AvatarShareAPI = {
+  get: async () => {
+    const r = await fetch(`${API_BASE}/profile/avatar-sharing`, { credentials: "include" });
+    if (!r.ok) throw new Error("could not read the setting");
+    return r.json();
+  },
+  set: async share => {
+    const r = await fetch(`${API_BASE}/profile/avatar-sharing`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ share }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "could not save the setting"); }
+    return r.json();
+  },
+};
