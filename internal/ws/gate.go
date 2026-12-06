@@ -11,9 +11,10 @@ type userKey struct{}
 
 // Gate admits a websocket request only for someone who is signed in, whose
 // session is still good (see auth.Sessions) and, when the request names a
-// network, who owns that network. Network ids are sequential, so without the
-// ownership check any signed-in person could attach to someone else's
-// connection, read it and send as them.
+// network, who owns that network. Network ids are made from the creation
+// time, which is not a secret, so without the ownership check anyone signed in
+// who learned or guessed another person's id could attach to their connection,
+// read it and send as them.
 //
 // A network that is not theirs gets the same 404 as one that does not exist,
 // so the answer does not reveal which ids are in use.
