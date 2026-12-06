@@ -26,6 +26,16 @@ export function renderText(text, myNick, T, onLinkClick, onImgLoad, onImgClick) 
   });
 }
 
+// Server notices and help text: bold, colour and the rest are shown, stray
+// control characters are dropped, and nothing is turned into a link or picture.
+export function renderSystemText(text) {
+  if (!text) return "";
+  return parseFormat(text).map((run, i) => {
+    const css = cssFor(run.style);
+    return Object.keys(css).length ? <span key={i} style={css}>{run.text}</span> : <Fragment key={i}>{run.text}</Fragment>;
+  });
+}
+
 function renderPlain(text, myNick, T, onLinkClick, onImgLoad, onImgClick) {
   if (!text) return "";
   const accent  = T?.accent || "#7eb8f7";

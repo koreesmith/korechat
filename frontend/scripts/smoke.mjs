@@ -1890,6 +1890,25 @@ for (const on of [false, true]) {
     await say("/clones");
     await page.getByText("*** Help on /clones ***").first().waitFor({ timeout: 5000 });
     if (sentCommands.at(-1) !== "CLONES") errors.push("bare /clones sent " + JSON.stringify(sentCommands.at(-1)));
+    // The help text is formatted: bold shown as bold, colour as colour, a stray
+    // control character gone (not drawn as a box), indentation kept.
+    await page.getByText("Lists local clones having two or more sessions").first().waitFor({ timeout: 3000 });
+    const look = await page.evaluate(() => {
+      const el = t => [...document.querySelectorAll("span")].reverse().find(s => s.textContent === t && !s.querySelector("span")); // the innermost one
+      const b = el("Syntax:"), c = el("Lists local clones having two or more sessions"), ex = el(" /clones 2") || [...document.querySelectorAll("span")].find(s => s.textContent.includes(" /clones 2"));
+      return {
+        bold: b && getComputedStyle(b).fontWeight, colour: c && getComputedStyle(c).color,
+        wrap: ex && getComputedStyle(ex.closest("[data-mid]") || ex).whiteSpace,
+        indent: ex && ex.textContent.startsWith(" /clones 2"),
+        stray: /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(document.body.textContent),
+        box: !!(b && b.textContent.includes("\x02")),
+      };
+    });
+    if (!(Number(look.bold) >= 700)) errors.push("bold in the help text was not shown as bold: " + JSON.stringify(look.bold));
+    if (look.colour === undefined || /rgb\(0, ?0, ?0\)/.test(look.colour || "") || !look.colour) errors.push("colour in the help text was not applied: " + look.colour);
+    if (look.stray) errors.push("a control character is still on the page");
+    if (!look.indent || look.wrap !== "pre-wrap") errors.push("the indentation was not kept: " + JSON.stringify(look));
+    if (sentCommands.at(-1) !== "CLONES") errors.push("bare /clones sent " + JSON.stringify(sentCommands.at(-1)));
     await say("/clones 1 2 3");
     await page.getByText(/^Usage: \/clones <min-sessions\|nick> \[server\]/).first().waitFor({ timeout: 5000 });
     sentCommands.length = 0;
