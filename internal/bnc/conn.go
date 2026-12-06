@@ -1339,6 +1339,11 @@ func (c *Conn) intercept(line string) {
 			c.mu.Unlock()
 		}
 
+	case "764", "765", "767", "768", "769", "773", "774", "775":
+		// The older metadata replies for a refused change. Logged so that
+		// "published our avatar" can be checked against what the server said.
+		log.Printf("bnc[%s]: the server refused a metadata change: %s", c.net.ID, line)
+
 	case "FAIL":
 		if len(parts) > idx+1 && strings.EqualFold(parts[idx+1], "METADATA") {
 			log.Printf("bnc[%s]: the server refused a metadata change: %s", c.net.ID, line)

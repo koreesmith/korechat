@@ -309,6 +309,28 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
         // UnrealIRCd's clones and plainusers modules, as a real server answered:
         // one notice per clone ("IP (nick!user@host)") and a count, and a notice for plainusers.
         // A command some server module adds, and one nobody has.
+        // IRCv3 metadata as the older UnrealIRCd module answers it: LIST gives 761
+        // lines and 762, GET is not a subcommand it has, SET to a key it forbids fails.
+        const mm = line.match(/^METADATA (\S+) (\S+)\s*(\S*)/i);
+        if (mm) {
+          sentCommands.push(line);
+          const [, target, sub, key] = mm;
+          if (/^LIST$/i.test(sub)) {
+            send(`:irc.test 761 koree ${target} avatar * :https://irc.test/avatars/me.jpg?v=1`);
+            send(`:irc.test 761 koree ${target} status visible-to-all :away for lunch`);
+            send(`:irc.test 762 koree :end of metadata`);
+          } else if (/^SET$/i.test(sub) && key === "secret") send(`:irc.test FAIL METADATA KEY_NO_PERMISSION ${target} secret :You may not set that key`);
+          else if (/^SET$/i.test(sub)) send(`:irc.test 761 koree ${target} ${key} * :${line.replace(/^[^:]*:/, "")}`);
+          else send(`:irc.test FAIL METADATA INVALID_SUBCOMMAND ${sub} :invalid metadata subcommand`);
+          continue;
+        }
+        // Updates nobody asked for, such as other people's avatars arriving.
+        if (/^MDNOISE\b/i.test(line)) {
+          send(`:irc.test METADATA bob avatar * :https://irc.test/avatars/bob.jpg?v=1`);
+          send(`:irc.test 761 koree alice avatar * :https://irc.test/avatars/alice.jpg?v=1`);
+          send(`:betamax!b@host.example PRIVMSG #ameth :noise done`);
+          continue;
+        }
         const um = line.match(/^(SPEEDTEST|FROBNICATE|DIE)\b(.*)$/i);
         if (um) {
           sentCommands.push(line);

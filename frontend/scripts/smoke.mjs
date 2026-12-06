@@ -1980,6 +1980,81 @@ for (const on of [false, true]) {
   if (errors.length) failed = true;
   await page.close();
 }
+// /metadata: the command, its answers shown where it was typed, and silence for
+// updates nobody asked for.
+{
+  const errors = [];
+  let step = "";
+  const openPage = async caps => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page.on("pageerror", e => errors.push(String(e)));
+    await installFixture(page, caps ? { caps, offered: caps } : {});
+    await page.goto(base);
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await page.getByPlaceholder(/^Message/).first().waitFor({ timeout: 5000 });
+    return page;
+  };
+  const sayOn = async (page, text) => { const b = page.getByPlaceholder(/^Message/).first(); await b.fill(text); await b.press("Enter"); };
+  try {
+    const caps = "echo-message message-tags draft/message-redaction draft/metadata";
+    let page = await openPage(caps);
+    sentCommands.length = 0;
+
+    step = "list shows the keys";
+    await sayOn(page, "/metadata list");
+    await page.getByText("koree avatar = https://irc.test/avatars/me.jpg?v=1").first().waitFor({ timeout: 5000 });
+    await page.getByText("koree status [visible-to-all] = away for lunch").first().waitFor({ timeout: 3000 });
+    await page.getByText("End of metadata").first().waitFor({ timeout: 3000 });
+    if (!sentCommands.includes("METADATA koree LIST")) errors.push("sent: " + JSON.stringify(sentCommands));
+
+    step = "a refused subcommand is explained";
+    await sayOn(page, "/metadata get avatar");
+    await page.getByText(/Refused: INVALID_SUBCOMMAND GET: invalid metadata subcommand/).first().waitFor({ timeout: 5000 });
+    await sayOn(page, "/metadata set secret x");
+    await page.getByText(/Refused: KEY_NO_PERMISSION koree secret: You may not set that key/).first().waitFor({ timeout: 5000 });
+
+    step = "set sends the whole value";
+    await sayOn(page, "/metadata set note hello there world");
+    if (!sentCommands.includes("METADATA koree SET note :hello there world")) errors.push("set sent: " + JSON.stringify(sentCommands.slice(-2)));
+
+    step = "bad input is not sent";
+    const before = sentCommands.length;
+    await sayOn(page, "/metadata get bad!key");
+    await page.getByText(/not a valid key/).first().waitFor({ timeout: 3000 });
+    await sayOn(page, "/metadata sub avatar");
+    await sayOn(page, "/metadata alice sub avatar");
+    await page.getByText(/target must be \*/).first().waitFor({ timeout: 3000 });
+    if (sentCommands.length !== before + 1 || sentCommands[before] !== "METADATA * SUB avatar") errors.push("sent after bad input: " + JSON.stringify(sentCommands.slice(before)));
+
+    step = "no arguments say what is on";
+    await sayOn(page, "/metadata");
+    await page.getByText(/Metadata is on for this network \(draft\/metadata\)/).first().waitFor({ timeout: 3000 });
+
+    step = "raw METADATA is shown too";
+    await sayOn(page, "/raw METADATA koree LIST");
+    await page.waitForFunction(() => document.body.innerText.split("koree avatar = https://irc.test/avatars/me.jpg").length > 2, null, { timeout: 5000 });
+
+    step = "updates nobody asked for stay silent";
+    await page.waitForTimeout(13000); // the window for answers closes
+    await sayOn(page, "/raw MDNOISE");
+    await page.getByText("noise done").first().waitFor({ timeout: 5000 });
+    if (await page.getByText("bob avatar =").count() || await page.getByText("alice avatar =").count()) errors.push("an unasked update was printed");
+    await page.close();
+
+    step = "a network without metadata";
+    page = await openPage();
+    sentCommands.length = 0;
+    await sayOn(page, "/metadata list");
+    await page.getByText(/did not agree to IRCv3 metadata/).first().waitFor({ timeout: 3000 });
+    if (sentCommands.some(l => /^METADATA/i.test(l))) errors.push("sent METADATA to a network without it");
+    await page.close();
+  } catch (e) {
+    errors.push(`metadata (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} metadata command${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+}
+
 // Commands KoreChat does not know go to the server, which answers them.
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });

@@ -330,6 +330,15 @@ To try this against a throwaway directory, run `make test-ldap`.
 
 Avatars from other people need the server to offer IRCv3 metadata: `draft/metadata-2`, or the older `draft/metadata` (UnrealIRCd with the `third/metadata` module), plus `draft/metadata-notify-2` for changes. `/caps` shows what the server agreed to. KoreChat reads avatars that others publish.
 
+**Looking at metadata yourself.** `/metadata` talks to the server's metadata module and shows its answers in the window you typed it in:
+
+- `/metadata` alone says whether this network agreed to metadata and which capability it uses.
+- `/metadata [target] list`, `get <key>...`, `set <key> [value]`, `clear`, `sync`. The target is a nick or channel and defaults to you. `set` with no value removes the key, and the value may contain spaces.
+- `/metadata sub <key>...`, `unsub <key>...` and `subs` manage what the server tells you about. They always apply to you, so the target is `*`.
+- Answers are shown for about 12 seconds after you ask, including from a hand-typed `/raw METADATA ...`. Updates nobody asked for (other people's avatars arriving when you join) stay silent, as before.
+- What a server supports depends on its module. KoreChat only checks that metadata was agreed, and sends what you typed (after checking the key and target); if the module lacks a subcommand, its own refusal (a `FAIL METADATA` line or an error numeric) is shown. For example, a server using the older `draft/metadata` capability may reject `get`, and `list` still works.
+- When a server refuses a change KoreChat made (publishing an avatar, for instance), the refusal is also written to the server log as `the server refused a metadata change`.
+
 **Publishing your own users' avatars.** When the server agreed to metadata, KoreChat also publishes each person's uploaded picture with `METADATA * SET avatar`, so people on other clients (IRCCloud, and so on) see it next to their nick.
 - Set `PUBLIC_URL` (for example `https://chat.example.org`, https only, no path) in `.env`. Without it nothing is published, and Settings, Appearance says so.
 - It is on for everyone with a picture, and each person can switch it off in Settings, Appearance, "Your picture on IRC networks". Switching off takes down the picture KoreChat set.

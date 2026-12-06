@@ -1,7 +1,10 @@
 package bnc
 
 import (
+	"log"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -60,6 +63,46 @@ func TestMetadata_SubscribesAndStoresAvatars(t *testing.T) {
 		t.Error("a non-https avatar was stored")
 	}
 }
+
+// A refused change is logged, so that "published our avatar" can be checked
+// against what the server answered: both the older numerics and FAIL.
+func TestMetadata_RefusalsAreLogged(t *testing.T) {
+	var buf lockedBuf
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	p := ergoProfile()
+	p.caps = append(p.caps, "draft/metadata")
+	f := startFakeIRCd(t, p)
+	harnessConn(t, f, nil, "#test")
+	if !f.WaitFor("JOIN #test") {
+		t.Fatal("never joined")
+	}
+	f.Send(":irc.test 769 me me avatar :no permission")
+	f.Send(":irc.test FAIL METADATA KEY_INVALID bad!key :Key is not valid")
+	f.Send(":irc.test 766 me me avatar :key not set") // not an error: stays quiet
+	f.Send(":irc.test PING sync")
+	f.WaitFor("PONG sync")
+	waitFor(t, "both refusals logged", func() bool {
+		out := buf.String()
+		return strings.Contains(out, "refused a metadata change: :irc.test 769 me me avatar") &&
+			strings.Contains(out, "refused a metadata change: :irc.test FAIL METADATA KEY_INVALID")
+	})
+	if strings.Contains(buf.String(), "766 me me avatar") {
+		t.Error("a key that is simply not set was logged as a refusal")
+	}
+}
+
+type lockedBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+func (l *lockedBuf) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
 func TestMetadata_NotRequestedWhenServerLacksIt(t *testing.T) {
 	f := startFakeIRCd(t, ergoProfile())

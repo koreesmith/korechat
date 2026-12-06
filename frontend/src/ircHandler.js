@@ -9,6 +9,7 @@ import { getNotifPermission } from "./config.js";
 import { nickOf, parseIRC } from "./irc.js";
 import { mentionsNick } from "./mentions.js";
 import { shouldNotify } from "./notifyRules.js";
+import { formatMetadataReply, isMetadataNumeric, metadataDone, metadataWindow } from "./metadataCmd.js";
 import { parseMetadataLine, setExternalAvatar, setNetworkAvatars } from "./avatars.js";
 import { API } from "./api.js";
 import { failProfile, parseWhoisChannels, resolveProfile, wantsProfile } from "./profiles.js";
@@ -30,6 +31,18 @@ export function handleIrcLine(c, netId, raw) {
       case "761": {
         const m = parseMetadataLine(raw);
         if (m) setExternalAvatar(netId, m.nick, m.url);
+        // Shown only when the person just asked (see metadataCmd.js).
+        const at = metadataWindow(netId);
+        const text = at && formatMetadataReply(command, params);
+        if (text) sys(at, text);
+        break;
+      }
+      case "FAIL": {
+        // Standard replies: only a refused metadata command is of interest here.
+        if ((params[0] || "").toUpperCase() !== "METADATA") break;
+        const at = metadataWindow(netId);
+        const text = at && formatMetadataReply("FAIL", params);
+        if (text) sys(at, text);
         break;
       }
       case "001": {
@@ -595,6 +608,13 @@ export function handleIrcLine(c, netId, raw) {
         break;
 
       default:
+        if (isMetadataNumeric(command) && metadataWindow(netId)) {
+          const at = metadataWindow(netId);
+          const text = formatMetadataReply(command, params);
+          if (text) sys(at, text);
+          if (command === "762") metadataDone(netId);
+          break;
+        }
         if (/^\d+$/.test(command)) {
           const text=params[params.length-1]||"";
           // Suppress uninteresting numerics; show everything else as plain text
