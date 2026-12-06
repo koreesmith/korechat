@@ -41,6 +41,7 @@ export const CMDS = {
   "/ctcp":        "Send CTCP:  /ctcp <nick> <command> [args]",
   "/ignore":      "Ignore nick (client-side):  /ignore <nick>",
   "/unignore":    "Remove ignore:  /unignore <nick>",
+  "/caps":        "Show what the server offered and what is enabled on this network",
   "/raw":         "Send raw IRC:  /raw <command>",
   "/quote":       "Send raw IRC:  /quote <command>",
   "/connect":     "Connect to active network",

@@ -472,6 +472,11 @@ func (c *Conn) Subscribe(id string, send SendFunc, replaySend ReplaySendFunc) {
 			return
 		}
 	}
+	if n := c.offeredNotice(); n != "" {
+		if !replaySend(n) {
+			return
+		}
+	}
 
 	if c.isup.Seen() {
 		if !replaySend(":*bnc* NOTICE * :isupport:" + c.isup.Summary()) {
@@ -682,6 +687,26 @@ func (c *Conn) capsNotice() string {
 	}
 	sort.Strings(list)
 	return ":*bnc* NOTICE * :caps:" + strings.Join(list, " ")
+}
+
+// offeredNotice tells the page every capability the server offered, with its
+// value where it has one (sasl=PLAIN,EXTERNAL), whether or not it was asked
+// for. The page uses it for /caps. "" when the server has offered nothing.
+func (c *Conn) offeredNotice() string {
+	c.mu.Lock()
+	list := make([]string, 0, len(c.serverCaps))
+	for k := range c.serverCaps {
+		if v := c.capValues[k]; v != "" {
+			k += "=" + v
+		}
+		list = append(list, k)
+	}
+	c.mu.Unlock()
+	if len(list) == 0 {
+		return ""
+	}
+	sort.Strings(list)
+	return ":*bnc* NOTICE * :offered:" + strings.Join(list, " ")
 }
 
 // stripTags removes the leading @tags section of a line.
@@ -1352,6 +1377,7 @@ func (c *Conn) intercept(line string) {
 			}
 			c.mu.Unlock()
 			log.Printf("bnc[%s]: CAP LS final, server advertises: %v", c.net.ID, allCaps)
+			c.fanOut(c.offeredNotice())
 
 			// Request only caps the server advertised, which avoids a bulk
 			// NAK and individual retries for unsupported ones.

@@ -242,6 +242,11 @@ export function handleIrcLine(c, netId, raw) {
             dispatch({ type:"SET_CAPS", netId, caps:text.slice(5).split(" ").filter(Boolean) });
             break;
           }
+          // offered:<cap cap=value ...>: everything the server offered, for /caps
+          if (text.startsWith("offered:")) {
+            dispatch({ type:"SET_OFFERED", netId, offered:text.slice(8).split(" ").filter(Boolean) });
+            break;
+          }
           // isupport:<KEY=value ...>: the network 005 values the BNC exposes
           if (text.startsWith("isupport:")) {
             const values={};

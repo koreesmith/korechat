@@ -307,6 +307,10 @@ To try this against a throwaway directory, run `make test-ldap`.
 | `setname` | Realname changes via SETNAME |
 | `draft/chathistory` | Per-channel history replay |
 
+### Reactions, typing and replies
+
+These travel as message tags (`+draft/react`, `+typing`, `+draft/reply`), so two things must be true: the server enabled `message-tags` for your connection, and it passes those tags on to other people. Type `/caps` in any window to see what the network's server offered and what is enabled. If `message-tags` is enabled and others still do not see your reactions, the server is not relaying the tag. UnrealIRCd, for example, needs a module or setting for `+draft/react`; check its documentation for the current name. If `message-tags` is not enabled, KoreChat says so the first time you react and keeps the reaction for you only. Reactions are live only: someone who connects later does not see earlier ones.
+
 ## IRC Commands
 
 `CAP` `NICK` `USER` `PING` `PONG` `JOIN` `PART` `PRIVMSG` `NOTICE` `TOPIC` `NAMES` `LIST` `WHO` `WHOIS` `MODE` `AWAY` `QUIT` `KICK` `INVITE` `CHATHISTORY` `SETNAME` `OPER`

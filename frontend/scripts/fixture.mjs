@@ -72,7 +72,7 @@ export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
-export async function installFixture(page, { authed = true, theme = "dark", unread = null } = {}) {
+export async function installFixture(page, { authed = true, theme = "dark", unread = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
   // Pictures other users publish live on their own hosts.
   await page.route(/^https:\/\/avatars\.test\//, route => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
   await page.route("**/api/v1/**", route => {
@@ -279,7 +279,8 @@ export async function installFixture(page, { authed = true, theme = "dark", unre
     });
     send(`:*bnc* NOTICE * :status:${net.status}`);
     if (net.status === "connected") {
-      send(`:*bnc* NOTICE * :caps:echo-message message-tags draft/message-redaction`);
+      send(`:*bnc* NOTICE * :caps:${caps}`);
+      send(`:*bnc* NOTICE * :offered:${offered}`);
       send(`:irc.test 001 koree :Welcome to ${net.name}`);
       send(`:irc.test METADATA alice avatar * :https://avatars.test/alice.png`);
       send(`:irc.test 005 koree CHANTYPES=#& PREFIX=(qaohv)~&@%+ NETWORK=${net.name} :are supported`);

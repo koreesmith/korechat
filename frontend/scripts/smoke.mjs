@@ -894,6 +894,69 @@ for (const on of [false, true]) {
   await page.close();
 }
 
+// /caps shows what the server offered and agreed to; a server without
+// message-tags is told apart, and reactions say they were not sent.
+{
+  const errors = [];
+  let step = "";
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.on("pageerror", e => errors.push(String(e)));
+  tagLines.length = 0;
+  await installFixture(page);
+  await page.goto(base);
+  try {
+    step = "caps command";
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const box = page.getByPlaceholder(/Message #ameth/);
+    await box.waitFor({ timeout: 8000 });
+    await box.fill("/caps");
+    await box.press("Enter");
+    await page.getByText(/The server offered 6 capabilities; 3 enabled/).waitFor({ timeout: 4000 });
+    for (const t of [/Enabled: draft\/message-redaction, echo-message, message-tags/, /Offered but not used by KoreChat: draft\/chathistory, sasl=PLAIN,EXTERNAL, some-vendor-cap/, /message-tags is enabled/]) {
+      if (!(await page.getByText(t).count())) errors.push("/caps does not say " + t);
+    }
+    if (await page.getByText(/not sent to anyone/).count()) errors.push("a warning appeared although message-tags is enabled");
+
+    step = "reaction still sent";
+    const row = page.locator('[data-mid="story1"]');
+    await row.hover();
+    await page.getByRole("button", { name: "React with 👍" }).click();
+    await page.waitForFunction(() => document.body.innerText.includes("👍"), null, { timeout: 4000 });
+    if (!/TAGMSG #ameth$/.test(tagLines.at(-1) || "")) errors.push("the reaction was not sent: " + tagLines.at(-1));
+    if (await page.getByText(/not sent to anyone/).count()) errors.push("a warning appeared although message-tags is enabled");
+  } catch (e) {
+    errors.push(`caps (${step}): ` + e.message.split("\n")[0]);
+  }
+  await page.close();
+
+  const bare = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  bare.on("pageerror", e => errors.push(String(e)));
+  await installFixture(bare, { caps: "echo-message", offered: "echo-message" });
+  await bare.goto(base);
+  try {
+    step = "without message-tags";
+    await bare.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const box = bare.getByPlaceholder(/Message #ameth/);
+    await box.waitFor({ timeout: 8000 });
+    await box.fill("/caps");
+    await box.press("Enter");
+    await bare.getByText(/message-tags is NOT enabled/).waitFor({ timeout: 4000 });
+    const row = bare.locator('[data-mid="story1"]');
+    await row.hover();
+    await bare.getByRole("button", { name: "React with 👍" }).click();
+    await bare.getByText(/did not enable message-tags, so your reaction was not sent to anyone/).waitFor({ timeout: 4000 });
+    await row.hover();
+    await bare.getByRole("button", { name: "React with 🎉" }).click().catch(() => {});
+    await bare.waitForTimeout(300);
+    if ((await bare.getByText(/did not enable message-tags, so your reaction was not sent to anyone/).count()) !== 1) errors.push("the warning was repeated for every reaction");
+  } catch (e) {
+    errors.push(`caps (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} caps command${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await bare.close();
+}
+
 // The "more reactions" panel on the newest message, in a short window.
 {
   const page = await browser.newPage({ viewport: { width: 1100, height: 640 } });
