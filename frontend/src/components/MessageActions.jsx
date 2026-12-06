@@ -50,8 +50,8 @@ export function ActionBar({ onReact, children }) {
   const btn = {background:"transparent",border:"none",cursor:"pointer",fontSize:16,lineHeight:1,padding:"4px 6px",borderRadius:4,color:T.textDim};
   return (
     <div style={{position:"absolute",right:16,top:-14,zIndex:15}}>
-      <div role="toolbar" aria-label="Message actions"
-        style={{display:"flex",alignItems:"center",gap:2,background:T.bgPanel,border:`1px solid ${T.border}`,borderRadius:8,padding:"2px 4px",boxShadow:"0 2px 8px #0005"}}>
+      <div role="toolbar" aria-label="Message actions" className="kc-actionbar"
+        style={{display:"flex",flexWrap:"wrap",justifyContent:"flex-end",alignItems:"center",gap:2,maxWidth:"calc(100vw - 32px)",background:T.bgPanel,border:`1px solid ${T.border}`,borderRadius:8,padding:"2px 4px",boxShadow:"0 2px 8px #0005"}}>
         {onReact && QUICK.map(e => (
           <button key={e} title={`React with ${e}`} aria-label={`React with ${e}`} onClick={() => onReact(e)} style={btn}>{e}</button>
         ))}

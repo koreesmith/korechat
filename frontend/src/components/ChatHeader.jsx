@@ -7,7 +7,7 @@ export function ChatHeader(props) {
 return (
     <>
         {/* Header */}
-        <div style={{padding:"10px 18px",borderBottom:`1px solid ${T.borderFaint}`,background:T.bgSide,
+        <div className="kc-header" style={{padding:"10px 18px",borderBottom:`1px solid ${T.borderFaint}`,background:T.bgSide,
           display:"flex",alignItems:"center",gap:12,flexShrink:0,minHeight:46}}>
 
           {isMobile&&(

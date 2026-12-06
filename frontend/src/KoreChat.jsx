@@ -34,6 +34,7 @@ import { handleIrcLine as handleIrcLineImpl } from "./ircHandler.js";
 import { handleSendText as handleSendTextImpl } from "./sendHandler.js";
 import { reactionNotice } from "./capsReport.js";
 import { parseOpenParam, syncPush } from "./push.js";
+import { useAppHeight, useMenuSwipe } from "./useTouch.js";
 import { handleCodeUpload as handleCodeUploadImpl, handlePhotoUpload as handlePhotoUploadImpl } from "./uploads.js";
 import { ContextMenus } from "./components/ContextMenus.jsx";
 import { ChatHeader } from "./components/ChatHeader.jsx";
@@ -195,6 +196,8 @@ const [dmCtxMenu, setDmCtxMenu] = useState(null);     // {x,y,netId,nick} DM rig
 const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick click in messages
   const [showQuickSwitch, setShowQuickSwitch] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false); // mobile drawer
+  useAppHeight();
+  useMenuSwipe(isMobile, sidebarOpen, setSidebarOpen);
   const [leftWidth,  setLeftWidth]  = useState(224);
   const [rightWidth, setRightWidth] = useState(190);
   const resizeDragRef = useRef(null);
