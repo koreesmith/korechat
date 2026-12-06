@@ -667,6 +667,10 @@ for (const on of [false, true]) {
     await input.waitFor();
     await input.fill("/ns identify hunter2");
     await input.press("Enter");
+    // The services command goes to the server and its answer shows in the
+    // status window, so go back to the channel.
+    await page.getByText("ameth", { exact: true }).first().click();
+    await input.waitFor();
     await input.fill("ordinary line");
     await input.press("Enter");
     await page.waitForTimeout(400);
@@ -1976,6 +1980,55 @@ for (const on of [false, true]) {
   if (errors.length) failed = true;
   await page.close();
 }
+// Commands KoreChat does not know go to the server, which answers them.
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  const say = async text => { const b = page.getByPlaceholder(/^Message/).first(); await b.fill(text); await b.press("Enter"); };
+  let step = "";
+  try {
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    await page.getByPlaceholder(/^Message/).first().waitFor({ timeout: 5000 });
+    sentCommands.length = 0;
+
+    step = "a module's command";
+    await say("/speedtest");
+    await page.getByText("Speed test: 1 Gbit/s").first().waitFor({ timeout: 5000 });
+    if (!sentCommands.includes("SPEEDTEST")) errors.push("SPEEDTEST was not sent: " + JSON.stringify(sentCommands));
+
+    step = "an unknown command, answered by the server";
+    await page.getByText("ameth", { exact: true }).first().click();
+    await say("/frobnicate a b");
+    await page.getByText("FROBNICATE: Unknown command").first().waitFor({ timeout: 5000 });
+    if (!sentCommands.includes("FROBNICATE a b")) errors.push("FROBNICATE a b was not sent: " + JSON.stringify(sentCommands));
+
+    step = "refused commands";
+    sentCommands.length = 0;
+    await page.getByText("ameth", { exact: true }).first().click();
+    await say("/die");
+    await page.getByText(/would stop the server/).first().waitFor({ timeout: 5000 });
+    await say("/quit bye");
+    await page.getByText(/is handled by KoreChat/).first().waitFor({ timeout: 5000 });
+    await say("/jion#nothing");
+    await page.getByText("Unknown command: /jion#nothing").first().waitFor({ timeout: 5000 });
+    await page.waitForTimeout(300);
+    if (sentCommands.length) errors.push("something was sent that should have been refused: " + JSON.stringify(sentCommands));
+
+    step = "a path is a message";
+    await say("/usr/bin/ls -l");
+    await page.getByText("/usr/bin/ls -l").first().waitFor({ timeout: 5000 });
+    if (sentCommands.length) errors.push("a path was sent as a command: " + JSON.stringify(sentCommands));
+  } catch (e) {
+    errors.push(`unknown commands (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} unknown commands${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await page.close();
+}
+
 // A newer build on the server: a bar offers a reload, and nothing reloads by itself.
 {
   const errors = [];

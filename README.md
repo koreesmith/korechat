@@ -168,6 +168,16 @@ Mentions, direct messages and reminders can reach a device when KoreChat is clos
 
 KoreChat checks the arguments to `/clones`, sends the command, switches to the network's status window, and shows the replies there. On UnrealIRCd the module answers with one notice per clone in the form `IP (nick!user@host)` followed by a count such as `3 clones found`. If the server does not have a module, its own "unknown command" reply is shown. `/help clones` and `/help plainusers` give the short form.
 
+### Other commands the server provides
+
+A `/command` that KoreChat does not know is sent to the server as typed (in capitals, with its arguments), and the status window shows the server's answer, including its own "Unknown command" reply (which now names the command). This is how commands added by server modules or services work without KoreChat knowing about them, for example `/speedtest` or `/rehash`.
+
+- Text that only looks like a command, such as a path (`/usr/bin/ls`), is sent as an ordinary message.
+- Something that cannot be a command (`/jion#chan`) is refused as unknown, never posted to the channel.
+- `/quit`, `/pass`, `/user`, `/cap`, `/authenticate`, `/ping`, `/pong`, `/webirc` and `/proxy` are managed by KoreChat and are not sent this way. `/die` and `/restart` are refused too. If you really mean one of them, use `/raw`, which sends exactly what you type.
+- A command with a line break or control character, or longer than 400 characters, is refused.
+- With `IRC_DEBUG=true` the raw send log hides anything that could be a password: `PASS`, `AUTHENTICATE`, `OPER`, services shortcuts such as `/ns identify ...`, and private messages to services.
+
 ## Backup and restore
 
 Two kinds of backup can be made from the web interface, each a single compressed file.

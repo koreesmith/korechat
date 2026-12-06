@@ -2190,6 +2190,40 @@ func isSensitiveDM(target, text string) bool {
 	return false
 }
 
+// servicesCommands are the shortcuts a server turns into a message to a
+// services bot (NS identify ..., CS ...). Their text can carry a password.
+var servicesCommands = map[string]bool{
+	"NS": true, "CS": true, "HS": true, "MS": true, "BS": true, "OS": true,
+	"NICKSERV": true, "CHANSERV": true, "HOSTSERV": true, "MEMOSERV": true, "BOTSERV": true, "OPERSERV": true,
+	"SQUERY": true, "IDENTIFY": true, "OPER": true, "PASS": true,
+}
+
+// redactForLog returns the line with anything that could be a credential
+// replaced, for the raw send log. The command and target stay readable.
+func redactForLog(line string) string {
+	bare := stripTags(line)
+	f := strings.Fields(bare)
+	if len(f) == 0 {
+		return line
+	}
+	cmd := strings.ToUpper(f[0])
+	switch {
+	case cmd == "AUTHENTICATE":
+		if line == "AUTHENTICATE PLAIN" || line == "AUTHENTICATE *" || line == "AUTHENTICATE +" {
+			return line
+		}
+		return "AUTHENTICATE <redacted>"
+	case servicesCommands[cmd]:
+		return f[0] + " <redacted>"
+	case (cmd == "PRIVMSG" || cmd == "NOTICE") && len(f) >= 3:
+		text := strings.TrimPrefix(bare[strings.Index(bare, f[1])+len(f[1]):], " ")
+		if isSensitiveDM(f[1], strings.TrimPrefix(text, ":")) {
+			return f[0] + " " + f[1] + " :<redacted>"
+		}
+	}
+	return line
+}
+
 // fanOut sends a line to all current subscribers.
 func (c *Conn) fanOut(line string) {
 	c.fanOutCount(line)
@@ -2217,17 +2251,9 @@ func (c *Conn) sendRaw(line string) {
 	if tc == nil {
 		return
 	}
-	// Raw send log — redact AUTHENTICATE credentials and PASS/OPER passwords
+	// Raw send log. Credentials are never printed.
 	if c.ircDebug {
-		logLine := line
-		upper := strings.ToUpper(line)
-		switch {
-		case strings.HasPrefix(upper, "AUTHENTICATE ") && line != "AUTHENTICATE PLAIN" && line != "AUTHENTICATE *":
-			logLine = "AUTHENTICATE <redacted>"
-		case strings.HasPrefix(upper, "PASS "):
-			logLine = "PASS <redacted>"
-		}
-		log.Printf("bnc[%s] → %s", c.net.ID, logLine)
+		log.Printf("bnc[%s] → %s", c.net.ID, redactForLog(line))
 	}
 	// Serialise all writes: the keepalive goroutine and the read-loop's
 	// intercept() can both call sendRaw concurrently (e.g. PING vs PONG).

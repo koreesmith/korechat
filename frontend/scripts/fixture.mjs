@@ -268,6 +268,14 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
       for (const line of String(raw).split(/\r?\n/).filter(Boolean)) {
         // UnrealIRCd's clones and plainusers modules, as a real server answered:
         // one notice per clone ("IP (nick!user@host)") and a count, and a notice for plainusers.
+        // A command some server module adds, and one nobody has.
+        const um = line.match(/^(SPEEDTEST|FROBNICATE|DIE)\b(.*)$/i);
+        if (um) {
+          sentCommands.push(line);
+          if (/^SPEEDTEST$/i.test(um[1])) send(`:irc.test NOTICE koree :Speed test: 1 Gbit/s`);
+          else send(`:irc.test 421 koree ${um[1].toUpperCase()} :Unknown command`);
+          continue;
+        }
         const cm = line.match(/^(CLONES|PLAINUSERS)\b/i);
         if (cm) {
           sentCommands.push(line);
