@@ -488,6 +488,12 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v28 (push_subscriptions): %w", err)
 	}
 
+	// v29: whether KoreChat publishes this person's avatar to the IRC networks
+	// they use (IRCv3 metadata). On unless they switch it off.
+	if _, err := s.db.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS share_avatar BOOLEAN NOT NULL DEFAULT TRUE`); err != nil {
+		return fmt.Errorf("migrate v29 (share_avatar): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }

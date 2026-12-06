@@ -37,6 +37,11 @@ type Config struct {
 	// LDAP sign-in; off unless LDAP_URL is set.
 	LDAP LDAP
 
+	// PublicURL is the address people reach KoreChat at (https://chat.example.org).
+	// Avatars are published to IRC networks as links under it, so it must be
+	// https; without it nothing is published.
+	PublicURL string
+
 	// Browser push notifications (on by default; works only over https).
 	PushEnabled bool
 	PushDir     string // where the server's push keys are kept
@@ -125,6 +130,7 @@ func Load() *Config {
 			Locked:         lockedLDAPFields(),
 		},
 		SettingsKey: getEnv("SETTINGS_KEY", ""),
+		PublicURL:   strings.TrimRight(strings.TrimSpace(getEnv("PUBLIC_URL", "")), "/"),
 		PushEnabled: getEnvBool("PUSH_ENABLED", true),
 		PushDir:     getEnv("PUSH_KEY_DIR", "/data/keys"),
 		PushContact: getEnv("PUSH_CONTACT", ""),
@@ -156,6 +162,12 @@ func (c *Config) Validate() error {
 	if c.LDAP.Enabled() {
 		if err := c.LDAP.Validate(); err != nil {
 			return err
+		}
+	}
+	if c.PublicURL != "" {
+		u, err := url.Parse(c.PublicURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("PUBLIC_URL must be an https address with no path, like https://chat.example.org, got %q", c.PublicURL)
 		}
 	}
 	if c.PushContact != "" && !strings.HasPrefix(c.PushContact, "mailto:") && !strings.HasPrefix(c.PushContact, "https://") {

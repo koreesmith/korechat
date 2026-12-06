@@ -69,11 +69,13 @@ export const recheckCalls = [];
 export const ldapSettingsCalls = [];
 export const backupCalls = [];
 export const pushCalls = [];
+export const avatarShareCalls = [];
 export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
-export async function installFixture(page, { pushOff = false, pushTestGone = false, authed = true, theme = "dark", unread = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
+export async function installFixture(page, { shareAvailable = true, pushOff = false, pushTestGone = false, authed = true, theme = "dark", unread = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
+  let shareState = true; // the person's choice about publishing their picture
   // Pictures other users publish live on their own hosts.
   await page.route(/^https:\/\/avatars\.test\//, route => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
   await page.route("**/api/v1/**", route => {
@@ -193,6 +195,14 @@ export async function installFixture(page, { pushOff = false, pushTestGone = fal
       return json(b.username === "carol"
         ? { connected: true, bound: true, found: true, dn: "uid=carol,ou=people,dc=example,dc=org", admin: false }
         : { connected: true, bound: true });
+    }
+    if (path === "/profile/avatar-sharing") {
+      if (route.request().method() === "PUT") {
+        const b = route.request().postDataJSON();
+        avatarShareCalls.push(b);
+        shareState = b.share;
+      }
+      return json({ available: shareAvailable, share: shareState });
     }
     if (path === "/push/config") {
       return json(pushOff ? { enabled: false, reason: "Push notifications are not set up on this server." }

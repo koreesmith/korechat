@@ -2,6 +2,7 @@ import React from "react";
 import { BackupPanel } from "./BackupPanel.jsx";
 import { PushSettings } from "./PushSettings.jsx";
 import { InstallApp } from "./InstallApp.jsx";
+import { AvatarSharing } from "./AvatarSharing.jsx";
 import { THEMES, useTheme } from "../theme.jsx";
 import { API } from "../api.js";
 import { Avatar, _avatarCache } from "./Avatar.jsx";
@@ -769,6 +770,7 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                     </button>
                   </div>
                 </div>
+                <AvatarSharing T={T} MONO={MONO}/>
                 <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
                   <div style={{...MONO,fontSize:14,fontWeight:700,color:T.textBright,marginBottom:4}}>Profile pictures</div>
                   <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:16,marginTop:10}}>
