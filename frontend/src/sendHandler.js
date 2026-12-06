@@ -1,6 +1,7 @@
 import { STATUS_CHAN, isChanName } from "./state.js";
 import { CMDS } from "./commands.js";
 import { describeCaps } from "./capsReport.js";
+import { clonesProblem } from "./serverCommands.js";
 
 export function handleSendText(c, text) {
   const { checkNick, activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory } = c;
@@ -295,6 +296,26 @@ export function handleSendText(c, text) {
       case "/links":
         if (!conn?.ready) { sys("Not connected."); break; }
         conn.send(args[0]?`LINKS ${args[0]}`:"LINKS");
+        ensureChan(netId,STATUS_CHAN);
+        dispatch({ type:"SET_ACTIVE_CHAN", netId, chan:STATUS_CHAN });
+        break;
+
+      case "/clones": {
+        // The server's CLONES command (UnrealIRCd third/clones): a number of
+        // sessions, or a nick, and optionally which server to ask.
+        if (!conn?.ready) { sys("Not connected."); break; }
+        const why = clonesProblem(args);
+        if (why) { sys(why); break; }
+        conn.send(`CLONES ${args.join(" ")}`);
+        ensureChan(netId,STATUS_CHAN);
+        dispatch({ type:"SET_ACTIVE_CHAN", netId, chan:STATUS_CHAN });
+        break;
+      }
+
+      case "/plainusers":
+        // UnrealIRCd third/plainusers: operators list users not on TLS.
+        if (!conn?.ready) { sys("Not connected."); break; }
+        conn.send(rest?`PLAINUSERS ${rest}`:"PLAINUSERS");
         ensureChan(netId,STATUS_CHAN);
         dispatch({ type:"SET_ACTIVE_CHAN", netId, chan:STATUS_CHAN });
         break;
