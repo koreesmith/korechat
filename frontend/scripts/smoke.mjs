@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, passkeyCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, sentCommands, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, passkeyCalls, moveCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, sentCommands, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -1393,6 +1393,33 @@ for (const on of [false, true]) {
     await admin.waitForFunction(() => !document.querySelector('[data-testid="directory-form"]'), null, { timeout: 4000 });
     if (!ldapSettingsCalls.some(c => c.method === "DELETE")) errors.push("removing the saved settings did not call the server");
 
+    step = "move local accounts";
+    moveCalls.length = 0;
+    await card.getByRole("button", { name: "Move local accounts to the directory…" }).click();
+    const mv = admin.getByTestId("directory-move-admin");
+    await mv.getByText("ann", { exact: true }).waitFor({ timeout: 4000 });
+    const boxFor = n => mv.getByRole("checkbox", { name: `Move ${n}` });
+    for (const [n, want] of [["ann", true], ["dee", true], ["koree", false], ["ben", false], ["cy", false], ["eve", false]]) {
+      const usable = await boxFor(n).isEnabled();
+      if (want && (!usable || !(await boxFor(n).isChecked()))) errors.push(`${n} should be offered and ticked`);
+      if (!want && (usable || (await boxFor(n).isChecked()))) errors.push(`${n} should not be movable`);
+    }
+    await mv.getByText(/this is you: move your own account in Settings/).waitFor({ timeout: 2000 });
+    await mv.getByText(/role admin becomes user/).waitFor({ timeout: 2000 });
+    await mv.getByText(/the directory does not allow them in/).waitFor({ timeout: 2000 });
+    const go = mv.getByRole("button", { name: /^Move \d+ account/ });
+    if (!(await go.isDisabled())) errors.push("moving was possible before confirming");
+    if (!/Move 2 accounts/.test(await go.innerText())) errors.push("the button does not count the chosen accounts: " + await go.innerText());
+    await boxFor("dee").uncheck();
+    if (!/Move 1 account$/.test(await go.innerText())) errors.push("unticking did not change the count");
+    await boxFor("dee").check();
+    await mv.getByRole("checkbox", { name: "Same people" }).check();
+    await go.click();
+    await mv.getByTestId("move-result").getByText("Moved: ann, dee").waitFor({ timeout: 4000 });
+    await mv.getByTestId("move-result").getByText("Skipped ben: not found in the directory").waitFor({ timeout: 2000 });
+    const sent = moveCalls.find(c => c.what === "admin");
+    if (!sent || JSON.stringify(sent.body) !== JSON.stringify({ user_ids: ["m1", "m4"], confirm: true })) errors.push("the move sent: " + JSON.stringify(sent));
+
     step = "list and form";
     await admin.getByText("switched off", { exact: true }).waitFor({ timeout: 3000 });
     await admin.getByText(/confirmed by the directory 20 min ago/).waitFor({ timeout: 3000 });
@@ -2081,6 +2108,83 @@ for (const on of [false, true]) {
     errors.push(`metadata (${step}): ` + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} metadata command${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+}
+
+// Moving my own account to the directory: the offer bar, the window and the Settings card.
+{
+  const errors = [];
+  let step = "";
+  const open = async (offer, { clear = true } = {}) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page.on("pageerror", e => errors.push(String(e)));
+    await installFixture(page, { move: offer });
+    if (clear) await page.addInitScript(() => { try { localStorage.removeItem("kc-move-dismissed-u1"); } catch { /* none */ } });
+    moveCalls.length = 0;
+    await page.goto(base);
+    return page;
+  };
+  const toCard = async page => {
+    await page.getByTitle("Settings, admin, sign out").click({ timeout: 8000 });
+    await page.getByText("Settings", { exact: true }).click();
+    await page.getByRole("button", { name: "Password", exact: true }).click();
+    return page.getByTestId("directory-move");
+  };
+  const offer = { available: true, role_changes: true, role_after: "user", passkeys: 2, last_local_admin: true };
+  try {
+    step = "the offer bar and window";
+    let page = await open(offer);
+    await page.getByTestId("move-banner").getByText("Your account also exists in the directory.").waitFor({ timeout: 8000 });
+    await page.getByRole("button", { name: "Move it" }).click();
+    const win = page.getByRole("dialog", { name: "Move to your directory account" });
+    await win.getByText("2 passkeys are removed").waitFor({ timeout: 3000 });
+    await win.getByText("Your role becomes user").waitFor({ timeout: 2000 });
+    await win.getByText(/last local administrator/).waitFor({ timeout: 2000 });
+    const doIt = win.getByRole("button", { name: "Move my account" });
+    if (!(await doIt.isDisabled())) errors.push("moving was possible with no passwords");
+    await win.getByLabel("Current KoreChat password").fill("wrong");
+    await win.getByLabel("Directory password").fill("dir-secret");
+    await doIt.click();
+    await win.getByRole("alert").getByText("your current KoreChat password is not right").waitFor({ timeout: 4000 });
+    if ((await win.getByLabel("Current KoreChat password").inputValue()) !== "" || (await win.getByLabel("Directory password").inputValue()) !== "") errors.push("the passwords stayed in the boxes after a refusal");
+    await win.getByLabel("Current KoreChat password").fill("local-secret");
+    await win.getByLabel("Directory password").fill("dir-secret");
+    await doIt.click();
+    await win.getByTestId("move-done").getByText(/signs in with your directory password/).waitFor({ timeout: 4000 });
+    const mine = moveCalls.filter(c => c.what === "mine");
+    if (mine.length !== 2 || JSON.stringify(mine[1].body) !== JSON.stringify({ local_password: "local-secret", directory_password: "dir-secret" })) errors.push("the move sent: " + JSON.stringify(mine));
+    await page.close();
+
+    step = "not now is remembered, Settings still has it";
+    page = await open(offer, { clear: false }); // a fresh browser context starts with nothing stored
+    await page.getByTestId("move-banner").waitFor({ timeout: 8000 });
+    await page.getByRole("button", { name: "Not now" }).click();
+    await page.getByTestId("move-banner").waitFor({ state: "hidden", timeout: 2000 });
+    await page.goto(base);
+    await page.getByTitle("Settings, admin, sign out").waitFor({ timeout: 8000 });
+    await page.waitForTimeout(600);
+    if (await page.getByTestId("move-banner").count()) errors.push("the bar came back after Not now");
+    const card = await toCard(page);
+    await card.getByText("Move to your directory account").waitFor({ timeout: 4000 });
+    await page.close();
+
+    step = "nothing is shown when there is nothing to offer";
+    for (const reason of ["off", "not_found", "already", "not_allowed", "unavailable"]) {
+      page = await open({ available: false, reason });
+      await page.getByTitle("Settings, admin, sign out").waitFor({ timeout: 8000 });
+      await page.waitForTimeout(500);
+      if (await page.getByTestId("move-banner").count()) errors.push(`the bar showed for: ${reason}`);
+      await page.getByTitle("Settings, admin, sign out").click();
+      await page.getByText("Settings", { exact: true }).click();
+      await page.getByRole("button", { name: "Password", exact: true }).click();
+      await page.getByRole("button", { name: "Change Password" }).waitFor({ timeout: 4000 });
+      if (await page.getByTestId("directory-move").count()) errors.push(`the card showed for: ${reason}`);
+      await page.close();
+    }
+  } catch (e) {
+    errors.push(`move my account (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} move my account${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
 }
 

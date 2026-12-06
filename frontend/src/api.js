@@ -129,3 +129,11 @@ export const PasskeyAPI = {
   rename:        (id, name) => pkJSON("PATCH", `/profile/passkeys/${encodeURIComponent(id)}`, { name }),
   remove:        id => pkJSON("DELETE", `/profile/passkeys/${encodeURIComponent(id)}`),
 };
+
+// ─── Moving a local account to the directory ──────────────────────────────────
+export const MoveAPI = {
+  offer:    () => pkJSON("GET", "/profile/directory-move"),
+  moveMine: (localPassword, directoryPassword) => pkJSON("POST", "/profile/directory-move", { local_password: localPassword, directory_password: directoryPassword }),
+  preview:  () => pkJSON("GET", "/admin/ldap/move"),
+  move:     userIds => pkJSON("POST", "/admin/ldap/move", { user_ids: userIds, confirm: true }),
+};

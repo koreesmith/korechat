@@ -276,6 +276,13 @@ Plain `ldap://` with no TLS (`LDAP_ALLOW_PLAINTEXT`) and a certificate file on t
 - **`LDAP_CA_FILE`** still works for the same purpose (the file must be visible inside the container). If you use both, both are trusted.
 - **The certificate must list the host as a subjectAltName**, and the name in `LDAP_URL` must be one of them. A certificate that only has the host in the old Common Name field is refused by every modern client; "Test these settings" says so in plain words, and also for a wrong name, an expired certificate and an unknown authority.
 
+**Moving a local account to the directory.** A name that is already a local account is never taken over by a directory sign-in. Instead the account can be *moved*: it keeps its id, networks, history and settings, loses its KoreChat password and its passkeys, ends every session, and signs in with the directory password from then on.
+
+- **A person moves their own account.** After signing in with a local account that the directory also knows, a bar offers "Move it" (and "Not now", remembered on that browser). The same card is always in Settings, Profile, Password. It needs **both** passwords, the KoreChat one and the directory one, because the same name in the directory is not proof of being the same person. It shows what changes first (passkeys removed, a new role if the directory manages roles) and warns if this is the last local administrator.
+- **An administrator moves people.** Admin panel, Directory sign-in, "Move local accounts to the directory…". It lists every local account with what the directory says (in the directory, not in it, not allowed in, could not be checked), ticks the ones that can move, and asks you to confirm that accounts with the same name are the same people (KoreChat matches by username only). Each account is looked up again just before it moves. Your own account is left for you to move yourself, and the last local administrator is never moved, so someone can always sign in when the directory is down.
+- **Protected:** a move that would leave no administrator at all is refused, and moving is one step in the database, so an account is never half moved.
+- **Not undoable from the screen.** The directory account is the only way in afterwards.
+
 To set up with `.env`, set at least `LDAP_URL` and `LDAP_USER_BASE` and restart.
 
 ```
@@ -320,6 +327,8 @@ To try this against a throwaway directory, run `make test-ldap`.
 | `POST` | `/api/v1/auth/passkeys/login/begin` | Start a passkey sign-in; returns `{session, options}` |
 | `POST` | `/api/v1/auth/passkeys/login/finish?session=` | Finish it with the device's answer; sets the session |
 | `GET` | `/api/v1/profile/passkeys` | Your passkeys (names and dates only) |
+| `GET/POST` | `/api/v1/profile/directory-move` | Whether you can move your local account to the directory / do it (`{local_password, directory_password}`) |
+| `GET/POST` | `/api/v1/admin/ldap/move` | Admin: preview which local accounts the directory knows / move the chosen ones (`{user_ids, confirm: true}`) |
 | `POST` | `/api/v1/profile/passkeys/begin` | Start adding one (`{password}`) |
 | `POST` | `/api/v1/profile/passkeys/finish?name=` | Finish adding it with the device's answer |
 | `PATCH/DELETE` | `/api/v1/profile/passkeys/:id` | Rename / remove one of your passkeys |

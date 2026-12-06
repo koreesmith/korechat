@@ -72,11 +72,12 @@ export const pushCalls = [];
 export const sentCommands = []; // CLONES and PLAINUSERS lines the page sent
 export const avatarShareCalls = [];
 export const passkeyCalls = []; // what the page sent about passkeys
+export const moveCalls = []; // what the page sent about moving accounts to the directory
 export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
-export async function installFixture(page, { shareAvailable = true, pushOff = false, pushTestGone = false, authed = true, theme = "dark", unread = null, passkeys = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
+export async function installFixture(page, { shareAvailable = true, pushOff = false, pushTestGone = false, authed = true, theme = "dark", unread = null, passkeys = null, move = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
   let shareState = true; // the person's choice about publishing their picture
   // Pictures other users publish live on their own hosts.
   await page.route(/^https:\/\/avatars\.test\//, route => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
@@ -200,6 +201,31 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
       return json(b.username === "carol"
         ? { connected: true, bound: true, found: true, dn: "uid=carol,ou=people,dc=example,dc=org", admin: false }
         : { connected: true, bound: true });
+    }
+    // Moving a local account to the directory. `move` is what the server offers this person.
+    if (path === "/profile/directory-move") {
+      if (route.request().method() === "POST") {
+        const b = route.request().postDataJSON();
+        moveCalls.push({ what: "mine", body: b });
+        if (b.local_password === "wrong") return json({ error: "your current KoreChat password is not right" }, 403);
+        return json({ status: "moved", message: "Your account now signs in with your directory password. Sign in again." });
+      }
+      return json(move || { available: false, reason: "off", role_changes: false, passkeys: 0, last_local_admin: false });
+    }
+    if (path === "/admin/ldap/move") {
+      if (route.request().method() === "POST") {
+        const b = route.request().postDataJSON();
+        moveCalls.push({ what: "admin", body: b });
+        return json({ moved: ["ann", "dee"], skipped: [{ username: "ben", reason: "not found in the directory" }] });
+      }
+      return json({ truncated: false, accounts: [
+        { id: "u1", username: "koree", display_name: "Koree", role: "admin", status: "found", role_after: "admin", self: true, last_local_admin: true, disabled: false },
+        { id: "m1", username: "ann", display_name: "Ann", role: "user", status: "found", role_after: "user", self: false, last_local_admin: false, disabled: false },
+        { id: "m2", username: "ben", display_name: "Ben", role: "user", status: "not_found", self: false, last_local_admin: false, disabled: false },
+        { id: "m3", username: "cy", display_name: "Cy", role: "user", status: "not_allowed", self: false, last_local_admin: false, disabled: false },
+        { id: "m4", username: "dee", display_name: "Dee", role: "admin", status: "found", role_after: "user", self: false, last_local_admin: false, disabled: false },
+        { id: "m5", username: "eve", display_name: "Eve", role: "user", status: "error", detail: "the directory could not be reached", self: false, last_local_admin: false, disabled: true },
+      ] });
     }
     // Passkeys, when a test asks for them: { available, allowed, max, list, beginError, loginFails }
     if (path === "/auth/passkeys/config") return json({ available: !!(passkeys && passkeys.available) });
