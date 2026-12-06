@@ -284,6 +284,8 @@ To try this against a throwaway directory, run `make test-ldap`.
 | `POST` | `/api/v1/networks/:id/disconnect` | Disconnect bouncer from network |
 | `GET` | `/api/v1/history` | One page of a conversation by keyset cursor (`before`, `after`, `around`, `around_msgid`), oldest first |
 | `GET` | `/api/v1/networks/{id}/avatars` | Avatar URLs other users publish through IRCv3 metadata |
+
+Avatars from other people need the server to offer IRCv3 metadata: `draft/metadata-2`, or the older `draft/metadata` (UnrealIRCd with the `third/metadata` module), plus `draft/metadata-notify-2` for changes. `/caps` shows what the server agreed to. KoreChat reads avatars that others publish; it does not yet publish its own users' avatars to the server.
 | `GET` | `/api/v1/unread` | Windows with unread lines, from synced read markers |
 | `PUT` | `/api/v1/read-markers` | Mark a window read up to a time |
 | `POST` | `/api/v1/read-markers/all` | Mark every window read |
