@@ -156,6 +156,15 @@ Things to know:
 
 This does not replace a database backup (`pg_dump`, see Upgrading). Take both before an upgrade.
 
+## Search speed
+
+Searching message text uses a trigram index (`pg_trgm`) so it does not read every message you have ever logged. The server builds it in the background the first time it starts after an upgrade: it starts at once, and logging and searching keep working while the index is built (it is created with `CREATE INDEX CONCURRENTLY`). Rough numbers from a test database of 3 million messages: the index took about 100 seconds to build, takes about 300 MB per 1.5 GB of messages, and cut a search for an uncommon word from about 3 seconds to under 0.1 second. Results are the same with or without it.
+
+- Words of one or two letters cannot use it and are as slow as before.
+- A very common word still has to count its matches, so it is faster but not instant.
+- The database user needs permission to create the `pg_trgm` extension (the default Postgres image allows it). If it cannot, the server logs a line starting with `search index:` and searching works as it did before.
+- If the build is interrupted (restart, crash), the next start removes the unfinished index and builds it again.
+
 ## Environment Variables
 
 | Variable | Default | Description |

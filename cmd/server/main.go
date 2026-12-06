@@ -84,6 +84,14 @@ func main() {
 
 	bm.Start(allNets)
 
+	// Make searching message text fast. On a large history this takes a while,
+	// so it runs in the background; searches and logging carry on meanwhile.
+	go func() {
+		if err := db.EnsureSearchIndex(context.Background()); err != nil {
+			log.Printf("%v", err)
+		}
+	}()
+
 	// ── HTTP ──────────────────────────────────────────────────────────────────
 	wsServer := ws.NewServer(h, bm, cfg.ServerName, cfg.AllowedOrigins)
 	avatarDir  := "/data/avatars"
