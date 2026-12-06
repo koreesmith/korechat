@@ -1353,6 +1353,16 @@ for (const on of [false, true]) {
     if ((await pwInput.inputValue()) !== "") errors.push("the saved lookup password is shown");
     if (!(await pwInput.getAttribute("placeholder"))?.includes("saved")) errors.push("the form does not say a password is saved");
 
+    // The directory's own certificate: shown, kept when untouched, replaced when pasted, a key refused.
+    const certBox = form.getByLabel("Directory's certificate");
+    if (!(await certBox.inputValue()).includes("BEGIN CERTIFICATE")) errors.push("the saved certificate is not in the box");
+    await form.getByTestId("directory-cert-info").getByText(/Trusted: Example Directory CA · authority · valid until 2027-06-30/).waitFor({ timeout: 3000 });
+    await certBox.fill("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----");
+    if (await form.getByTestId("directory-cert-info").count()) errors.push("the old certificate's details stay up while the text is being changed");
+    await form.getByRole("button", { name: "Test these settings" }).click();
+    await form.getByTestId("directory-form-message").getByText(/Never paste a private key/).waitFor({ timeout: 4000 });
+    await certBox.fill("-----BEGIN CERTIFICATE-----\nMIIBnew\n-----END CERTIFICATE-----");
+    ldapSettingsCalls.length = 0;
     await form.getByLabel("People are found in").fill("ou=staff,dc=example,dc=org");
     await form.getByLabel("Person to try").fill("carol");
     await form.getByRole("button", { name: "Test these settings" }).click();
@@ -1365,6 +1375,7 @@ for (const on of [false, true]) {
     await admin.waitForFunction(() => !document.querySelector('[data-testid="directory-form"]'), null, { timeout: 4000 });
     const put = ldapSettingsCalls.find(c => c.method === "PUT");
     if (!put || put.body.user_base !== "ou=staff,dc=example,dc=org" || put.body.recheck_seconds !== 3600) errors.push("save sent the wrong settings: " + JSON.stringify(put));
+    if (!put || !put.body.ca_cert.includes("MIIBnew")) errors.push("the pasted certificate was not sent: " + JSON.stringify(put && put.body.ca_cert));
     if (put && put.body.bind_password) errors.push("a password was sent although none was typed");
 
     await card.getByRole("button", { name: "Edit settings" }).click();

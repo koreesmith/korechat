@@ -3,6 +3,8 @@ package config
 import (
 	"strings"
 	"time"
+
+	"github.com/koree/korechat/internal/certs"
 )
 
 // LDAPSaved is the part of the directory settings an administrator can change
@@ -24,6 +26,7 @@ type LDAPSaved struct {
 	GroupBase     string `json:"group_base"`
 	StartTLS      *bool  `json:"starttls,omitempty"`
 	RecheckSecond *int   `json:"recheck_seconds,omitempty"` // 0 turns re-checks off
+	CACert        string `json:"ca_cert,omitempty"`         // certificates to trust besides the public ones (PEM, public only)
 }
 
 // Clean trims the text fields.
@@ -32,6 +35,7 @@ func (s LDAPSaved) Clean() LDAPSaved {
 	s.URL, s.BindDN, s.UserBase = t(s.URL), t(s.BindDN), t(s.UserBase)
 	s.UserFilter, s.UsernameAttr, s.DisplayAttr = t(s.UserFilter), t(s.UsernameAttr), t(s.DisplayAttr)
 	s.AllowFilter, s.AdminFilter, s.GroupBase = t(s.AllowFilter), t(s.AdminFilter), t(s.GroupBase)
+	s.CACert = certs.Normalize(s.CACert)
 	return s
 }
 
@@ -58,6 +62,9 @@ func MergeLDAP(env LDAP, saved LDAPSaved, password string) LDAP {
 	pick("allow_filter", &out.AllowFilter, saved.AllowFilter)
 	pick("admin_filter", &out.AdminFilter, saved.AdminFilter)
 	pick("bind_password", &out.BindPassword, password)
+	// Not an environment setting: the environment's own file (LDAP_CA_FILE)
+	// and what was pasted both apply.
+	out.CACertPEM = saved.CACert
 	if !env.Locked["starttls"] && saved.StartTLS != nil {
 		out.StartTLS = *saved.StartTLS
 	}

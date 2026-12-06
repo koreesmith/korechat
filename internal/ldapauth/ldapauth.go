@@ -22,6 +22,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/koree/korechat/internal/certs"
 	"github.com/koree/korechat/internal/config"
 )
 
@@ -107,15 +108,31 @@ func New(cfg config.LDAP) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{cfg: cfg}
-	if cfg.CAFile != "" {
-		pem, err := os.ReadFile(cfg.CAFile)
+	if cfg.CAFile != "" || strings.TrimSpace(cfg.CACertPEM) != "" {
+		// Trust what the system trusts (a certificate from a public authority
+		// such as Let's Encrypt needs nothing) and, in addition, the file and
+		// the pasted certificates.
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		if cfg.CAFile != "" {
+			pem, err := os.ReadFile(cfg.CAFile)
+			if err != nil {
+				return nil, fmt.Errorf("LDAP_CA_FILE: %w", err)
+			}
+			if !pool.AppendCertsFromPEM(pem) {
+				return nil, fmt.Errorf("LDAP_CA_FILE holds no usable certificate")
+			}
+		}
+		pasted, err := certs.Parse(cfg.CACertPEM, time.Now())
 		if err != nil {
-			return nil, fmt.Errorf("LDAP_CA_FILE: %w", err)
+			return nil, fmt.Errorf("the directory's certificate: %w", err)
 		}
-		c.pool = x509.NewCertPool()
-		if !c.pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("LDAP_CA_FILE holds no usable certificate")
+		for _, cert := range pasted {
+			pool.AddCert(cert)
 		}
+		c.pool = pool
 	}
 	return c, nil
 }
@@ -308,7 +325,7 @@ func (c *Client) Test(ctx context.Context, username string) *TestResult {
 	r := &TestResult{}
 	conn, err := c.dial(ctx)
 	if err != nil {
-		r.Error = "could not connect: " + err.Error()
+		r.Error = "could not connect: " + explainTLS(err)
 		return r
 	}
 	defer conn.Close()

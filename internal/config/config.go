@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+
+	"github.com/koree/korechat/internal/certs"
 )
 
 type Config struct {
@@ -75,6 +77,7 @@ type LDAP struct {
 	Locked         map[string]bool // settings fixed by the environment (see ldapEnv)
 	RecheckEvery   time.Duration   // how often directory accounts are confirmed; 0 turns it off
 	CAFile         string          // extra trusted certificate authority (PEM)
+	CACertPEM      string          // extra trusted certificates pasted in the admin panel (public certificates only)
 }
 
 // ldapEnv maps each setting an administrator can edit to the environment
@@ -276,6 +279,9 @@ func (l LDAP) Validate() error {
 		if _, err := os.Stat(l.CAFile); err != nil {
 			return fmt.Errorf("LDAP_CA_FILE: %v", err)
 		}
+	}
+	if _, err := certs.Parse(l.CACertPEM, time.Now()); err != nil {
+		return fmt.Errorf("the directory's certificate: %v", err)
 	}
 	return nil
 }

@@ -291,7 +291,7 @@ function DirectorySettingsForm({ T, MONO, onDone, onCancel }) {
       setCur(s);
       setF({ url: s.url||"", bind_dn: s.bind_dn||"", user_base: s.user_base||"", user_filter: s.user_filter||"",
         username_attr: s.username_attr||"", display_attr: s.display_attr||"", allow_filter: s.allow_filter||"",
-        admin_filter: s.admin_filter||"", group_base: s.group_base||"", starttls: s.starttls!==false,
+        admin_filter: s.admin_filter||"", group_base: s.group_base||"", starttls: s.starttls!==false, ca_cert: s.ca_cert||"",
         recheck_minutes: Math.round((s.recheck_seconds||0)/60) });
     }).catch(e => setMsg({ ok:false, text:String(e.message||e) }));
   }, []);
@@ -300,7 +300,7 @@ function DirectorySettingsForm({ T, MONO, onDone, onCancel }) {
   const body = () => ({
     url: f.url, bind_dn: f.bind_dn, user_base: f.user_base, user_filter: f.user_filter, username_attr: f.username_attr,
     display_attr: f.display_attr, allow_filter: f.allow_filter, admin_filter: f.admin_filter, group_base: f.group_base,
-    starttls: f.starttls, recheck_seconds: Math.max(0, Math.round(Number(f.recheck_minutes)||0)) * 60,
+    starttls: f.starttls, ca_cert: f.ca_cert, recheck_seconds: Math.max(0, Math.round(Number(f.recheck_minutes)||0)) * 60,
     bind_password: pw, clear_bind_password: clearPw,
   });
   const run = async (kind) => {
@@ -347,12 +347,27 @@ function DirectorySettingsForm({ T, MONO, onDone, onCancel }) {
       {field("allow_filter","Who may sign in","empty means everyone the search finds; {username} and {dn} are available")}
       {field("admin_filter","Who is an admin","empty means set by hand in the user list")}
       {field("group_base","Where the two filters above search","empty means the same place as people")}
+      <label style={{display:"block",marginTop:10}}>
+        <span style={{...MONO,fontSize:11,color:T.textFaint}}>Directory's certificate (only if it is not from a public authority)</span>
+        <textarea aria-label="Directory's certificate" value={f.ca_cert} spellCheck={false} rows={f.ca_cert?6:3}
+          placeholder={"-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"}
+          onChange={e=>setF({...f,ca_cert:e.target.value})}
+          style={{...input,fontFamily:"ui-monospace,Menlo,Consolas,monospace",fontSize:12,resize:"vertical"}}/>
+        <span style={{fontSize:11,color:T.textFaint}}>Paste the certificate (never a private key) of the authority that signed the directory's certificate, or the directory's own certificate if it signs itself. A certificate from a public authority such as Let's Encrypt needs nothing here.</span>
+      </label>
+      {(cur.ca_certs||[]).length>0&&f.ca_cert.trim()===(cur.ca_cert||"").trim()&&(
+        <div data-testid="directory-cert-info" style={{marginTop:4,fontSize:12,color:T.textDim,lineHeight:1.6}}>
+          {cur.ca_certs.map((c,i)=>(
+            <div key={i}>Trusted: {c.subject} · {c.is_ca?"authority":"server certificate"} · valid until {String(c.not_after).slice(0,10)}</div>
+          ))}
+        </div>
+      )}
       <label style={{display:"flex",gap:8,alignItems:"center",marginTop:10,fontSize:13,color:locked.starttls?T.textFaint:T.text}}>
         <input type="checkbox" checked={f.starttls} disabled={!!locked.starttls} onChange={e=>setF({...f,starttls:e.target.checked})}/>
         Upgrade a plain ldap:// connection to TLS (StartTLS){locked.starttls&&<span style={{color:T.amber}}> · set by the environment</span>}
       </label>
       {field("recheck_minutes","Confirm people again every (minutes, 0 = never)",null,{type:"number",lockKey:"recheck_seconds"})}
-      <div style={{fontSize:11,color:T.textFaint,marginTop:8}}>Plain ldap:// without TLS and extra certificate authorities can only be set in the server's environment.</div>
+      <div style={{fontSize:11,color:T.textFaint,marginTop:8}}>Plain ldap:// without TLS, and a certificate file on the server (LDAP_CA_FILE), can only be set in the server's environment.</div>
 
       <div style={{display:"flex",gap:8,alignItems:"center",marginTop:14,flexWrap:"wrap"}}>
         <input aria-label="Person to try" value={who} onChange={e=>setWho(e.target.value)} placeholder="Username to try (optional)" style={{...input,width:220}}/>

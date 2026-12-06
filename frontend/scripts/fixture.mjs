@@ -189,11 +189,14 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
       return json({ enabled: true, url: "ldaps://ldap.example.org:636", bind_dn: "cn=reader,dc=example,dc=org", user_base: "ou=people,dc=example,dc=org",
         user_filter: "(uid={username})", username_attr: "uid", display_attr: "cn", allow_filter: "", admin_filter: "(memberOf=cn=admins,dc=example,dc=org)",
         group_base: "", starttls: true, recheck_seconds: 3600, locked: { user_filter: true }, bind_password_set: true, bind_password_from: "saved",
-        can_save_password: true, has_saved_settings: true, saved_by: "koree" });
+        can_save_password: true, has_saved_settings: true, saved_by: "koree",
+        ca_cert: "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----",
+        ca_certs: [{ subject: "Example Directory CA", issuer: "Example Directory CA", not_after: "2027-06-30T12:00:00Z", is_ca: true, names: [] }] });
     }
     if (path === "/admin/ldap/settings/test") {
       const b = route.request().postDataJSON();
       ldapSettingsCalls.push({ method: "TEST", body: b });
+      if (/BEGIN PRIVATE KEY/.test(b.ca_cert || "")) return json({ error: "the directory's certificate: that is a private key. Never paste a private key here; paste only the certificate (-----BEGIN CERTIFICATE-----)" }, 400);
       return json(b.username === "carol"
         ? { connected: true, bound: true, found: true, dn: "uid=carol,ou=people,dc=example,dc=org", admin: false }
         : { connected: true, bound: true });
