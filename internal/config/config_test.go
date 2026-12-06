@@ -179,3 +179,21 @@ func TestSavedSettingsFillInWhatTheEnvironmentLeavesOpenAndNeverOverrideIt(t *te
 		t.Error("plaintext got switched on without the environment asking for it")
 	}
 }
+
+func TestPushContactMustBeAMailtoOrHTTPSAddress(t *testing.T) {
+	base := Config{JWTSecret: strings.Repeat("a", 40), CookieSecure: "auto"}
+	for _, ok := range []string{"", "mailto:admin@example.org", "https://chat.example.org"} {
+		c := base
+		c.PushContact = ok
+		if err := c.Validate(); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"admin@example.org", "http://chat.example.org", "javascript:x", "tel:123"} {
+		c := base
+		c.PushContact = bad
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "PUSH_CONTACT") {
+			t.Errorf("%q accepted: %v", bad, err)
+		}
+	}
+}

@@ -93,3 +93,11 @@ func newClient(timeout time.Duration) *http.Client {
 		},
 	}
 }
+
+// SafeClient is for addresses a person supplied (a browser's push service):
+// public addresses only, ports 80 and 443, and no redirects are followed.
+func SafeClient(timeout time.Duration) *http.Client {
+	c := newClient(timeout)
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}

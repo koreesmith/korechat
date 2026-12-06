@@ -27,6 +27,7 @@ import (
 	"github.com/koree/korechat/internal/logging"
 	"github.com/koree/korechat/internal/networks"
 	"github.com/koree/korechat/internal/preview"
+	"github.com/koree/korechat/internal/push"
 	"github.com/koree/korechat/internal/secrets"
 	"github.com/koree/korechat/internal/store"
 	"github.com/koree/korechat/internal/users"
@@ -53,6 +54,8 @@ type API struct {
 	recheckEvery time.Duration
 	recheckMu    sync.Mutex
 	backupMu     sync.Mutex // one backup or restore at a time
+	push         *push.Service // nil unless browser push is set up
+	pushTests    pushLimiter
 	recheckKick  chan struct{}
 	ldapEnv      config.LDAP    // the settings the environment gave at start
 	box          *secrets.Box   // seals the saved lookup password

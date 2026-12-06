@@ -466,6 +466,28 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v27 (app_settings): %w", err)
 	}
 
+	// v28: browser push subscriptions, one per device. The endpoint is the
+	// address of the browser's push service for that device and is unique; a
+	// device that signs in as someone else takes it over. prefs is the
+	// notification settings the device last sent (what to be told about, mute,
+	// quiet hours), so the server can decide without the page open.
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
+		id           BIGSERIAL PRIMARY KEY,
+		user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		endpoint     TEXT NOT NULL UNIQUE,
+		p256dh       TEXT NOT NULL,
+		auth         TEXT NOT NULL,
+		prefs        TEXT NOT NULL DEFAULT '{}',
+		include_text BOOLEAN NOT NULL DEFAULT FALSE,
+		label        TEXT NOT NULL DEFAULT '',
+		failures     INTEGER NOT NULL DEFAULT 0,
+		created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		last_sent_at TIMESTAMPTZ
+	);
+	CREATE INDEX IF NOT EXISTS push_subscriptions_user ON push_subscriptions (user_id)`); err != nil {
+		return fmt.Errorf("migrate v28 (push_subscriptions): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }

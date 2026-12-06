@@ -104,14 +104,14 @@ func TestSavedItemsAndReminders(t *testing.T) {
 	var lines []string
 	connected := 0
 	notify := func(netID, line string) int { lines = append(lines, netID+" "+line); return connected }
-	if n := reminders.Deliver(db, notify, pastNow); n != 0 {
+	if n := reminders.Deliver(db, notify, nil, pastNow); n != 0 {
 		t.Errorf("delivered %d with nobody connected", n)
 	}
 	connected = 1
-	if n := reminders.Deliver(db, notify, pastNow); n != 1 {
+	if n := reminders.Deliver(db, notify, nil, pastNow); n != 1 {
 		t.Fatalf("delivered %d, want 1", n)
 	}
-	if n := reminders.Deliver(db, notify, pastNow); n != 0 {
+	if n := reminders.Deliver(db, notify, nil, pastNow); n != 0 {
 		t.Errorf("delivered %d again, want a reminder only once", n)
 	}
 	want := fmt.Sprintf(`%s :*bnc* NOTICE * :reminder:{"id":%d,"msgid":"m1","nick":"bob","target":"#c","text":"remember this"}`, net.ID, it.ID)
@@ -123,8 +123,32 @@ func TestSavedItemsAndReminders(t *testing.T) {
 	}
 	// Setting a new reminder re-arms it.
 	save(map[string]interface{}{"remind_at": time.Now().Add(time.Hour)})
-	if n := reminders.Deliver(db, notify, pastNow); n != 1 {
+	if n := reminders.Deliver(db, notify, nil, pastNow); n != 1 {
 		t.Errorf("a new reminder was not delivered: %d", n)
+	}
+
+	// With nobody connected, a device that can be pushed to gets it, and the
+	// reminder is then done; one that cannot be reached keeps it due.
+	save(map[string]interface{}{"remind_at": time.Now().Add(time.Hour)})
+	connected = 0
+	reachable := false
+	var pushedTo []string
+	pusher := func(userID string, it *store.SavedItem) bool { pushedTo = append(pushedTo, userID); return reachable }
+	if n := reminders.Deliver(db, notify, pusher, pastNow); n != 0 || len(pushedTo) != 1 {
+		t.Errorf("an unreachable device: delivered %d, pushed %d", n, len(pushedTo))
+	}
+	reachable = true
+	if n := reminders.Deliver(db, notify, pusher, pastNow); n != 1 {
+		t.Errorf("a reachable device: delivered %d, want 1", n)
+	}
+	if n := reminders.Deliver(db, notify, pusher, pastNow); n != 0 {
+		t.Errorf("pushed again: %d", n)
+	}
+	connected = 1
+	save(map[string]interface{}{"remind_at": time.Now().Add(time.Hour)})
+	before := len(pushedTo)
+	if n := reminders.Deliver(db, notify, pusher, pastNow); n != 1 || len(pushedTo) != before {
+		t.Errorf("a page was open but a push was sent as well (%d, %d pushes)", n, len(pushedTo)-before)
 	}
 
 	// Privacy and housekeeping.

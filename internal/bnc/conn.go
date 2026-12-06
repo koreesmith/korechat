@@ -1242,7 +1242,16 @@ func (c *Conn) readLoop(tc net.Conn) {
 				c.buffer(line)
 			}
 		}
-		c.fanOut(line)
+		reached := c.fanOutCount(line)
+		// Nobody has the page open: tell the person's other devices, if they
+		// asked to be told. Not for replayed history.
+		if reached == 0 && !inHistoryBatch {
+			if fn := c.manager.pushFunc(); fn != nil && c.net.UserID != "" {
+				if ev, ok := c.pushEventFor(line, time.Now()); ok {
+					fn(ev)
+				}
+			}
+		}
 		// Persist loggable events for the network owner.
 		// Log chathistory batch messages too — they may be messages the BNC
 		// missed while disconnected and this is the first time we're seeing

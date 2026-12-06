@@ -40,7 +40,7 @@ func TestUpgradeFromV100(t *testing.T) {
 		{"message_logs", "msgid"}, {"message_logs", "target"}, {"message_logs", "reply_to"},
 		{"message_logs", "edited"}, {"message_logs", "redacted"},
 		{"read_markers", "user_id"}, {"reactions", "msgid"}, {"saved_items", "user_id"},
-		{"users", "auth_source"}, {"app_settings", "key"}, {"users", "disabled_at"}, {"users", "sessions_valid_from"}, {"users", "directory_checked_at"},
+		{"users", "auth_source"}, {"push_subscriptions", "endpoint"}, {"app_settings", "key"}, {"users", "disabled_at"}, {"users", "sessions_valid_from"}, {"users", "directory_checked_at"},
 	} {
 		var n int
 		err := db.RawDB().QueryRow(`SELECT COUNT(*) FROM information_schema.columns WHERE table_name=$1 AND column_name=$2`, c.table, c.column).Scan(&n)

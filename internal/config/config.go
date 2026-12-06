@@ -37,6 +37,11 @@ type Config struct {
 	// LDAP sign-in; off unless LDAP_URL is set.
 	LDAP LDAP
 
+	// Browser push notifications (on by default; works only over https).
+	PushEnabled bool
+	PushDir     string // where the server's push keys are kept
+	PushContact string // mailto: or https: contact the push services may use
+
 	// Postgres
 	DatabaseURL string
 
@@ -120,6 +125,9 @@ func Load() *Config {
 			Locked:         lockedLDAPFields(),
 		},
 		SettingsKey: getEnv("SETTINGS_KEY", ""),
+		PushEnabled: getEnvBool("PUSH_ENABLED", true),
+		PushDir:     getEnv("PUSH_KEY_DIR", "/data/keys"),
+		PushContact: getEnv("PUSH_CONTACT", ""),
 	}
 }
 
@@ -149,6 +157,9 @@ func (c *Config) Validate() error {
 		if err := c.LDAP.Validate(); err != nil {
 			return err
 		}
+	}
+	if c.PushContact != "" && !strings.HasPrefix(c.PushContact, "mailto:") && !strings.HasPrefix(c.PushContact, "https://") {
+		return fmt.Errorf("PUSH_CONTACT must start with mailto: or https://, got %q", c.PushContact)
 	}
 	return nil
 }
