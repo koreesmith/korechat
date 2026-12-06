@@ -272,8 +272,11 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
         if (cm) {
           sentCommands.push(line);
           if (cm[1].toUpperCase() === "CLONES" && /^CLONES\s*$/i.test(line)) {
-            send(`:irc.test NOTICE koree :*** Help on /clones ***`);
-            send(`:irc.test NOTICE koree :CLONES <min-num-of-sessions|nickname> [server]`);
+            // Help text as numerics, with formatting codes, a stray control character
+            // and indented examples.
+            for (const l of ["\x02*** Help on /clones ***\x02", "Gives you a list of clones.", "\x02Syntax:\x02", "CLONES <min-num-of-sessions|nickname> [server]\x04", "Examples:", " /clones 2", " \x034Lists local clones having two or more sessions\x03"]) {
+              send(`:irc.test 705 koree clones :${l}`);
+            }
           } else if (cm[1].toUpperCase() === "CLONES") {
             for (const n of ["AmethBot", "AmethRelay", "kasabot"]) send(`:irc.test NOTICE koree :139.94.6.85 (${n}!${n.toLowerCase()}@139.94.6.85)`);
             send(`:irc.test NOTICE koree :3 clones found`);

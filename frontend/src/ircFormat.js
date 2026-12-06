@@ -53,13 +53,18 @@ export function parseFormat(text) {
       const m = /^(\d{1,2})(?:,(\d{1,2}))?/.exec(text.slice(i + 1));
       if (m) { st = { ...st, fg: Number(m[1]), ...(m[2] !== undefined ? { bg: Number(m[2]) } : {}) }; i += m[0].length; }
       else { const { fg, bg, ...rest } = st; st = rest; } // a bare colour code ends colour
-    } else buf += c;
+    } else if (isStrayControl(c)) { /* shown as a box otherwise */ }
+    else buf += c;
   }
   flush();
   return out;
 }
 
-export const hasFormat = text => /[\x02\x03\x0F\x11\x16\x1D\x1E\x1F]/.test(text);
+// Control characters that mean nothing to us (everything below a space except
+// tab and line breaks, and delete). Left in, a browser draws them as boxes.
+const isStrayControl = c => { const n = c.charCodeAt(0); return (n < 32 && n !== 9 && n !== 10 && n !== 13) || n === 127; };
+
+export const hasFormat = text => /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(text);
 
 // CSS for a run's style.
 export function cssFor(style) {

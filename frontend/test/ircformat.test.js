@@ -44,3 +44,23 @@ test("colours: foreground, background, reset by a bare code", () => {
 test("digits after a colour code are not swallowed when there is no colour", () => {
   assert.deepEqual(parseFormat("a\x03 12").map(r => r.text), ["a", " 12"]);
 });
+
+test("stray control characters are dropped, not drawn as boxes", () => {
+  const text = (s) => parseFormat(s).map(r => r.text).join("");
+  assert.equal(text("a\x04b\x05c\x7Fd"), "abcd");
+  assert.equal(text("\x00\x01\x08ok"), "ok");
+  assert.equal(text("keeps\ttabs and\nnewlines"), "keeps\ttabs and\nnewlines");
+  assert.equal(text("x\x0By\x0Cz"), "xyz");
+});
+
+test("a line with only a stray control character still counts as needing cleaning", () => {
+  assert.equal(hasFormat("plain"), false);
+  assert.equal(hasFormat("a\x04b"), true);
+  assert.equal(hasFormat("tab\there\nnew line"), false);
+  assert.equal(hasFormat("\x02bold\x02"), true);
+});
+
+test("styles still work around stray characters", () => {
+  const runs = parseFormat("\x02Syntax:\x02 \x04CLONES");
+  assert.deepEqual(runs.map(r => [r.text, !!r.style.bold]), [["Syntax:", true], [" CLONES", false]]);
+});

@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useRef, useState } from "react";
 import { useTheme } from "../theme.jsx";
-import { fmtTime, nickColor, renderText } from "../helpers.jsx";
+import { fmtTime, nickColor, renderSystemText, renderText } from "../helpers.jsx";
 import { mentionsNick } from "../mentions.js";
 import { useMsgSize } from "../prefs.js";
 import { Avatar } from "./Avatar.jsx";
@@ -179,7 +179,7 @@ export function MsgRow({ msg, prev, myNick, onNickClick, onImgLoad, highlight, n
   useSaved(); // keeps the bookmark in step with the saved list
   if (msg.type==="system") return (
     <div data-mid={msg.id} style={{padding:"2px 16px 2px 58px",userSelect:"text",background:highlight?T.accentBg:"transparent"}}>
-      <span style={{fontSize:size-2,color:T.textDim,fontStyle:"italic",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",whiteSpace:"pre-line"}}>{msg.text}</span>
+      <span style={{fontSize:size-2,color:T.textDim,fontStyle:"italic",fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",whiteSpace:"pre-wrap"}}>{renderSystemText(msg.text)}</span>
       {msg.time&&<span style={{fontSize:size-4,color:T.textDim,marginLeft:6,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",verticalAlign:"top"}}>{fmtTime(msg.time)}</span>}
     </div>
   );
