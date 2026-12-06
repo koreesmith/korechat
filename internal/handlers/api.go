@@ -59,6 +59,8 @@ type API struct {
 	publicURL    string                          // https address of this site; empty: avatars are not published
 	republish    func(userID string, force bool) // tells the IRC connections to refresh the person's avatar
 	recheckKick  chan struct{}
+	moveMu       sync.Mutex
+	moveOffers   map[string]cachedMoveOffer // what the directory said about a local person, kept briefly
 	ldapEnv      config.LDAP    // the settings the environment gave at start
 	box          *secrets.Box   // seals the saved lookup password
 	passkeys     *passkeyState  // nil unless PUBLIC_URL is set up for passkeys

@@ -1,3 +1,4 @@
+import { DirectoryMoveAdmin } from "../components/DirectoryMoveAdmin.jsx";
 import { useEffect, useState } from "react";
 import { useTheme } from "../theme.jsx";
 import { AuthAPI } from "../api.js";
@@ -225,6 +226,7 @@ function DirectoryCard({ info, T, MONO, onChanged }) {
       </div>
       {!editing&&<button onClick={()=>setEditing(true)} style={{...MONO,marginTop:12,background:"transparent",border:`1px solid ${T.border}`,borderRadius:6,color:T.textDim,padding:"6px 12px",fontSize:12,cursor:"pointer"}}>Edit settings</button>}
       {editing&&<DirectorySettingsForm T={T} MONO={MONO} onDone={afterSave} onCancel={()=>setEditing(false)}/>}
+      <DirectoryMoveAdmin T={T} MONO={MONO}/>
       <div style={{marginTop:16,paddingTop:12,borderTop:`1px solid ${T.border}`}}>
         <div style={{fontSize:13,color:T.textDim,lineHeight:1.5}}>
           {info.recheck_seconds>0

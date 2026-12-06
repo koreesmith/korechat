@@ -6,6 +6,7 @@ import { LoginPage, SetupPage } from "./pages/AuthPages.jsx";
 import { KoreChat } from "./KoreChat.jsx";
 import { AdminPanel } from "./pages/AdminPanel.jsx";
 import { UpdateBanner } from "./components/UpdateBanner.jsx";
+import { MoveBanner } from "./components/DirectoryMove.jsx";
 
 // ─── Root App ─────────────────────────────────────────────────────────────────
 // Handles the top-level routing: setup → login → chat (+ admin panel)
@@ -101,6 +102,7 @@ export default function App() {
           </div>
         )}
         <UpdateBanner T={T}/>
+        <MoveBanner T={T} MONO={{fontFamily:"inherit"}} me={me}/>
       </div>
     </ThemeCtx.Provider>
   );
