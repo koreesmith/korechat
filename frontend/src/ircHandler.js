@@ -586,7 +586,7 @@ export function handleIrcLine(c, netId, raw) {
         }
         // All other 421s — show in status channel
         const text421 = params[params.length - 1] || "";
-        if (text421 && text421 !== me) { ensureChan(netId, STATUS_CHAN); sys(STATUS_CHAN, text421); }
+        if (text421 && text421 !== me) { ensureChan(netId, STATUS_CHAN); sys(STATUS_CHAN, numericText(params, me, "421")); }
         break;
       }
       case "ERROR":
@@ -600,7 +600,7 @@ export function handleIrcLine(c, netId, raw) {
           // Suppress uninteresting numerics; show everything else as plain text
           // (no [NNN] prefix — the number is IRC protocol noise, not useful to users).
           if (!["333","005","004","002","003","001","730","731","732","733"].includes(command)&&text&&text!==me) {
-            ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN, numericText(params, me));
+            ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN, numericText(params, me, command));
           }
         }
         break;

@@ -1,7 +1,7 @@
 import { STATUS_CHAN, isChanName } from "./state.js";
 import { CMDS } from "./commands.js";
 import { describeCaps } from "./capsReport.js";
-import { clonesProblem } from "./serverCommands.js";
+import { passThrough, clonesProblem } from "./serverCommands.js";
 
 export function handleSendText(c, text) {
   const { checkNick, activeNet, networksRef, myNickRef, connections, activeChanName, ensureChan, addSys, dispatch, reconnectNetwork, disconnectNetwork, loadChannelHistory } = c;
@@ -19,7 +19,8 @@ export function handleSendText(c, text) {
       if (netId) { ensureChan(netId, destChan); addSys(netId, destChan, t); }
     };
 
-    if (!text.startsWith("/")) {
+    // Sends plain text to the open channel or conversation.
+    const sendMessage = () => {
       if (!conn?.ready) { sys("Not connected. Type /connect to connect."); return; }
       if (!chan||chan===STATUS_CHAN) { sys("Join a channel first (/join #channel)."); return; }
       // A reply names the message it answers; it only applies in the window it was started in.
@@ -30,8 +31,9 @@ export function handleSendText(c, text) {
         type:"message", nick:me, text, time:new Date().toISOString(), id:Math.random().toString(36), replyTo
       }});
       if (replyTo) c.clearReply?.();
-      return;
-    }
+    };
+
+    if (!text.startsWith("/")) { sendMessage(); return; }
 
     const space=text.indexOf(" ");
     const cmd  =(space===-1?text:text.slice(0,space)).toLowerCase();
@@ -415,7 +417,16 @@ export function handleSendText(c, text) {
         }
         break;
 
-      default:
-        sys(`Unknown command: ${cmd}  (type /help)`);
+      default: {
+        // Not one of ours: it may be a command the server added, so let the
+        // server answer, unless it is really text or could do harm.
+        const r = passThrough(cmd, rest);
+        if (r.kind === "message") { sendMessage(); break; }
+        if (r.kind === "refuse") { sys(r.why); break; }
+        if (!conn?.ready) { sys("Not connected."); break; }
+        conn.send(r.line);
+        ensureChan(netId,STATUS_CHAN);
+        dispatch({ type:"SET_ACTIVE_CHAN", netId, chan:STATUS_CHAN });
+      }
     }
 }
