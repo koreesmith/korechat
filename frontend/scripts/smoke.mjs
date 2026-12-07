@@ -1968,6 +1968,15 @@ for (const on of [false, true]) {
         tl.scrollLeft = 0;
         return r;
       });
+      // a picture wider than the screen shrinks to fit the column, so none of it is cut off
+      await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="timeline"] img')].some(i => i.naturalWidth === 900), null, { timeout: 8000 });
+      const pic = await page.evaluate(() => {
+        const i = [...document.querySelectorAll('[data-testid="timeline"] img')].find(x => x.naturalWidth === 900);
+        const tl = document.querySelector('[data-testid="timeline"]').getBoundingClientRect(), b = i.getBoundingClientRect();
+        return { right: Math.round(b.right), edge: Math.round(tl.right), width: Math.round(b.width), height: Math.round(b.height) };
+      });
+      if (pic.right > pic.edge) errors.push("a wide picture is cut off at the screen edge: " + JSON.stringify(pic));
+      if (Math.abs(pic.width / pic.height - 900 / 240) > 0.1) errors.push("a wide picture was squashed: " + JSON.stringify(pic));
       const w = await wide();
       if (w.moved !== 0 || w.timeline > 0) errors.push("the timeline can be scrolled sideways: " + JSON.stringify(w));
       if (w.page > 0 || w.root > 0 || w.rootMoved !== 0) errors.push("the page can be scrolled sideways: " + JSON.stringify(w));
