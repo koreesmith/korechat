@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, passkeyCalls, moveCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, sentCommands, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, passkeyCalls, moveCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, sentCommands, sentLines, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -759,13 +759,63 @@ for (const on of [false, true]) {
 
     step = "toolbar";
     const input = page.getByPlaceholder(/Message #ameth/);
+    const B = "\u2062", I = "\u2063";
+    const value = () => input.inputValue();
+    const boldBtn = page.getByRole("button", { name: "Bold (Ctrl+B)" });
+    if (await page.getByRole("button", { name: "Code", exact: true }).count()) errors.push("the backtick Code button is still there");
+    // one toolbar, above the box, holds every button; only Send is at the end of the box
+    const rows = await page.evaluate(() => {
+      const tools = document.querySelector(".kc-tools").getBoundingClientRect();
+      const box = document.querySelector("textarea").getBoundingClientRect();
+      const names = [...document.querySelectorAll(".kc-tools button")].map(b => b.getAttribute("aria-label"));
+      const inBox = [...document.querySelectorAll(".kc-inputbar button")].filter(b => !b.closest(".kc-tools")).map(b => b.getAttribute("aria-label"));
+      return { above: tools.bottom <= box.top, names, inBox };
+    });
+    if (!rows.above) errors.push("the toolbar is not above the box");
+    for (const n of ["Bold (Ctrl+B)", "Italic (Ctrl+I)", "Strikethrough", "Emoji", "Upload photo", "Paste code block"]) if (!rows.names.includes(n)) errors.push("toolbar lacks " + n);
+    if (rows.inBox.some(n => n !== "Send message")) errors.push("buttons left in the box: " + rows.inBox.join(", "));
+
+    // a switch: press, type, press again, and nothing shows but the pressed look
+    await input.fill("");
+    await input.focus();
+    await boldBtn.click();
+    if ((await boldBtn.getAttribute("aria-pressed")) !== "true") errors.push("bold does not look on after pressing it");
+    await page.keyboard.type("loud");
+    await boldBtn.click();
+    if ((await boldBtn.getAttribute("aria-pressed")) !== "false") errors.push("bold does not look off after pressing it again");
+    await page.keyboard.type(" quiet");
+    if ((await value()) !== B + "loud" + B + " quiet") errors.push("typing with bold on gave: " + JSON.stringify(await value()));
+    if (/[*_~`]/.test(await value())) errors.push("visible markup in the box");
+
+    // a selection
     await input.fill("make this loud");
     await input.evaluate(el => { el.focus(); el.setSelectionRange(5, 9); });
-    await page.getByRole("button", { name: "Bold (Ctrl+B)" }).click();
-    if ((await input.inputValue()) !== "make *this* loud") errors.push("bold button gave: " + (await input.inputValue()));
-    await input.evaluate(el => { el.focus(); el.setSelectionRange(6, 10); });
-    await page.keyboard.press("Control+i");
-    if ((await input.inputValue()) !== "make *_this_* loud") errors.push("Ctrl+I gave: " + (await input.inputValue()));
+    await page.getByRole("button", { name: "Italic (Ctrl+I)" }).click();
+    if ((await value()) !== "make " + I + "this" + I + " loud") errors.push("italic on a selection gave: " + JSON.stringify(await value()));
+    await page.keyboard.press("Control+b");
+    if (!(await value()).includes(B)) errors.push("Ctrl+B did nothing");
+
+    // backspace passes over what cannot be seen
+    await input.fill("ab" + B);
+    await input.evaluate(el => { el.focus(); el.setSelectionRange(3, 3); });
+    await page.keyboard.press("Backspace");
+    if ((await value()) !== "a") errors.push("backspace over a hidden character gave: " + JSON.stringify(await value()));
+
+    // what is sent has the codes, not the hidden characters
+    sentLines.length = 0;
+    await input.fill("");
+    await input.focus();
+    await boldBtn.click();
+    await page.keyboard.type("hello");
+    await boldBtn.click();
+    await page.keyboard.type(" there");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    if (!sentLines.some(l => l === "\x02hello\x02 there")) errors.push("sent: " + JSON.stringify(sentLines));
+    await input.fill(B + I);
+    await input.press("Enter");
+    await page.waitForTimeout(200);
+    if (sentLines.length !== 1) errors.push("a line with only hidden characters was sent: " + JSON.stringify(sentLines));
   } catch (e) {
     errors.push(`formatting (${step}): ` + e.message.split("\n")[0]);
   }

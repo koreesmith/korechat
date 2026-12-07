@@ -69,6 +69,7 @@ export const recheckCalls = [];
 export const ldapSettingsCalls = [];
 export const backupCalls = [];
 export const pushCalls = [];
+export const sentLines = []; // the text of each chat message the page sent
 export const sentCommands = []; // CLONES and PLAINUSERS lines the page sent
 export const avatarShareCalls = [];
 export const passkeyCalls = []; // what the page sent about passkeys
@@ -335,6 +336,8 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
     const online = new Set(["alice", "bob", "chanserv", "nickserv", "betamax", "amethbot", "koree"]);
     ws.onMessage(raw => {
       for (const line of String(raw).split(/\r?\n/).filter(Boolean)) {
+        const pm = line.match(/^PRIVMSG \S+ :(.*)$/i);
+        if (pm) sentLines.push(pm[1]);
         // UnrealIRCd's clones and plainusers modules, as a real server answered:
         // one notice per clone ("IP (nick!user@host)") and a count, and a notice for plainusers.
         // A command some server module adds, and one nobody has.
