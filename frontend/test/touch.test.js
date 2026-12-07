@@ -1,15 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appHeight, swipeAction, swipeIgnored, wantsActionTap } from "../src/touch.js";
+import { keyboardInset, swipeAction, swipeIgnored, wantsActionTap } from "../src/touch.js";
 import { installAdvice } from "../src/install.js";
 
-test("the app is as tall as what is visible above the keyboard", () => {
-  assert.equal(appHeight(800, { height: 500, offsetTop: 0 }), 500);
-  assert.equal(appHeight(800, { height: 500, offsetTop: 120 }), 620);
-  assert.equal(appHeight(800, { height: 800, offsetTop: 0 }), 800);
-  assert.equal(appHeight(800, undefined), 800);
-  assert.equal(appHeight(800, { height: 0 }), 800);
-  assert.equal(appHeight(600, { height: 900, offsetTop: 0 }), 600, "never taller than the window");
+test("the keyboard inset is how much of the bottom of the screen is covered", () => {
+  assert.equal(keyboardInset(800, { height: 500, offsetTop: 0 }), 300);
+  assert.equal(keyboardInset(800, { height: 500, offsetTop: 120 }), 180, "the page may be scrolled up while the keyboard is open");
+  assert.equal(keyboardInset(800, { height: 800, offsetTop: 0 }), 0, "no keyboard");
+});
+
+test("the inset never depends on the window height being right, and never guesses", () => {
+  assert.equal(keyboardInset(800, undefined), 0);
+  assert.equal(keyboardInset(800, { height: 0 }), 0);
+  assert.equal(keyboardInset(800, { height: 760, offsetTop: 0 }), 0, "a collapsing browser bar is not a keyboard");
+  assert.equal(keyboardInset(600, { height: 900, offsetTop: 0 }), 0, "a visible area taller than the window is not a keyboard");
+  // an app whose reported window height is short of the real screen: the visible
+  // area is just as short, so nothing is taken off the bottom
+  assert.equal(keyboardInset(780, { height: 780, offsetTop: 0 }), 0);
 });
 
 const sw = (x0, y0, x1, y1, ms = 200) => [{ x: x0, y: y0, t: 0 }, { x: x1, y: y1, t: ms }];
