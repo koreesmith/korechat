@@ -12,11 +12,9 @@
     /* The app is pinned to the whole screen, so it fills it whatever the window
        height is reported to be (that figure is not always right in an installed
        iPhone app). --kc-kb is set by the app to how much an on-screen keyboard
-       covers, so the message box stays above it; --kc-gap stretches it to the real
-       bottom when an installed iPhone app reports a window shorter than the
-       screen by the status bar; the insets keep things clear
+       covers, so the message box stays above it; the insets keep things clear
        of notches and the home bar when installed. */
-    #root { position: fixed; top: 0; left: 0; right: 0; bottom: calc(var(--kc-kb, 0px) - var(--kc-gap, 0px));
+    #root { position: fixed; top: 0; left: 0; right: 0; bottom: var(--kc-kb, 0px);
       padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
     /* Nothing on a phone scrolls sideways. */
     @media (max-width: 768px) { #root { overflow-x: hidden; } .kc-header, .kc-inputbar { max-width: 100vw; } }
