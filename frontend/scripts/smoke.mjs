@@ -1856,6 +1856,10 @@ for (const on of [false, true]) {
       box = await probe();
       if (box.kb.trim() !== "344px") errors.push("the keyboard inset was not tracked: " + JSON.stringify(box.kb));
       if (box.bottom > 500 + 1) errors.push(`the message box is under the keyboard (${box.bottom} > 500)`);
+      const pad = () => page.evaluate(() => getComputedStyle(document.querySelector(".kc-inputbar")).paddingBottom);
+      if ((await pad()) !== "12px") errors.push("the box kept home bar space while the keyboard was up: " + await pad());
+      await page.evaluate(() => { document.documentElement.style.removeProperty("--kc-safe-b"); document.documentElement.style.setProperty("--kc-safe-b", "34px"); });
+      if ((await pad()) !== "46px") errors.push("the message box does not extend through the home bar space: " + await pad());
       await page.evaluate(() => { delete window.visualViewport.height; window.visualViewport.dispatchEvent(new Event("resize")); });
       await page.waitForTimeout(300);
       box = await probe();

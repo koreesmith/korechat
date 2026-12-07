@@ -31,6 +31,7 @@ test("the page is set up for phones: notches, keyboard, home screen", () => {
   assert.match(html, /apple-mobile-web-app-status-bar-style" content="black"/, "an installed iPhone app that draws under the status bar is sized short of the screen");
   assert.match(html, /apple-touch-icon/);
   assert.match(html, /--kc-kb/);
+  assert.match(html, /padding: env\(safe-area-inset-top\) env\(safe-area-inset-right\) 0 env\(safe-area-inset-left\)/, "the home bar space is left to the message box");
   assert.match(html, /#root \{ position: fixed/);
 });
 
