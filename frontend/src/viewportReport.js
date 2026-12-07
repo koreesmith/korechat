@@ -11,13 +11,13 @@ export function describeViewport(m) {
     `safe areas: top ${n(m.insetTop)}, bottom ${n(m.insetBottom)}, left ${n(m.insetLeft)}, right ${n(m.insetRight)}`,
     `app: ${rect(m.root)}`,
     `message box: ${rect(m.inputbar)}`,
-    `installed app: ${m.standalone ? "yes" : "no"}`,
+    `installed app: ${m.standalone ? "yes" : "no"}, stretched to the screen by ${n(m.gap || 0)}`,
   ];
 }
 
-export function measureViewport(win = window) {
+// The safe-area insets (notch, home bar) in pixels.
+export function safeInsets(win = window) {
   const doc = win.document;
-  const vv = win.visualViewport;
   const probe = doc.createElement("div");
   probe.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
   doc.body.appendChild(probe);
@@ -25,12 +25,24 @@ export function measureViewport(win = window) {
   const px = v => parseFloat(v) || 0;
   const insets = { insetTop: px(cs.paddingTop), insetRight: px(cs.paddingRight), insetBottom: px(cs.paddingBottom), insetLeft: px(cs.paddingLeft) };
   probe.remove();
+  return insets;
+}
+
+export function isStandalone(win = window) {
+  return !!(win.matchMedia && win.matchMedia("(display-mode: standalone)").matches) || win.navigator.standalone === true;
+}
+
+export function measureViewport(win = window) {
+  const doc = win.document;
+  const vv = win.visualViewport;
+  const insets = safeInsets(win);
   const r = sel => { const e = doc.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, height: b.height }; };
   return {
     innerWidth: win.innerWidth, innerHeight: win.innerHeight, screenWidth: win.screen && win.screen.width, screenHeight: win.screen && win.screen.height,
     dpr: win.devicePixelRatio, vvHeight: vv && vv.height, vvOffsetTop: vv && vv.offsetTop,
     kb: parseFloat(doc.documentElement.style.getPropertyValue("--kc-kb")) || 0,
     ...insets, root: r("#root"), inputbar: r(".kc-inputbar"),
-    standalone: !!(win.matchMedia && win.matchMedia("(display-mode: standalone)").matches) || win.navigator.standalone === true,
+    standalone: isStandalone(win),
+    gap: parseFloat(doc.documentElement.style.getPropertyValue("--kc-gap")) || 0,
   };
 }

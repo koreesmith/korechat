@@ -31,6 +31,7 @@ test("the page is set up for phones: notches, keyboard, home screen", () => {
   assert.match(html, /apple-touch-icon/);
   assert.match(html, /--kc-kb/);
   assert.match(html, /#root \{ position: fixed/);
+  assert.match(html, /--kc-gap/);
 });
 
 test("the page never unregisters the service worker, which would also drop push", () => {
