@@ -14,7 +14,7 @@ export function SavedPanel({ myNick, networks, onClose, onOpen }) {
         <span style={{...MONO,fontWeight:700,color:T.textBright}}>Saved</span>
         <button onClick={onClose} aria-label="Close saved" style={{background:"none",border:"none",color:T.textDim,fontSize:18,cursor:"pointer"}}>✕</button>
       </div>
-      <div style={{overflowY:"auto",flex:1}}>
+      <div className="kc-vscroll" style={{overflowY:"auto",flex:1}}>
         {items.length===0&&(
           <div style={{padding:16,color:T.textFaint,fontSize:14,lineHeight:1.5}}>
             Nothing saved yet. Use the bookmark or clock on a message to keep it or be reminded.

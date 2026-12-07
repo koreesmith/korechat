@@ -25,7 +25,7 @@ export function ThreadPanel({ netId, msgid, myNick, onClose, onJump }) {
         <button onClick={onClose} aria-label="Close thread"
           style={{background:"none",border:"none",color:T.textDim,fontSize:18,cursor:"pointer"}}>✕</button>
       </div>
-      <div style={{overflowY:"auto",flex:1,padding:"8px 0"}}>
+      <div className="kc-vscroll" style={{overflowY:"auto",flex:1,padding:"8px 0"}}>
         {list === null && <div style={{padding:16,color:T.textFaint,fontSize:14}}>Loading…</div>}
         {list && list.length === 0 && <div style={{padding:16,color:T.textFaint,fontSize:14}}>This message is not in the saved history.</div>}
         {list && list.map((e, i) => (

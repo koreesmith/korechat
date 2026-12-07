@@ -79,7 +79,7 @@ export function Sidebar(props) {
       </div>
 
       {/* Networks and their windows */}
-      <div style={{flex:1,overflowY:"auto",paddingTop:2}}>
+      <div className="kc-vscroll" style={{flex:1,overflowY:"auto",paddingTop:2}}>
         {networkOrder.length===0&&(
           <div style={{...MONO,padding:"20px 14px",fontSize:13,color:T.textFaint,textAlign:"center",lineHeight:1.8}}>
             No networks yet.<br/>Use Add network below<br/>to connect to IRC.
