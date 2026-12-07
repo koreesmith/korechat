@@ -102,7 +102,7 @@ func (f *fakeDir) Browse(context.Context) (*ldapauth.Browse, error) {
 	}
 	return &ldapauth.Browse{
 		Groups: []ldapauth.Group{{DN: "cn=irc,ou=Group,dc=x", Name: "irc", Members: 3}, {DN: "cn=ircadmin,ou=Group,dc=x", Name: "ircadmin", Members: 1}},
-		Fields: []string{"cn", "mail", "uid"}, SampleSize: 3,
+		Fields: []string{"cn", "mail", "uid"}, SampleSize: 3, GroupBase: "dc=x",
 	}, nil
 }
 

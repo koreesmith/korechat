@@ -387,7 +387,11 @@ function DirectorySettingsForm({ T, MONO, onDone, onCancel }) {
           {head(label, key)}
           {select(label, custom?"__custom":w.kind==="group"?"g:"+w.name:"",
             v=>{ if (v==="__custom") { setCustomOn({...customOn,[key]:true}); return; }
-              setCustomOn({...customOn,[key]:false}); setF({...f,[key]:v.startsWith("g:")?groupFilter(v.slice(2)):""}); },
+              // Groups are searched under "where groups are searched"; when that is empty the
+              // filter would look under the people, so fill it with where they were found.
+              const fillBase = v.startsWith("g:") && !f.group_base.trim() && !locked.group_base && choices.group_base;
+              setCustomOn({...customOn,[key]:false});
+              setF({...f,[key]:v.startsWith("g:")?groupFilter(v.slice(2)):"",...(fillBase?{group_base:choices.group_base}:{})}); },
             [["",noneLabel], ...groups.map(g=>["g:"+g.name, g.members===null?`Members of ${g.name}`:`Members of ${g.name} (${g.members})`]), ["__custom","A filter I write myself…"]], key)}
         </label>
         {custom&&field(key,`${label} (written by hand)`,"{username} and {dn} are available",{lockKey:key})}
@@ -412,7 +416,7 @@ function DirectorySettingsForm({ T, MONO, onDone, onCancel }) {
       <div style={{marginTop:12,display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
         <button type="button" onClick={()=>run("browse")} disabled={!!busy} style={{...MONO,background:"transparent",border:`1px solid ${T.border}`,borderRadius:6,color:T.textDim,padding:"7px 12px",fontSize:13,cursor:"pointer"}}>{busy==="browse"?"Reading the directory…":choices?"Read the directory again":"Choose from the directory"}</button>
         <span style={{fontSize:11,color:T.textFaint,flex:1,minWidth:200}}>{choices
-          ? `Found ${choices.groups.length} group${choices.groups.length===1?"":"s"} and ${choices.fields.length} field${choices.fields.length===1?"":"s"}${choices.sample_size?` (fields read from ${choices.sample_size} people)`:""}.${choices.truncated?" Only the first groups are listed; write a filter by hand for others.":""}`
+          ? `Found ${choices.groups.length} group${choices.groups.length===1?"":"s"} under ${choices.group_base||"the people"} and ${choices.fields.length} field${choices.fields.length===1?"":"s"}${choices.sample_size?` (fields read from ${choices.sample_size} people)`:""}.${choices.groups.length===0?" If your groups are somewhere else, fill in \"Where groups are searched\" and choose again.":""}${choices.truncated?" Only the first groups are listed; write a filter by hand for others.":""}`
           : "Fill in the server, where people are found and the lookup account first. The settings below then become lists."}</span>
       </div>
       {searchPick()}
