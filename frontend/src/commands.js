@@ -45,6 +45,7 @@ export const CMDS = {
   "/clones":      "List users sharing an address (needs the clones module):  /clones <min-sessions|nick> [server]   (/clones alone: the module's help)",
   "/plainusers":  "List users not on TLS (needs the plainusers module, operators):  /plainusers",
   "/caps":        "Show what the server offered and what is enabled on this network",
+  "/viewport":    "Show the screen sizes and safe areas the page sees (for diagnosing layout on a phone)",
   "/raw":         "Send raw IRC:  /raw <command>",
   "/quote":       "Send raw IRC:  /quote <command>",
   "/connect":     "Connect to active network",

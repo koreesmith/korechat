@@ -1,14 +1,15 @@
 import { useEffect } from "react";
-import { appHeight, swipeAction, swipeIgnored } from "./touch.js";
+import { keyboardInset, swipeAction, swipeIgnored } from "./touch.js";
 
-// Keeps the app as tall as what is visible, so the message box stays above an
-// on-screen keyboard. Sets --kc-vh on the page, which the page's css uses.
+// Keeps the message box above an on-screen keyboard: sets --kc-kb to how much of
+// the bottom of the screen the keyboard covers (0 when there is none), which the
+// page's css takes off the bottom of the app.
 export function useAppHeight() {
   useEffect(() => {
     const root = document.documentElement;
     const vv = window.visualViewport;
     const apply = () => {
-      root.style.setProperty("--kc-vh", appHeight(window.innerHeight, vv) + "px");
+      root.style.setProperty("--kc-kb", keyboardInset(window.innerHeight, vv) + "px");
       if (vv && vv.offsetTop > 0) window.scrollTo(0, 0); // iPhones scroll the page up when the keyboard opens
     };
     apply();
@@ -19,7 +20,7 @@ export function useAppHeight() {
       window.removeEventListener("resize", apply);
       vv?.removeEventListener("resize", apply);
       vv?.removeEventListener("scroll", apply);
-      root.style.removeProperty("--kc-vh");
+      root.style.removeProperty("--kc-kb");
     };
   }, []);
 }
