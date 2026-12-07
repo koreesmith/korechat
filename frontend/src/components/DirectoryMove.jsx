@@ -35,7 +35,6 @@ export function DirectoryMove({ T, MONO, onClose }) {
       </div>
       <ul style={{ fontSize: 12, color: T.textFaint, lineHeight: 1.6, margin: "6px 0 0", paddingLeft: 18 }}>
         <li>You are signed out everywhere and sign in again with your directory password.</li>
-        {offer.passkeys > 0 && <li>Your {offer.passkeys === 1 ? "passkey is" : `${offer.passkeys} passkeys are`} removed: directory accounts cannot use passkeys.</li>}
         {offer.role_changes && <li>Your role becomes {offer.role_after}, as the directory says.</li>}
         {offer.last_local_admin && <li style={{ color: T.amber }}>This is the last local administrator account. If the directory is down you will not be able to sign in. Consider keeping a local admin.</li>}
         <li>This cannot be undone from here.</li>

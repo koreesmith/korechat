@@ -2241,14 +2241,14 @@ for (const on of [false, true]) {
     await page.getByRole("button", { name: "Password", exact: true }).click();
     return page.getByTestId("directory-move");
   };
-  const offer = { available: true, role_changes: true, role_after: "user", passkeys: 2, last_local_admin: true };
+  const offer = { available: true, role_changes: true, role_after: "user", last_local_admin: true };
   try {
     step = "the offer bar and window";
     let page = await open(offer);
     await page.getByTestId("move-banner").getByText("Your account also exists in the directory.").waitFor({ timeout: 8000 });
     await page.getByRole("button", { name: "Move it" }).click();
     const win = page.getByRole("dialog", { name: "Move to your directory account" });
-    await win.getByText("2 passkeys are removed").waitFor({ timeout: 3000 });
+    if (await win.getByText(/passkey/i).count()) errors.push("the move window talks about passkeys, which are kept");
     await win.getByText("Your role becomes user").waitFor({ timeout: 2000 });
     await win.getByText(/last local administrator/).waitFor({ timeout: 2000 });
     const doIt = win.getByRole("button", { name: "Move my account" });
@@ -2372,11 +2372,13 @@ for (const on of [false, true]) {
       },
     } });
   };
-  const open = async (passkeys, { supported = true, authed = true, viewport = { width: 1280, height: 900 } } = {}) => {
+  const open = async (passkeys, { supported = true, authed = true, viewport = { width: 1280, height: 900 }, asDirectory = false } = {}) => {
     const page = await browser.newPage({ viewport });
     page.on("pageerror", e => errors.push(String(e)));
     await page.addInitScript(fakeDevice, { supported });
     await installFixture(page, { passkeys, authed });
+    if (asDirectory) await page.route("**/api/v1/auth/me", route => route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ id: "u2", username: "carol", display_name: "Carol Jones", role: "user", theme: "dark", auth_source: "ldap" }) }));
     passkeyCalls.length = 0;
     await page.goto(base);
     return page;
@@ -2438,8 +2440,31 @@ for (const on of [false, true]) {
     if (passkeyCalls.filter(c => c.what === "register-finish").length !== before) errors.push("a cancelled prompt still sent an answer");
     await page.close();
 
+    step = "a directory account adds a passkey";
+    {
+      const dstate = { available: true, allowed: true, directory: true, max: 20, list: [], beginError: "that password is not right" };
+      const dpage = await open(dstate, { asDirectory: true });
+      await dpage.getByTitle("Settings, admin, sign out").click({ timeout: 8000 });
+      await dpage.getByText("Settings", { exact: true }).click();
+      await dpage.getByRole("button", { name: "Password", exact: true }).click();
+      await dpage.getByTestId("directory-password").waitFor({ timeout: 5000 });
+      const dcard = dpage.getByTestId("passkeys");
+      await dcard.waitFor({ timeout: 5000 });
+      if (await dpage.getByText("Current Password").count()) errors.push("a password form is shown to a directory person");
+      await dcard.getByText("Your directory password keeps working.").waitFor({ timeout: 3000 });
+      await dcard.getByRole("button", { name: "Add a passkey" }).click();
+      await dcard.getByText("Your directory password, to confirm it is you").waitFor({ timeout: 3000 });
+      await dcard.getByPlaceholder("Work laptop").fill("Carol phone");
+      await dcard.locator('input[type="password"]').fill("directory-pass");
+      delete dstate.beginError;
+      await dcard.getByRole("button", { name: "Continue" }).click();
+      await dcard.getByText("Carol phone").waitFor({ timeout: 5000 });
+      if (!passkeyCalls.some(c => c.what === "register-begin" && c.body.password === "directory-pass")) errors.push("the directory password was not sent");
+      await dpage.close();
+    }
+
     step = "directory account and unavailable";
-    for (const [label, st] of [["directory", { available: true, allowed: false, max: 20, list: [] }], ["off", { available: false, allowed: true, max: 20, list: [] }]]) {
+    for (const [label, st] of [["a directory account while the directory is off", { available: true, allowed: false, max: 20, list: [] }], ["off", { available: false, allowed: true, max: 20, list: [] }]]) {
       page = await open(st);
       await page.getByTitle("Settings, admin, sign out").click({ timeout: 8000 });
       await page.getByText("Settings", { exact: true }).click();

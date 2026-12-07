@@ -37,7 +37,6 @@ type moveOffer struct {
 	Reason         string `json:"reason,omitempty"`     // why not: off, already, not_found, not_allowed, unavailable
 	RoleAfter      string `json:"role_after,omitempty"` // the role the account would have afterwards
 	RoleChanges    bool   `json:"role_changes"`
-	Passkeys       int    `json:"passkeys"` // passkeys that would be removed
 	LastLocalAdmin bool   `json:"last_local_admin"`
 }
 
@@ -105,9 +104,6 @@ func (a *API) MoveOffer(w http.ResponseWriter, r *http.Request) {
 	case "found":
 		offer.Available, offer.Reason = true, ""
 		offer.RoleAfter, offer.RoleChanges = string(chk.RoleAfter), chk.RoleAfter != u.Role
-		if pks, err := a.store.UserPasskeys(u.ID); err == nil {
-			offer.Passkeys = len(pks)
-		}
 		if u.Role == users.RoleAdmin {
 			if n, err := a.store.LocalAdminCount(); err == nil && n <= 1 {
 				offer.LastLocalAdmin = true
