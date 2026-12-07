@@ -65,6 +65,7 @@ func newSettingsFixture(t *testing.T, env config.LDAP, key string) *settingsFixt
 			r.Put("/s", f.a.AdminLDAPSave)
 			r.Delete("/s", f.a.AdminLDAPReset)
 			r.Post("/s/test", f.a.AdminLDAPTestSettings)
+			r.Post("/s/browse", f.a.AdminLDAPBrowse)
 		})
 	})
 	f.router = r
@@ -89,7 +90,7 @@ func (f *settingsFixture) do(method, path string, body interface{}, as *users.Us
 
 func TestOnlyAdminsMaySeeOrChangeTheSettings(t *testing.T) {
 	f := newSettingsFixture(t, config.LDAP{}, settingsKeyHex)
-	for _, c := range []struct{ method, path string }{{"GET", "/s"}, {"PUT", "/s"}, {"DELETE", "/s"}, {"POST", "/s/test"}} {
+	for _, c := range []struct{ method, path string }{{"GET", "/s"}, {"PUT", "/s"}, {"DELETE", "/s"}, {"POST", "/s/test"}, {"POST", "/s/browse"}} {
 		if code, _, _ := f.do(c.method, c.path, map[string]string{"url": "ldaps://x"}, f.user); code != 403 {
 			t.Errorf("%s %s as an ordinary person = %d, want 403", c.method, c.path, code)
 		}
@@ -337,5 +338,36 @@ func TestAPasswordThatCannotBeOpenedDoesNotBreakStart(t *testing.T) {
 	nobox, _ := secrets.New("")
 	if err := none.SetLDAPSettings(config.LDAP{UserFilter: "(uid={username})", UsernameAttr: "uid", DisplayAttr: "cn", StartTLS: true}, nobox); err != nil {
 		t.Fatalf("start without a key failed: %v", err)
+	}
+}
+
+func TestBrowsingListsGroupsAndFieldsWithoutSavingAnything(t *testing.T) {
+	f := newSettingsFixture(t, config.LDAP{}, settingsKeyHex)
+	body := map[string]interface{}{"url": "ldaps://ldap.example.org", "user_base": "ou=people,dc=x", "bind_dn": "cn=r", "bind_password": "try-pw"}
+	code, res, raw := f.do("POST", "/s/browse", body, f.admin)
+	if code != 200 {
+		t.Fatalf("browse = %d %s", code, raw)
+	}
+	groups, _ := res["groups"].([]interface{})
+	fields, _ := res["fields"].([]interface{})
+	if len(groups) != 2 || len(fields) != 3 || groups[0].(map[string]interface{})["name"] != "irc" {
+		t.Errorf("browse gave %s", raw)
+	}
+	if got := f.made[len(f.made)-1]; got.BindPassword != "try-pw" {
+		t.Errorf("browsing did not use the proposed settings: %+v", got)
+	}
+	if f.a.DirectoryEnabled() {
+		t.Error("browsing switched the directory on")
+	}
+	for _, k := range []string{settingLDAP, settingLDAPPass} {
+		if _, ok, _ := f.a.store.GetSetting(k); ok {
+			t.Errorf("browsing saved %s", k)
+		}
+	}
+	if code, _, _ := f.do("POST", "/s/browse", map[string]interface{}{}, f.admin); code != 400 {
+		t.Errorf("browsing with no address = %d, want 400", code)
+	}
+	if code, _, _ := f.do("POST", "/s/browse", map[string]interface{}{"url": "ldap://x", "user_base": "ou=p", "starttls": false}, f.admin); code != 400 {
+		t.Errorf("browsing settings that cannot work = %d, want 400", code)
 	}
 }

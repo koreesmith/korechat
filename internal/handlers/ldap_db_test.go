@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -95,6 +96,15 @@ func (f *fakeDir) Test(_ context.Context, name string) *ldapauth.TestResult {
 	return r
 }
 func (f *fakeDir) Describe() ldapauth.Info { return ldapauth.Info{Enabled: true, URL: "ldaps://fake"} }
+func (f *fakeDir) Browse(context.Context) (*ldapauth.Browse, error) {
+	if f.down {
+		return nil, errors.New("could not connect: refused")
+	}
+	return &ldapauth.Browse{
+		Groups: []ldapauth.Group{{DN: "cn=irc,ou=Group,dc=x", Name: "irc", Members: 3}, {DN: "cn=ircadmin,ou=Group,dc=x", Name: "ircadmin", Members: 1}},
+		Fields: []string{"cn", "mail", "uid"}, SampleSize: 3,
+	}, nil
+}
 
 func TestDirectorySignIn(t *testing.T) {
 	db := testdb.New(t)

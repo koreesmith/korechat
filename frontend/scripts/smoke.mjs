@@ -1444,6 +1444,38 @@ for (const on of [false, true]) {
     const put2 = ldapSettingsCalls.filter(c => c.method === "PUT")[1];
     if (!put2 || put2.body.bind_password !== "new-secret" || put2.body.recheck_seconds !== 1800) errors.push("a typed password or interval was not sent: " + JSON.stringify(put2));
 
+    step = "choose from the directory";
+    ldapSettingsCalls.length = 0;
+    await card.getByRole("button", { name: "Edit settings" }).click();
+    const pick = admin.getByTestId("directory-form");
+    await pick.waitFor({ timeout: 4000 });
+    if (await pick.locator("select").count()) errors.push("lists are shown before the directory was read");
+    await pick.getByLabel("People are found in").fill("ou=broken");
+    await pick.getByRole("button", { name: "Choose from the directory" }).click();
+    await pick.getByTestId("directory-form-message").getByText(/could not connect/).waitFor({ timeout: 4000 });
+    if (await pick.locator("select").count()) errors.push("a failed read still turned the fields into lists");
+    await pick.getByLabel("People are found in").fill("ou=staff,dc=example,dc=org");
+    await pick.getByRole("button", { name: "Choose from the directory" }).click();
+    await pick.getByText(/Found 2 groups and 5 fields/).waitFor({ timeout: 4000 });
+    const browsed = ldapSettingsCalls.filter(c => c.method === "BROWSE").at(-1);
+    if (!browsed || browsed.body.user_base !== "ou=staff,dc=example,dc=org") errors.push("reading the directory did not send the edited settings");
+    if (ldapSettingsCalls.some(c => c.method === "PUT")) errors.push("reading the directory saved the settings");
+    if (!(await pick.getByLabel("Search filter", { exact: true }).isDisabled())) errors.push("a locked search filter became editable");
+    // a filter written by hand before is kept and shown as one
+    if ((await pick.getByLabel("Who is an admin", { exact: true }).inputValue()) !== "__custom") errors.push("a hand-written admin filter is not shown as custom");
+    if ((await pick.getByLabel("Who is an admin (written by hand)").inputValue()) !== "(memberOf=cn=admins,dc=example,dc=org)") errors.push("the hand-written admin filter was changed");
+    // pick a group, and the right filter is made
+    await pick.getByLabel("Who may sign in", { exact: true }).selectOption("g:irc");
+    if (await pick.getByLabel("Who may sign in (written by hand)").count()) errors.push("a filter box shows for a picked group");
+    if (!(await pick.getByLabel("Who may sign in", { exact: true }).locator("option", { hasText: "Members of irc (14)" }).count())) errors.push("groups are not listed with their size");
+    await pick.getByLabel("Display name field", { exact: true }).selectOption("mail");
+    await pick.getByRole("button", { name: "Save", exact: true }).click();
+    await admin.waitForFunction(() => !document.querySelector('[data-testid="directory-form"]'), null, { timeout: 4000 });
+    const picked = ldapSettingsCalls.find(c => c.method === "PUT");
+    if (!picked || picked.body.allow_filter !== "(&(cn=irc)(|(member={dn})(uniqueMember={dn})(memberUid={username})))") errors.push("picking a group made: " + JSON.stringify(picked && picked.body.allow_filter));
+    if (picked && picked.body.admin_filter !== "(memberOf=cn=admins,dc=example,dc=org)") errors.push("the admin filter changed: " + JSON.stringify(picked.body.admin_filter));
+    if (picked && picked.body.display_attr !== "mail") errors.push("the display field was not sent: " + JSON.stringify(picked.body.display_attr));
+
     await card.getByRole("button", { name: "Edit settings" }).click();
     admin.once("dialog", d => d.accept());
     await admin.getByTestId("directory-form").getByRole("button", { name: "Remove saved settings" }).click();
