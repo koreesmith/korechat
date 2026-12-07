@@ -1856,6 +1856,11 @@ for (const on of [false, true]) {
       box = await probe();
       if (box.kb.trim() !== "344px") errors.push("the keyboard inset was not tracked: " + JSON.stringify(box.kb));
       if (box.bottom > 500 + 1) errors.push(`the message box is under the keyboard (${box.bottom} > 500)`);
+      // a window reported shorter than the screen: the app is stretched down by the gap
+      await page.evaluate(() => { document.documentElement.style.setProperty("--kc-gap", "62px"); });
+      const stretched = await page.evaluate(() => Math.round(document.querySelector("#root").getBoundingClientRect().bottom - innerHeight));
+      if (stretched !== 62 - 344) errors.push(`the app was not stretched by the gap: ${stretched}`);
+      await page.evaluate(() => { document.documentElement.style.setProperty("--kc-gap", "0px"); });
       await page.evaluate(() => { delete window.visualViewport.height; window.visualViewport.dispatchEvent(new Event("resize")); });
       await page.waitForTimeout(300);
       box = await probe();

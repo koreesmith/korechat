@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keyboardInset, swipeAction, swipeIgnored, wantsActionTap } from "../src/touch.js";
+import { keyboardInset, standaloneGap, swipeAction, swipeIgnored, wantsActionTap } from "../src/touch.js";
 import { installAdvice } from "../src/install.js";
 
 test("the keyboard inset is how much of the bottom of the screen is covered", () => {
@@ -17,6 +17,17 @@ test("the inset never depends on the window height being right, and never guesse
   // an app whose reported window height is short of the real screen: the visible
   // area is just as short, so nothing is taken off the bottom
   assert.equal(keyboardInset(780, { height: 780, offsetTop: 0 }), 0);
+});
+
+test("an installed iPhone app short by the status bar is stretched, nothing else is", () => {
+  const phone = { standalone: true, innerWidth: 440, innerHeight: 894, screenHeight: 956, insetTop: 62 };
+  assert.equal(standaloneGap(phone), 62, "the numbers reported by a real phone");
+  assert.equal(standaloneGap({ ...phone, standalone: false }), 0, "a browser tab is never stretched");
+  assert.equal(standaloneGap({ ...phone, innerWidth: 956, innerHeight: 440 }), 0, "landscape");
+  assert.equal(standaloneGap({ ...phone, innerHeight: 956 }), 0, "nothing is missing");
+  assert.equal(standaloneGap({ ...phone, innerHeight: 800 }), 0, "a shortfall bigger than the status bar is not ours to fill");
+  assert.equal(standaloneGap({ ...phone, insetTop: 0 }), 0, "no status bar inset, no stretch");
+  assert.equal(standaloneGap({ ...phone, innerHeight: 960 }), 0, "taller than the screen");
 });
 
 const sw = (x0, y0, x1, y1, ms = 200) => [{ x: x0, y: y0, t: 0 }, { x: x1, y: y1, t: ms }];

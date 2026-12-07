@@ -1,15 +1,20 @@
 import { useEffect } from "react";
-import { keyboardInset, swipeAction, swipeIgnored } from "./touch.js";
+import { isStandalone, safeInsets } from "./viewportReport.js";
+import { keyboardInset, standaloneGap, swipeAction, swipeIgnored } from "./touch.js";
 
 // Keeps the message box above an on-screen keyboard: sets --kc-kb to how much of
 // the bottom of the screen the keyboard covers (0 when there is none), which the
-// page's css takes off the bottom of the app.
+// page's css takes off the bottom of the app. --kc-gap is how far an installed
+// iPhone app's window falls short of the screen, which the css adds back.
 export function useAppHeight() {
   useEffect(() => {
     const root = document.documentElement;
     const vv = window.visualViewport;
     const apply = () => {
       root.style.setProperty("--kc-kb", keyboardInset(window.innerHeight, vv) + "px");
+      const gap = standaloneGap({ standalone: isStandalone(), innerWidth: window.innerWidth, innerHeight: window.innerHeight,
+        screenHeight: window.screen && window.screen.height, insetTop: safeInsets().insetTop });
+      root.style.setProperty("--kc-gap", gap + "px");
       if (vv && vv.offsetTop > 0) window.scrollTo(0, 0); // iPhones scroll the page up when the keyboard opens
     };
     apply();
@@ -21,6 +26,7 @@ export function useAppHeight() {
       vv?.removeEventListener("resize", apply);
       vv?.removeEventListener("scroll", apply);
       root.style.removeProperty("--kc-kb");
+      root.style.removeProperty("--kc-gap");
     };
   }, []);
 }
