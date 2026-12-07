@@ -9,7 +9,10 @@ export function useAppHeight() {
     const root = document.documentElement;
     const vv = window.visualViewport;
     const apply = () => {
-      root.style.setProperty("--kc-kb", keyboardInset(window.innerHeight, vv) + "px");
+      const kb = keyboardInset(window.innerHeight, vv);
+      root.style.setProperty("--kc-kb", kb + "px");
+      if (kb > 0) root.style.setProperty("--kc-safe-b", "0px"); // the keyboard covers the home bar
+      else root.style.removeProperty("--kc-safe-b");
       if (vv && vv.offsetTop > 0) window.scrollTo(0, 0); // iPhones scroll the page up when the keyboard opens
     };
     apply();
@@ -21,6 +24,7 @@ export function useAppHeight() {
       vv?.removeEventListener("resize", apply);
       vv?.removeEventListener("scroll", apply);
       root.style.removeProperty("--kc-kb");
+      root.style.removeProperty("--kc-safe-b");
     };
   }, []);
 }
