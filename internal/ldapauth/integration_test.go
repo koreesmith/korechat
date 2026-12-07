@@ -260,3 +260,15 @@ func TestRealDirectoryBrowseAndPickedGroupFilter(t *testing.T) {
 		}
 	}
 }
+
+// With no group base set, groups are found beside the people, not only under them.
+func TestRealDirectoryBrowseFindsGroupsOutsideThePeopleBranch(t *testing.T) {
+	c := realDir(t, nil) // user base ou=people,dc=example,dc=org; groups are under ou=groups
+	b, err := c.Browse(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.GroupBase != "dc=example,dc=org" || len(b.Groups) != 2 {
+		t.Errorf("group base %q, groups %+v", b.GroupBase, b.Groups)
+	}
+}

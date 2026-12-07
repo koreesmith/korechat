@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
+	"github.com/koree/korechat/internal/config"
 )
 
 func TestGroupOfCountsEveryKindOfMember(t *testing.T) {
@@ -39,5 +41,27 @@ func TestFieldNamesAreSortedAndLeaveOutSecrets(t *testing.T) {
 func TestSampleFilterLooksForAnyone(t *testing.T) {
 	if got := sampleFilter("(&(objectClass=person)(uid={username}))"); got != "(&(objectClass=person)(uid=*))" {
 		t.Errorf("got %s", got)
+	}
+}
+
+func TestGroupsAreLookedForBesidePeopleWhenNoGroupBaseIsSet(t *testing.T) {
+	for base, want := range map[string]string{
+		"ou=People,dc=ameth,dc=org":    "dc=ameth,dc=org",
+		"ou=people, DC=example,dc=org": "DC=example,dc=org",
+		"cn=Users,dc=corp,dc=example":  "dc=corp,dc=example",
+		"dc=example,dc=org":            "dc=example,dc=org",
+		"o=Acme,c=US":                  "o=Acme,c=US",
+	} {
+		if got := suffixOf(base); got != want {
+			t.Errorf("suffixOf(%q) = %q, want %q", base, got, want)
+		}
+	}
+	c := &Client{cfg: config.LDAP{UserBase: "ou=People,dc=ameth,dc=org"}}
+	if got := c.browseBase(); got != "dc=ameth,dc=org" {
+		t.Errorf("no group base: %q", got)
+	}
+	c.cfg.GroupBase = "ou=Group,dc=ameth,dc=org"
+	if got := c.browseBase(); got != "ou=Group,dc=ameth,dc=org" {
+		t.Errorf("a set group base is used as it is: %q", got)
 	}
 }

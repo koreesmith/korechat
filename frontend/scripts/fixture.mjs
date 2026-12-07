@@ -200,7 +200,7 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
       ldapSettingsCalls.push({ method: "BROWSE", body: b });
       if (b.user_base === "ou=broken") return json({ error: "could not connect: connection refused" }, 502);
       return json({ groups: [{ dn: "cn=admins,ou=groups,dc=example,dc=org", name: "admins", members: 2 }, { dn: "cn=irc,ou=groups,dc=example,dc=org", name: "irc", members: 14 }],
-        fields: ["cn", "displayName", "mail", "sAMAccountName", "uid"], sample_size: 14 });
+        fields: ["cn", "displayName", "mail", "sAMAccountName", "uid"], sample_size: 14, group_base: "dc=example,dc=org" });
     }
     if (path === "/admin/ldap/settings/test") {
       const b = route.request().postDataJSON();

@@ -1456,7 +1456,7 @@ for (const on of [false, true]) {
     if (await pick.locator("select").count()) errors.push("a failed read still turned the fields into lists");
     await pick.getByLabel("People are found in").fill("ou=staff,dc=example,dc=org");
     await pick.getByRole("button", { name: "Choose from the directory" }).click();
-    await pick.getByText(/Found 2 groups and 5 fields/).waitFor({ timeout: 4000 });
+    await pick.getByText(/Found 2 groups under dc=example,dc=org and 5 fields/).waitFor({ timeout: 4000 });
     const browsed = ldapSettingsCalls.filter(c => c.method === "BROWSE").at(-1);
     if (!browsed || browsed.body.user_base !== "ou=staff,dc=example,dc=org") errors.push("reading the directory did not send the edited settings");
     if (ldapSettingsCalls.some(c => c.method === "PUT")) errors.push("reading the directory saved the settings");
@@ -1474,6 +1474,7 @@ for (const on of [false, true]) {
     const picked = ldapSettingsCalls.find(c => c.method === "PUT");
     if (!picked || picked.body.allow_filter !== "(&(cn=irc)(|(member={dn})(uniqueMember={dn})(memberUid={username})))") errors.push("picking a group made: " + JSON.stringify(picked && picked.body.allow_filter));
     if (picked && picked.body.admin_filter !== "(memberOf=cn=admins,dc=example,dc=org)") errors.push("the admin filter changed: " + JSON.stringify(picked.body.admin_filter));
+    if (picked && picked.body.group_base !== "dc=example,dc=org") errors.push("picking a group did not fill in where groups are searched: " + JSON.stringify(picked.body.group_base));
     if (picked && picked.body.display_attr !== "mail") errors.push("the display field was not sent: " + JSON.stringify(picked.body.display_attr));
 
     await card.getByRole("button", { name: "Edit settings" }).click();

@@ -22,6 +22,7 @@ type Group struct {
 type Browse struct {
 	Groups     []Group  `json:"groups"`
 	Fields     []string `json:"fields"`
+	GroupBase  string   `json:"group_base"`          // where the groups were looked for
 	Truncated  bool     `json:"truncated,omitempty"` // there were more groups than are listed
 	SampleSize int      `json:"sample_size"`         // how many people the field names were read from
 }
@@ -72,6 +73,33 @@ func sampleFilter(template string) string {
 	return strings.NewReplacer("{username}", "*", "{dn}", "*").Replace(template)
 }
 
+// suffixOf is the top of the directory a base belongs to: from its first
+// domain component (dc=...) on. Groups are usually kept beside the people
+// (ou=Group next to ou=People), not under them, so this is where to look when
+// no group base is set. A base with no domain component is returned as it is.
+func suffixOf(base string) string {
+	parts := strings.Split(base, ",")
+	for i, p := range parts {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(p)), "dc=") {
+			rest := parts[i:]
+			for j := range rest {
+				rest[j] = strings.TrimSpace(rest[j])
+			}
+			return strings.Join(rest, ",")
+		}
+	}
+	return base
+}
+
+// browseBase is where groups are looked for when listing them: the group base
+// when one is set, otherwise the top of the directory.
+func (c *Client) browseBase() string {
+	if c.cfg.GroupBase != "" {
+		return c.cfg.GroupBase
+	}
+	return suffixOf(c.cfg.UserBase)
+}
+
 // Browse lists the groups and the field names so the settings can be picked
 // from lists instead of typed. It only reads.
 func (c *Client) Browse(ctx context.Context) (*Browse, error) {
@@ -83,14 +111,14 @@ func (c *Client) Browse(ctx context.Context) (*Browse, error) {
 	if err := c.serviceBind(conn); err != nil {
 		return nil, fmt.Errorf("the lookup account could not sign in: %v", err)
 	}
-	out := &Browse{Groups: []Group{}, Fields: []string{}}
+	out := &Browse{Groups: []Group{}, Fields: []string{}, GroupBase: c.browseBase()}
 
-	res, err := conn.Search(ldap.NewSearchRequest(c.groupBase(), ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
+	res, err := conn.Search(ldap.NewSearchRequest(out.GroupBase, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
 		maxGroups, 10, false, groupFilter, []string{"cn", "member", "uniqueMember", "memberUid"}, nil))
 	if err != nil {
 		var le *ldap.Error
 		if !errors.As(err, &le) || le.ResultCode != ldap.LDAPResultSizeLimitExceeded {
-			return nil, fmt.Errorf("could not list the groups under %s: %v", c.groupBase(), err)
+			return nil, fmt.Errorf("could not list the groups under %s: %v", out.GroupBase, err)
 		}
 		out.Truncated = true
 	}
