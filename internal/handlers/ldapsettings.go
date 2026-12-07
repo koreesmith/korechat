@@ -285,6 +285,42 @@ func (a *API) AdminLDAPTestSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d.Test(ctx, strings.TrimSpace(b.Username)))
 }
 
+// AdminLDAPBrowse POST /api/v1/admin/ldap/settings/browse
+// Lists the groups and the field names of the directory the settings in the
+// body point at, so they can be chosen from lists. Nothing is saved or changed.
+func (a *API) AdminLDAPBrowse(w http.ResponseWriter, r *http.Request) {
+	b, ok := decodeSettings(w, r)
+	if !ok {
+		return
+	}
+	cand, _, _, err := a.candidate(b)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not read the current settings")
+		return
+	}
+	if !cand.Enabled() {
+		writeErr(w, http.StatusBadRequest, "enter a server address first")
+		return
+	}
+	if err := cand.Validate(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	d, err := ldapMaker(cand)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	out, err := d.Browse(ctx)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // AdminLDAPReset DELETE /api/v1/admin/ldap/settings
 // Forgets everything saved from the admin panel, leaving the environment.
 func (a *API) AdminLDAPReset(w http.ResponseWriter, r *http.Request) {

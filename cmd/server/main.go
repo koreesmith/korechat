@@ -320,6 +320,7 @@ func main() {
 			r.Put("/api/v1/admin/ldap/settings", api.AdminLDAPSave)
 			r.Delete("/api/v1/admin/ldap/settings", api.AdminLDAPReset)
 			r.Post("/api/v1/admin/ldap/settings/test", api.AdminLDAPTestSettings)
+			r.Post("/api/v1/admin/ldap/settings/browse", api.AdminLDAPBrowse)
 		})
 	})
 
