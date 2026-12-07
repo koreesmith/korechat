@@ -156,8 +156,8 @@ func TestMovingMyAccountKeepsEverythingAndNeedsBothPasswords(t *testing.T) {
 		if !got.FromDirectory() || got.PasswordHash != "" || got.CheckPassword(localPW) || got.DisplayName != "Koree Smith" || got.Role != users.RoleUser {
 			t.Errorf("after the move: %+v", got)
 		}
-		if pks, _ := f.db.UserPasskeys(koree.ID); len(pks) != 0 {
-			t.Errorf("%d passkeys left on a directory account", len(pks))
+		if pks, _ := f.db.UserPasskeys(koree.ID); len(pks) != 1 {
+			t.Errorf("%d passkeys after the move, want the one kept", len(pks))
 		}
 		if nets, _ := f.db.ListNetworks(koree.ID); len(nets) != 1 || nets[0].Name != "Libera koree" {
 			t.Errorf("networks after the move: %+v", nets)
@@ -260,7 +260,7 @@ func TestMoveOffer(t *testing.T) {
 		}
 		return body
 	}
-	if o := offer(ann); o["available"] != true || o["role_after"] != "admin" || o["role_changes"] != true || o["passkeys"] != float64(1) {
+	if o := offer(ann); o["available"] != true || o["role_after"] != "admin" || o["role_changes"] != true {
 		t.Errorf("ann: %v", o)
 	}
 	if o := offer(ben); o["available"] != false || o["reason"] != "not_found" {
@@ -408,8 +408,8 @@ func TestAdminMovesTheChosenOnesAndSkipsTheRest(t *testing.T) {
 	if got, _ := f.db.GetUserByID(ann.ID); !got.FromDirectory() || got.PasswordHash != "" {
 		t.Errorf("ann after the move: %+v", got)
 	}
-	if pks, _ := f.db.UserPasskeys(ann.ID); len(pks) != 0 {
-		t.Error("ann kept a passkey")
+	if pks, _ := f.db.UserPasskeys(ann.ID); len(pks) != 1 {
+		t.Error("ann lost a passkey in the move")
 	}
 	if nets, _ := f.db.ListNetworks(ann.ID); len(nets) != 1 {
 		t.Errorf("ann's networks: %v", nets)

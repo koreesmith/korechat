@@ -346,9 +346,8 @@ func TestACopiedPasskeyIsRefusedAndTheRealCounterKept(t *testing.T) {
 	}
 }
 
-func TestDisabledAndDirectoryAccountsCannotUsePasskeys(t *testing.T) {
+func TestDisabledAccountsCannotUsePasskeys(t *testing.T) {
 	f := newPKFixture(t, true)
-	// Disabled: passkeys registered earlier no longer sign in.
 	key := f.key(f.alice)
 	f.addPasskey(f.alice, key, "k")
 	key.Counter = 1
@@ -362,38 +361,149 @@ func TestDisabledAndDirectoryAccountsCannotUsePasskeys(t *testing.T) {
 	if r := f.signIn(key, nil); r.code != 200 {
 		t.Errorf("switched back on: %d", r.code)
 	}
+}
 
-	// Directory account: cannot add, and one stored anyway cannot sign in.
-	carol, err := f.db.CreateUser(&users.User{Username: "carol", AuthSource: users.SourceLDAP})
+// A directory person: no KoreChat password, so adding a passkey is confirmed
+// with the directory password, and every passkey sign-in asks the directory.
+type dirPK struct {
+	*pkFixture
+	dir   *fakeDir
+	carol *users.User
+	key   *passkeytest.SoftKey
+}
+
+func newDirPK(t *testing.T) *dirPK {
+	t.Helper()
+	f := newPKFixture(t, true)
+	d := &dirPK{pkFixture: f, dir: newFakeDir()}
+	f.a.SetDirectory(d.dir)
+	c, err := f.db.CreateUser(&users.User{Username: "carol", DisplayName: "Carol Jones", AuthSource: users.SourceLDAP, Role: users.RoleUser})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := f.json("POST", "/profile/passkeys/begin", map[string]string{"password": "x"}, carol); r.code != 403 {
-		t.Errorf("a directory account adding: %d", r.code)
+	d.carol = c
+	d.key = f.key(c)
+	begin := f.json("POST", "/profile/passkeys/begin", map[string]string{"password": "carol-pass"}, c)
+	if begin.code != 200 {
+		t.Fatalf("adding with the directory password: %d %v", begin.code, begin.body)
 	}
+	if r := f.send("POST", "/profile/passkeys/finish?name=phone", bodyOf(d.key.Create(challenge(t, begin.body["options"]), nil)), c); r.code != 200 && r.code != 201 {
+		t.Fatalf("finishing: %d %v", r.code, r.body)
+	}
+	return d
+}
+
+func (d *dirPK) signInNow() int {
+	d.key.Counter++
+	return d.signIn(d.key, nil).code
+}
+
+func TestDirectoryAccountsAddAPasskeyWithTheirDirectoryPassword(t *testing.T) {
+	f := newPKFixture(t, true)
+	dir := newFakeDir()
+	f.a.SetDirectory(dir)
+	carol, _ := f.db.CreateUser(&users.User{Username: "carol", AuthSource: users.SourceLDAP, Role: users.RoleUser})
+	if r := f.send("GET", "/profile/passkeys", nil, carol); r.body["allowed"] != true {
+		t.Errorf("a directory account is offered passkeys while the directory is on: %v", r.body)
+	}
+	if r := f.json("POST", "/profile/passkeys/begin", map[string]string{"password": "wrong"}, carol); r.code != 403 {
+		t.Errorf("a wrong directory password: %d", r.code)
+	}
+	if r := f.json("POST", "/profile/passkeys/begin", map[string]string{"password": pkPassword}, carol); r.code != 403 {
+		t.Errorf("a local password for a directory account: %d", r.code)
+	}
+	dir.down = true
+	if r := f.json("POST", "/profile/passkeys/begin", map[string]string{"password": "carol-pass"}, carol); r.code != 503 {
+		t.Errorf("directory down: %d, want 503", r.code)
+	}
+	dir.down = false
+	if r := f.json("POST", "/profile/passkeys/begin", map[string]string{"password": "carol-pass"}, carol); r.code != 200 {
+		t.Errorf("the right directory password: %d", r.code)
+	}
+	f.a.SetDirectory(nil)
 	if r := f.send("GET", "/profile/passkeys", nil, carol); r.body["allowed"] != false {
-		t.Errorf("list for a directory account: %v", r.body)
+		t.Errorf("with no directory a directory account is not offered passkeys: %v", r.body)
 	}
-	// A passkey that is perfectly valid is still refused once its owner is a
-	// directory account (the account is switched from local, so the key itself
-	// is a real one and only the account rule can be the reason).
-	dave := f.key(f.bob)
-	f.addPasskey(f.bob, dave, "k")
-	dave.Counter = 1
-	if r := f.signIn(dave, nil); r.code != 200 {
-		t.Fatalf("control, before the account changes: %d", r.code)
+	if r := f.json("POST", "/profile/passkeys/begin", map[string]string{"password": "carol-pass"}, carol); r.code != 503 {
+		t.Errorf("no directory: %d, want 503", r.code)
 	}
-	if _, err := f.db.RawDB().Exec(`UPDATE users SET auth_source=$2 WHERE id=$1`, f.bob.ID, users.SourceLDAP); err != nil {
+}
+
+func TestDirectoryPasskeySignInAsksTheDirectoryEveryTime(t *testing.T) {
+	d := newDirPK(t)
+	if code := d.signInNow(); code != 200 {
+		t.Fatalf("a listed, allowed person: %d", code)
+	}
+	if states, _ := d.db.UserStates(); states[d.carol.ID].CheckedAt == nil {
+		t.Error("the sign-in did not record that the directory confirmed the person")
+	}
+	for name, change := range map[string]func(on bool){
+		"left the directory":    func(on bool) { d.dir.gone["carol"] = on },
+		"no longer allowed in":  func(on bool) { d.dir.notAllowed["carol"] = on },
+		"an unclear answer":     func(on bool) { d.dir.unsure["carol"] = on },
+		"the directory is down": func(on bool) { d.dir.down = on },
+	} {
+		change(true)
+		if code := d.signInNow(); code != 401 {
+			t.Errorf("%s: %d, want 401", name, code)
+		}
+		change(false)
+		if code := d.signInNow(); code != 200 {
+			t.Errorf("%s, then back to normal: %d, want 200", name, code)
+		}
+	}
+	d.a.SetDirectory(nil)
+	if code := d.signInNow(); code != 401 {
+		t.Errorf("with the directory switched off: %d, want 401", code)
+	}
+}
+
+func TestDirectoryPasskeySignInSwitchesBackOnOnlyWhatTheDirectoryStillLists(t *testing.T) {
+	d := newDirPK(t)
+	if err := d.db.DisableUser(d.carol.ID); err != nil {
 		t.Fatal(err)
 	}
-	dave.Counter = 2
-	if r := f.signIn(dave, nil); r.code != 401 {
-		t.Errorf("a directory account signing in with a valid passkey: %d", r.code)
+	d.dir.gone["carol"] = true
+	if code := d.signInNow(); code != 401 {
+		t.Errorf("switched off and gone from the directory: %d", code)
 	}
-	f.db.RawDB().Exec(`UPDATE users SET auth_source=$2 WHERE id=$1`, f.bob.ID, users.SourceLocal)
-	dave.Counter = 3
-	if r := f.signIn(dave, nil); r.code != 200 {
-		t.Errorf("the same passkey once the account is local again: %d", r.code)
+	if st, _ := d.db.SessionState(d.carol.ID); !st.Disabled {
+		t.Error("the account was switched on although the directory does not list the person")
+	}
+	d.dir.gone["carol"] = false
+	if code := d.signInNow(); code != 200 {
+		t.Errorf("back in the directory: %d", code)
+	}
+	if st, _ := d.db.SessionState(d.carol.ID); st.Disabled {
+		t.Error("the account stayed off although the directory lists the person")
+	}
+}
+
+func TestDirectoryPasskeySignInFollowsTheAdminFilter(t *testing.T) {
+	d := newDirPK(t)
+	d.dir.roles = true
+	d.dir.ident["carol"].Admin = true
+	if code := d.signInNow(); code != 200 {
+		t.Fatalf("sign-in: %d", code)
+	}
+	if u, _ := d.db.GetUserByID(d.carol.ID); u.Role != users.RoleAdmin {
+		t.Errorf("role after the directory said admin: %s", u.Role)
+	}
+	d.dir.ident["carol"].Admin = false
+	if code := d.signInNow(); code != 200 {
+		t.Fatalf("sign-in: %d", code)
+	}
+	if u, _ := d.db.GetUserByID(d.carol.ID); u.Role != users.RoleUser {
+		t.Errorf("role after the directory said not admin: %s", u.Role)
+	}
+	// With no admin filter the role is left as an administrator set it.
+	d.dir.roles = false
+	d.db.UpdateUser(d.carol.ID, &users.User{Role: users.RoleAdmin})
+	if code := d.signInNow(); code != 200 {
+		t.Fatalf("sign-in: %d", code)
+	}
+	if u, _ := d.db.GetUserByID(d.carol.ID); u.Role != users.RoleAdmin {
+		t.Errorf("a role set by hand was changed: %s", u.Role)
 	}
 }
 

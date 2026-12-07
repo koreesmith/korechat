@@ -22,7 +22,7 @@ export function PasskeySettings({ T, MONO }) {
   useEffect(() => { load(); }, [load]);
 
   if (!info) return err ? <div role="alert" style={{ color: T.red, fontSize: 13 }}>{err}</div> : null;
-  if (!info.available || !info.allowed) return null; // not set up on this server, or a directory account
+  if (!info.available || !info.allowed) return null; // not set up on this server, or directory sign-in is off for a directory account
   const canUse = supported();
 
   const add = async () => {
@@ -64,7 +64,7 @@ export function PasskeySettings({ T, MONO }) {
     <div data-testid="passkeys" style={{ background: T.bg, borderRadius: 8, border: `1px solid ${T.border}`, padding: "16px 18px", marginTop: 20 }}>
       <div style={{ ...MONO, fontSize: 14, fontWeight: 700, color: T.textBright, marginBottom: 4 }}>Passkeys</div>
       <div style={{ fontSize: 13, color: T.textFaint, lineHeight: 1.5, marginBottom: 12 }}>
-        Sign in with your fingerprint, face, PIN or a security key instead of a password. Your password keeps working.
+        Sign in with your fingerprint, face, PIN or a security key instead of a password. {info.directory ? "Your directory password keeps working." : "Your password keeps working."}
       </div>
 
       {info.passkeys.length === 0 && <div style={{ fontSize: 13, color: T.textDim, marginBottom: 10 }}>You have no passkeys yet.</div>}
@@ -111,7 +111,7 @@ export function PasskeySettings({ T, MONO }) {
           <label style={{ fontSize: 12, color: T.textMono, ...MONO }}>Name (so you can tell them apart)
             <input value={name} maxLength={40} onChange={e => setName(e.target.value)} placeholder="Work laptop" style={{ ...input, marginTop: 4 }} />
           </label>
-          <label style={{ fontSize: 12, color: T.textMono, ...MONO }}>Your password, to confirm it is you
+          <label style={{ fontSize: 12, color: T.textMono, ...MONO }}>{info.directory ? "Your directory password, to confirm it is you" : "Your password, to confirm it is you"}
             <input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} style={{ ...input, marginTop: 4 }}
               onKeyDown={e => e.key === "Enter" && password && !busy && add()} />
           </label>

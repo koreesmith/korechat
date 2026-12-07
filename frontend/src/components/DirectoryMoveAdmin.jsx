@@ -44,7 +44,7 @@ export function DirectoryMoveAdmin({ T, MONO }) {
     <div data-testid="directory-move-admin" style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${T.border}` }}>
       <div style={{ fontWeight: 600, color: T.textBright, fontSize: 14 }}>Move local accounts to the directory</div>
       <div style={{ fontSize: 13, color: T.textDim, lineHeight: 1.5, marginTop: 4 }}>
-        A moved account keeps its networks, history and settings. It loses its KoreChat password and its passkeys, is signed out, and signs in with the directory password from then on. Each person can also do this themselves in Settings.
+        A moved account keeps its networks, history and settings. It loses its KoreChat password, is signed out, and signs in with the directory password from then on. Each person can also do this themselves in Settings.
       </div>
       {busy === "look" && <div style={{ fontSize: 13, color: T.textFaint, marginTop: 8 }}>Asking the directory about each account…</div>}
       {err && <div role="alert" style={{ color: T.red, fontSize: 13, marginTop: 8 }}>{err}</div>}

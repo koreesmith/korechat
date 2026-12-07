@@ -218,7 +218,7 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
         if (b.local_password === "wrong") return json({ error: "your current KoreChat password is not right" }, 403);
         return json({ status: "moved", message: "Your account now signs in with your directory password. Sign in again." });
       }
-      return json(move || { available: false, reason: "off", role_changes: false, passkeys: 0, last_local_admin: false });
+      return json(move || { available: false, reason: "off", role_changes: false, last_local_admin: false });
     }
     if (path === "/admin/ldap/move") {
       if (route.request().method() === "POST") {
@@ -247,7 +247,7 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
     }
     if (passkeys && path.startsWith("/profile/passkeys")) {
       const m = route.request().method(), id = path.split("/")[3];
-      if (m === "GET") return json({ available: passkeys.available, allowed: passkeys.allowed, max: passkeys.max, passkeys: passkeys.list });
+      if (m === "GET") return json({ available: passkeys.available, allowed: passkeys.allowed, directory: !!passkeys.directory, max: passkeys.max, passkeys: passkeys.list });
       if (path === "/profile/passkeys/begin") {
         passkeyCalls.push({ what: "register-begin", body: route.request().postDataJSON() });
         if (passkeys.beginError) return json({ error: passkeys.beginError }, 403);
