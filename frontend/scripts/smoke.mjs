@@ -929,6 +929,13 @@ for (const on of [false, true]) {
     }
     if (await page.getByText(/not sent to anyone/).count()) errors.push("a warning appeared although message-tags is enabled");
 
+    step = "viewport command";
+    await box.fill("/viewport");
+    await box.press("Enter");
+    await page.getByText(/^window: 1280 x 900, screen: /).waitFor({ timeout: 4000 });
+    await page.getByText(/^safe areas: top 0, bottom 0/).waitFor({ timeout: 2000 });
+    await page.getByText(/^message box: top \d+/).waitFor({ timeout: 2000 });
+
     step = "reaction still sent";
     const row = page.locator('[data-mid="story1"]');
     await row.hover();
@@ -1828,14 +1835,36 @@ for (const on of [false, true]) {
     await page.getByRole("button", { name: "Cancel" }).tap();
     await page.getByText("Open external link?").waitFor({ state: "hidden", timeout: 3000 });
 
-    step = "the message box stays above a shorter screen";
-    await page.setViewportSize({ width: 390, height: 420 });
-    await page.waitForTimeout(400);
-    const box = await page.evaluate(() => { const r = document.querySelector(".kc-inputbar").getBoundingClientRect(); return { bottom: r.bottom, h: innerHeight, vh: getComputedStyle(document.documentElement).getPropertyValue("--kc-vh") }; });
-    if (box.bottom > box.h + 1) errors.push(`the message box is below the visible screen (${Math.round(box.bottom)} > ${box.h})`);
-    if (!/px$/.test(box.vh)) errors.push("the visible height was not tracked: " + JSON.stringify(box.vh));
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(300);
+    step = "the message box fills the screen and stays above a shorter one";
+    {
+      const probe = () => page.evaluate(() => { const r = document.querySelector(".kc-inputbar").getBoundingClientRect(); return { bottom: Math.round(r.bottom), h: innerHeight, kb: getComputedStyle(document.documentElement).getPropertyValue("--kc-kb") }; });
+      let box = await probe();
+      if (Math.abs(box.bottom - box.h) > 1) errors.push(`the message box is not at the bottom of the screen (${box.bottom} of ${box.h})`);
+      await page.setViewportSize({ width: 390, height: 420 });
+      await page.waitForTimeout(400);
+      box = await probe();
+      if (Math.abs(box.bottom - box.h) > 1) errors.push(`the message box is not at the bottom of a shorter screen (${box.bottom} of ${box.h})`);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(300);
+      // an on-screen keyboard: the visible area shrinks, the window does not
+      await page.evaluate(() => {
+        const vv = window.visualViewport;
+        Object.defineProperty(vv, "height", { configurable: true, get: () => 500 });
+        vv.dispatchEvent(new Event("resize"));
+      });
+      await page.waitForTimeout(300);
+      box = await probe();
+      if (box.kb.trim() !== "344px") errors.push("the keyboard inset was not tracked: " + JSON.stringify(box.kb));
+      if (box.bottom > 500 + 1) errors.push(`the message box is under the keyboard (${box.bottom} > 500)`);
+      const pad = () => page.evaluate(() => getComputedStyle(document.querySelector(".kc-inputbar")).paddingBottom);
+      if ((await pad()) !== "12px") errors.push("the box kept home bar space while the keyboard was up: " + await pad());
+      await page.evaluate(() => { document.documentElement.style.removeProperty("--kc-safe-b"); document.documentElement.style.setProperty("--kc-safe-b", "34px"); });
+      if ((await pad()) !== "46px") errors.push("the message box does not extend through the home bar space: " + await pad());
+      await page.evaluate(() => { delete window.visualViewport.height; window.visualViewport.dispatchEvent(new Event("resize")); });
+      await page.waitForTimeout(300);
+      box = await probe();
+      if (box.kb.trim() !== "0px" || Math.abs(box.bottom - box.h) > 1) errors.push("the box did not come back down after the keyboard closed: " + JSON.stringify(box));
+    }
 
     step = "send button on a touch screen";
     {

@@ -31,7 +31,7 @@ export function AdminPanel({ currentUser, onBack, theme, toggleTheme }) {
   };
 
   return (
-    <div style={{height:"100dvh",overflowY:"auto",background:T.bg,color:T.text,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
+    <div style={{height:"100dvh",overflowY:"auto",paddingBottom:"env(safe-area-inset-bottom)",background:T.bg,color:T.text,fontFamily:"'Inter var','Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"}}>
       {/* Header */}
       <div style={{background:T.bgSide,borderBottom:`1px solid ${T.borderFaint}`,padding:"12px 24px",
         display:"flex",alignItems:"center",gap:16}}>

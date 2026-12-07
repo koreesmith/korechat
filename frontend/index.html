@@ -9,11 +9,15 @@
     /* TheLounge-style iOS fix: overflow:hidden on body, height:100% on html */
     html, body { height: 100%; overscroll-behavior: none; }
     body { overflow: hidden; background: #080f1e; color: #c8d8f0; }
-    /* --kc-vh is set by the app to the visible height, so the message box stays
-       above an on-screen keyboard; the insets keep things clear of notches and
-       the home bar when installed. */
-    #root { height: var(--kc-vh, 100%); width: 100%;
-      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+    /* The app is pinned to the whole screen, so it fills it whatever the window
+       height is reported to be (that figure is not always right in an installed
+       iPhone app). --kc-kb is set by the app to how much an on-screen keyboard
+       covers, so the message box stays above it; the insets keep things clear
+       of notches and the home bar when installed. */
+    #root { position: fixed; top: 0; left: 0; right: 0; bottom: var(--kc-kb, 0px);
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+    /* The home bar space at the bottom belongs to the message box, so its colour
+       fills it; --kc-safe-b is 0 while a keyboard covers the home bar. */
     /* Nothing on a phone scrolls sideways. */
     @media (max-width: 768px) { #root { overflow-x: hidden; } .kc-header, .kc-inputbar { max-width: 100vw; } }
     /* Bigger targets for a finger. */
@@ -83,7 +87,8 @@
   <link rel="manifest" href="/manifest.json" />
   <meta name="theme-color" content="#080f1e" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <!-- "black" keeps the page below the status bar. With "black-translucent" an installed iPhone app drew under the status bar but was sized as if it did not, leaving it short of the screen. -->
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <meta name="apple-mobile-web-app-title" content="KoreChat" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
 </head>

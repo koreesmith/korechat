@@ -1,12 +1,17 @@
 // Phone behaviour that does not need a browser to test: where the screen is
 // when the keyboard is up, and what a swipe means.
 
-// Height the app should use. The visual viewport shrinks when an on-screen
-// keyboard opens (the layout viewport may not, on iPhones), so use it when it
-// is available and sensible.
-export function appHeight(innerHeight, vv) {
-  if (!vv || !(vv.height > 0)) return innerHeight;
-  return Math.round(Math.min(innerHeight, vv.height + (vv.offsetTop || 0)));
+// How much of the bottom of the screen an on-screen keyboard covers. The page
+// is pinned to the whole screen (position: fixed), and only this much is taken
+// off its bottom edge. It is worked out from how far the visible area falls
+// short of the window, so it never depends on what the window height is
+// reported to be, which is not reliable in an installed iPhone app. Small
+// differences (a collapsing browser bar) are not a keyboard and are ignored.
+export const KEYBOARD_MIN = 100;
+export function keyboardInset(innerHeight, vv) {
+  if (!vv || !(vv.height > 0)) return 0;
+  const covered = Math.round(innerHeight - vv.height - (vv.offsetTop || 0));
+  return covered >= KEYBOARD_MIN ? covered : 0;
 }
 
 // A swipe that opens the menu starts in the left strip of the screen. The very

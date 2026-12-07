@@ -199,7 +199,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
 
   const T=useTheme();
   return (
-    <div className="kc-inputbar" style={{position:"relative",padding:"10px 14px 12px",borderTop:`1px solid ${T.borderMid}`,background:T.bgInputWrap,flexShrink:0}}>
+    <div className="kc-inputbar" style={{position:"relative",padding:"10px 14px calc(12px + var(--kc-safe-b, env(safe-area-inset-bottom, 0px)))",borderTop:`1px solid ${T.borderMid}`,background:T.bgInputWrap,flexShrink:0}}>
       {typers.length>0&&(
         <div aria-live="polite" data-testid="typing" style={{position:"absolute",top:-20,left:18,fontSize:12,color:T.textFaint,fontStyle:"italic",pointerEvents:"none"}}>
           {typingText(typers)}

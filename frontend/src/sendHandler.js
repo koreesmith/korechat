@@ -1,6 +1,7 @@
 import { STATUS_CHAN, isChanName } from "./state.js";
 import { CMDS } from "./commands.js";
 import { describeCaps } from "./capsReport.js";
+import { describeViewport, measureViewport } from "./viewportReport.js";
 import { passThrough, clonesProblem } from "./serverCommands.js";
 import { buildMetadata, expectMetadata } from "./metadataCmd.js";
 
@@ -419,6 +420,10 @@ export function handleSendText(c, text) {
         describeCaps(info.offered, info.acked).forEach(sys);
         break;
       }
+
+      case "/viewport":
+        describeViewport(measureViewport()).forEach(sys);
+        break;
 
       case "/clear":
         // Clear by flooding with an empty visual marker — simplest approach
