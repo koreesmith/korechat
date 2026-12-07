@@ -18,6 +18,10 @@
       padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
     /* The home bar space at the bottom belongs to the message box, so its colour
        fills it; --kc-safe-b is 0 while a keyboard covers the home bar. */
+    /* A list that scrolls up and down never scrolls sideways: no horizontal overflow,
+       a sideways drag is not taken by the browser (pinch to zoom still is), and it
+       does not bounce sideways. Wide things inside (a code block) scroll in their own box. */
+    .kc-vscroll { overflow-x: hidden; overscroll-behavior-x: none; touch-action: pan-y pinch-zoom; }
     /* Nothing on a phone scrolls sideways. */
     @media (max-width: 768px) { #root { overflow-x: hidden; } .kc-header, .kc-inputbar { max-width: 100vw; } }
     /* Bigger targets for a finger. */
