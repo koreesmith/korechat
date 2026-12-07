@@ -8,7 +8,7 @@ export function MessageList(props) {
   const { unreadCursor, highlightId, loadingOlder, reachedStart, msgsRef, activeMsgs, activeChanName, isStatusChan, loadingChans, activeMsgKey, currentNick, setMsgNickMenu, activeNet, onMediaLoad, bottomRef } = props;
 return (
     <>
-          <div ref={msgsRef} style={{flex:1,overflowY:"auto",padding:"8px 0"}}>
+          <div ref={msgsRef} data-testid="timeline" className="kc-vscroll" style={{flex:1,overflowY:"auto",padding:"8px 0"}}>
             {activeMsgs.length===0&&activeChanName&&(
               <div style={{...MONO,padding:"32px 58px",color:T.textFaint,fontSize:14}}>
                 {isStatusChan?"Waiting for server messages…":

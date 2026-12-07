@@ -1949,6 +1949,48 @@ for (const on of [false, true]) {
       if (box.kb.trim() !== "0px" || Math.abs(box.bottom - box.h) > 1) errors.push("the box did not come back down after the keyboard closed: " + JSON.stringify(box));
     }
 
+    step = "the timeline does not scroll sideways";
+    {
+      await page.getByText("ameth", { exact: true }).first().tap().catch(() => {});
+      await page.getByTestId("timeline").waitFor({ timeout: 5000 });
+      await page.getByText("wwwwwwwwwwwwwwwwwwww", { exact: false }).first().waitFor({ timeout: 5000 });
+      const wide = () => page.evaluate(() => {
+        const tl = document.querySelector('[data-testid="timeline"]');
+        tl.scrollLeft = 80; // what a sideways swipe does
+        const r = {
+          timeline: tl.scrollWidth - tl.clientWidth, moved: tl.scrollLeft,
+          page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          root: document.getElementById("root").scrollWidth - document.getElementById("root").clientWidth,
+          rootMoved: document.getElementById("root").scrollLeft,
+          touch: getComputedStyle(tl).touchAction, overflowX: getComputedStyle(tl).overflowX, bounce: getComputedStyle(tl).overscrollBehaviorX,
+          sticks: [...tl.querySelectorAll("*")].filter(el => el.getBoundingClientRect().right > window.innerWidth + 1).length,
+        };
+        tl.scrollLeft = 0;
+        return r;
+      });
+      const w = await wide();
+      if (w.moved !== 0 || w.timeline > 0) errors.push("the timeline can be scrolled sideways: " + JSON.stringify(w));
+      if (w.page > 0 || w.root > 0 || w.rootMoved !== 0) errors.push("the page can be scrolled sideways: " + JSON.stringify(w));
+      if (w.sticks > 0) errors.push(w.sticks + " things in the timeline reach past the edge of the screen");
+      if (w.overflowX !== "hidden" || !/pan-y/.test(w.touch) || w.bounce !== "none") errors.push("nothing keeps a sideways drag off the timeline: " + JSON.stringify(w));
+      // a code block is wide on purpose: it scrolls inside its own box and the timeline stays still
+      await page.evaluate(() => {
+        const tl = document.querySelector('[data-testid="timeline"]');
+        const pre = document.createElement("pre");
+        pre.id = "wide-pre"; pre.style.cssText = "overflow-x:auto;max-width:100%";
+        pre.textContent = "x".repeat(400);
+        tl.appendChild(pre);
+      });
+      const inner = await page.evaluate(() => {
+        const pre = document.getElementById("wide-pre"), tl = document.querySelector('[data-testid="timeline"]');
+        pre.scrollLeft = 60; tl.scrollLeft = 60;
+        const r = { pre: pre.scrollLeft > 0, preTouch: getComputedStyle(pre).touchAction, timelineMoved: tl.scrollLeft };
+        pre.remove(); tl.scrollLeft = 0;
+        return r;
+      });
+      if (!inner.pre || inner.preTouch !== "auto") errors.push("a wide code block cannot be scrolled inside its own box: " + JSON.stringify(inner));
+    }
+
     step = "send button on a touch screen";
     {
       const send = page.getByTestId("send");

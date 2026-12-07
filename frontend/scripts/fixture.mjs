@@ -465,6 +465,10 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
         M(day(1, 8, 56), "koree", "yep, all good here");
         send(`@time=${day(1, 8, 57)} :koree!k@h PRIVMSG #ameth :\x01ACTION waves at the room\x01`);
         M(day(1, 8, 58), "sig11", "see https://example.org/a/very/long/link/that/should/not/break/the/layout/of/the/message/area/on/a/small/phone/screen?with=query&and=more");
+        // Wide things a phone has to cope with: one word with no spaces, a long path, a long code line.
+        M(day(1, 9, 4), "sig11", "w".repeat(220));
+        M(day(1, 9, 4), "sig11", "/usr/local/lib/python3.12/site-packages/some_package/with/a/very/deeply/nested/directory/structure/file_name_that_never_ends.py");
+        M(day(1, 9, 4), "sig11", "run `" + "a_very_long_command_without_any_spaces_".repeat(6) + "` now");
         M(day(1, 9, 5), "bob", "formatting: \x02bold words\x02 and \x1Ditalic words\x1D and \x034red words\x03 done");
         send(`@time=${day(1, 9, 8)};msgid=story1 :kavey!u@h PRIVMSG #ameth :worth a read https://news.test/story/42`);
         send(`@time=${day(1, 9, 9)};msgid=story2;+draft/reply=story1 :bob!u@h PRIVMSG #ameth :agreed, good read`);

@@ -28,6 +28,7 @@ test("the page is set up for phones: notches, keyboard, home screen", () => {
   assert.match(html, /env\(safe-area-inset-bottom\)/);
   assert.match(html, /rel="manifest"/);
   assert.match(html, /apple-mobile-web-app-capable/);
+  assert.match(html, /\.kc-vscroll \{[^}]*overflow-x: hidden[^}]*overscroll-behavior-x: none[^}]*touch-action: pan-y pinch-zoom/, "lists that scroll up and down must not take a sideways drag");
   assert.match(html, /apple-mobile-web-app-status-bar-style" content="black"/, "an installed iPhone app that draws under the status bar is sized short of the screen");
   assert.match(html, /apple-touch-icon/);
   assert.match(html, /--kc-kb/);
