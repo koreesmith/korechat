@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, passkeyCalls, moveCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, sentCommands, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, passkeyCalls, moveCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, sentCommands, sentLines, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -759,13 +759,63 @@ for (const on of [false, true]) {
 
     step = "toolbar";
     const input = page.getByPlaceholder(/Message #ameth/);
+    const B = "\u2062", I = "\u2063";
+    const value = () => input.inputValue();
+    const boldBtn = page.getByRole("button", { name: "Bold (Ctrl+B)" });
+    if (await page.getByRole("button", { name: "Code", exact: true }).count()) errors.push("the backtick Code button is still there");
+    // one toolbar, above the box, holds every button; only Send is at the end of the box
+    const rows = await page.evaluate(() => {
+      const tools = document.querySelector(".kc-tools").getBoundingClientRect();
+      const box = document.querySelector("textarea").getBoundingClientRect();
+      const names = [...document.querySelectorAll(".kc-tools button")].map(b => b.getAttribute("aria-label"));
+      const inBox = [...document.querySelectorAll(".kc-inputbar button")].filter(b => !b.closest(".kc-tools")).map(b => b.getAttribute("aria-label"));
+      return { above: tools.bottom <= box.top, names, inBox };
+    });
+    if (!rows.above) errors.push("the toolbar is not above the box");
+    for (const n of ["Bold (Ctrl+B)", "Italic (Ctrl+I)", "Strikethrough", "Emoji", "Upload photo", "Paste code block"]) if (!rows.names.includes(n)) errors.push("toolbar lacks " + n);
+    if (rows.inBox.some(n => n !== "Send message")) errors.push("buttons left in the box: " + rows.inBox.join(", "));
+
+    // a switch: press, type, press again, and nothing shows but the pressed look
+    await input.fill("");
+    await input.focus();
+    await boldBtn.click();
+    if ((await boldBtn.getAttribute("aria-pressed")) !== "true") errors.push("bold does not look on after pressing it");
+    await page.keyboard.type("loud");
+    await boldBtn.click();
+    if ((await boldBtn.getAttribute("aria-pressed")) !== "false") errors.push("bold does not look off after pressing it again");
+    await page.keyboard.type(" quiet");
+    if ((await value()) !== B + "loud" + B + " quiet") errors.push("typing with bold on gave: " + JSON.stringify(await value()));
+    if (/[*_~`]/.test(await value())) errors.push("visible markup in the box");
+
+    // a selection
     await input.fill("make this loud");
     await input.evaluate(el => { el.focus(); el.setSelectionRange(5, 9); });
-    await page.getByRole("button", { name: "Bold (Ctrl+B)" }).click();
-    if ((await input.inputValue()) !== "make *this* loud") errors.push("bold button gave: " + (await input.inputValue()));
-    await input.evaluate(el => { el.focus(); el.setSelectionRange(6, 10); });
-    await page.keyboard.press("Control+i");
-    if ((await input.inputValue()) !== "make *_this_* loud") errors.push("Ctrl+I gave: " + (await input.inputValue()));
+    await page.getByRole("button", { name: "Italic (Ctrl+I)" }).click();
+    if ((await value()) !== "make " + I + "this" + I + " loud") errors.push("italic on a selection gave: " + JSON.stringify(await value()));
+    await page.keyboard.press("Control+b");
+    if (!(await value()).includes(B)) errors.push("Ctrl+B did nothing");
+
+    // backspace passes over what cannot be seen
+    await input.fill("ab" + B);
+    await input.evaluate(el => { el.focus(); el.setSelectionRange(3, 3); });
+    await page.keyboard.press("Backspace");
+    if ((await value()) !== "a") errors.push("backspace over a hidden character gave: " + JSON.stringify(await value()));
+
+    // what is sent has the codes, not the hidden characters
+    sentLines.length = 0;
+    await input.fill("");
+    await input.focus();
+    await boldBtn.click();
+    await page.keyboard.type("hello");
+    await boldBtn.click();
+    await page.keyboard.type(" there");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    if (!sentLines.some(l => l === "\x02hello\x02 there")) errors.push("sent: " + JSON.stringify(sentLines));
+    await input.fill(B + I);
+    await input.press("Enter");
+    await page.waitForTimeout(200);
+    if (sentLines.length !== 1) errors.push("a line with only hidden characters was sent: " + JSON.stringify(sentLines));
   } catch (e) {
     errors.push(`formatting (${step}): ` + e.message.split("\n")[0]);
   }
@@ -1393,6 +1443,39 @@ for (const on of [false, true]) {
     await admin.waitForFunction(() => !document.querySelector('[data-testid="directory-form"]'), null, { timeout: 4000 });
     const put2 = ldapSettingsCalls.filter(c => c.method === "PUT")[1];
     if (!put2 || put2.body.bind_password !== "new-secret" || put2.body.recheck_seconds !== 1800) errors.push("a typed password or interval was not sent: " + JSON.stringify(put2));
+
+    step = "choose from the directory";
+    ldapSettingsCalls.length = 0;
+    await card.getByRole("button", { name: "Edit settings" }).click();
+    const pick = admin.getByTestId("directory-form");
+    await pick.waitFor({ timeout: 4000 });
+    if (await pick.locator("select").count()) errors.push("lists are shown before the directory was read");
+    await pick.getByLabel("People are found in").fill("ou=broken");
+    await pick.getByRole("button", { name: "Choose from the directory" }).click();
+    await pick.getByTestId("directory-form-message").getByText(/could not connect/).waitFor({ timeout: 4000 });
+    if (await pick.locator("select").count()) errors.push("a failed read still turned the fields into lists");
+    await pick.getByLabel("People are found in").fill("ou=staff,dc=example,dc=org");
+    await pick.getByRole("button", { name: "Choose from the directory" }).click();
+    await pick.getByText(/Found 2 groups under dc=example,dc=org and 5 fields/).waitFor({ timeout: 4000 });
+    const browsed = ldapSettingsCalls.filter(c => c.method === "BROWSE").at(-1);
+    if (!browsed || browsed.body.user_base !== "ou=staff,dc=example,dc=org") errors.push("reading the directory did not send the edited settings");
+    if (ldapSettingsCalls.some(c => c.method === "PUT")) errors.push("reading the directory saved the settings");
+    if (!(await pick.getByLabel("Search filter", { exact: true }).isDisabled())) errors.push("a locked search filter became editable");
+    // a filter written by hand before is kept and shown as one
+    if ((await pick.getByLabel("Who is an admin", { exact: true }).inputValue()) !== "__custom") errors.push("a hand-written admin filter is not shown as custom");
+    if ((await pick.getByLabel("Who is an admin (written by hand)").inputValue()) !== "(memberOf=cn=admins,dc=example,dc=org)") errors.push("the hand-written admin filter was changed");
+    // pick a group, and the right filter is made
+    await pick.getByLabel("Who may sign in", { exact: true }).selectOption("g:irc");
+    if (await pick.getByLabel("Who may sign in (written by hand)").count()) errors.push("a filter box shows for a picked group");
+    if (!(await pick.getByLabel("Who may sign in", { exact: true }).locator("option", { hasText: "Members of irc (14)" }).count())) errors.push("groups are not listed with their size");
+    await pick.getByLabel("Display name field", { exact: true }).selectOption("mail");
+    await pick.getByRole("button", { name: "Save", exact: true }).click();
+    await admin.waitForFunction(() => !document.querySelector('[data-testid="directory-form"]'), null, { timeout: 4000 });
+    const picked = ldapSettingsCalls.find(c => c.method === "PUT");
+    if (!picked || picked.body.allow_filter !== "(&(cn=irc)(|(member={dn})(uniqueMember={dn})(memberUid={username})))") errors.push("picking a group made: " + JSON.stringify(picked && picked.body.allow_filter));
+    if (picked && picked.body.admin_filter !== "(memberOf=cn=admins,dc=example,dc=org)") errors.push("the admin filter changed: " + JSON.stringify(picked.body.admin_filter));
+    if (picked && picked.body.group_base !== "dc=example,dc=org") errors.push("picking a group did not fill in where groups are searched: " + JSON.stringify(picked.body.group_base));
+    if (picked && picked.body.display_attr !== "mail") errors.push("the display field was not sent: " + JSON.stringify(picked.body.display_attr));
 
     await card.getByRole("button", { name: "Edit settings" }).click();
     admin.once("dialog", d => d.accept());
@@ -2159,14 +2242,14 @@ for (const on of [false, true]) {
     await page.getByRole("button", { name: "Password", exact: true }).click();
     return page.getByTestId("directory-move");
   };
-  const offer = { available: true, role_changes: true, role_after: "user", passkeys: 2, last_local_admin: true };
+  const offer = { available: true, role_changes: true, role_after: "user", last_local_admin: true };
   try {
     step = "the offer bar and window";
     let page = await open(offer);
     await page.getByTestId("move-banner").getByText("Your account also exists in the directory.").waitFor({ timeout: 8000 });
     await page.getByRole("button", { name: "Move it" }).click();
     const win = page.getByRole("dialog", { name: "Move to your directory account" });
-    await win.getByText("2 passkeys are removed").waitFor({ timeout: 3000 });
+    if (await win.getByText(/passkey/i).count()) errors.push("the move window talks about passkeys, which are kept");
     await win.getByText("Your role becomes user").waitFor({ timeout: 2000 });
     await win.getByText(/last local administrator/).waitFor({ timeout: 2000 });
     const doIt = win.getByRole("button", { name: "Move my account" });
@@ -2290,11 +2373,13 @@ for (const on of [false, true]) {
       },
     } });
   };
-  const open = async (passkeys, { supported = true, authed = true, viewport = { width: 1280, height: 900 } } = {}) => {
+  const open = async (passkeys, { supported = true, authed = true, viewport = { width: 1280, height: 900 }, asDirectory = false } = {}) => {
     const page = await browser.newPage({ viewport });
     page.on("pageerror", e => errors.push(String(e)));
     await page.addInitScript(fakeDevice, { supported });
     await installFixture(page, { passkeys, authed });
+    if (asDirectory) await page.route("**/api/v1/auth/me", route => route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ id: "u2", username: "carol", display_name: "Carol Jones", role: "user", theme: "dark", auth_source: "ldap" }) }));
     passkeyCalls.length = 0;
     await page.goto(base);
     return page;
@@ -2356,8 +2441,31 @@ for (const on of [false, true]) {
     if (passkeyCalls.filter(c => c.what === "register-finish").length !== before) errors.push("a cancelled prompt still sent an answer");
     await page.close();
 
+    step = "a directory account adds a passkey";
+    {
+      const dstate = { available: true, allowed: true, directory: true, max: 20, list: [], beginError: "that password is not right" };
+      const dpage = await open(dstate, { asDirectory: true });
+      await dpage.getByTitle("Settings, admin, sign out").click({ timeout: 8000 });
+      await dpage.getByText("Settings", { exact: true }).click();
+      await dpage.getByRole("button", { name: "Password", exact: true }).click();
+      await dpage.getByTestId("directory-password").waitFor({ timeout: 5000 });
+      const dcard = dpage.getByTestId("passkeys");
+      await dcard.waitFor({ timeout: 5000 });
+      if (await dpage.getByText("Current Password").count()) errors.push("a password form is shown to a directory person");
+      await dcard.getByText("Your directory password keeps working.").waitFor({ timeout: 3000 });
+      await dcard.getByRole("button", { name: "Add a passkey" }).click();
+      await dcard.getByText("Your directory password, to confirm it is you").waitFor({ timeout: 3000 });
+      await dcard.getByPlaceholder("Work laptop").fill("Carol phone");
+      await dcard.locator('input[type="password"]').fill("directory-pass");
+      delete dstate.beginError;
+      await dcard.getByRole("button", { name: "Continue" }).click();
+      await dcard.getByText("Carol phone").waitFor({ timeout: 5000 });
+      if (!passkeyCalls.some(c => c.what === "register-begin" && c.body.password === "directory-pass")) errors.push("the directory password was not sent");
+      await dpage.close();
+    }
+
     step = "directory account and unavailable";
-    for (const [label, st] of [["directory", { available: true, allowed: false, max: 20, list: [] }], ["off", { available: false, allowed: true, max: 20, list: [] }]]) {
+    for (const [label, st] of [["a directory account while the directory is off", { available: true, allowed: false, max: 20, list: [] }], ["off", { available: false, allowed: true, max: 20, list: [] }]]) {
       page = await open(st);
       await page.getByTitle("Settings, admin, sign out").click({ timeout: 8000 });
       await page.getByText("Settings", { exact: true }).click();

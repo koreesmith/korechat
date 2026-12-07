@@ -223,3 +223,52 @@ func TestRealDirectoryRefusalsSayWhy(t *testing.T) {
 	}
 	t.Error("no one outside the group got the allow-filter reason")
 }
+
+// What the admin panel offers to pick from, read from a real directory, and
+// the filter it makes for a picked group working there.
+func TestRealDirectoryBrowseAndPickedGroupFilter(t *testing.T) {
+	picked := "(&(cn=chat-users)(|(member={dn})(uniqueMember={dn})(memberUid={username})))" // what the panel makes for chat-users
+	c := realDir(t, func(l *config.LDAP) {
+		l.GroupBase = "ou=groups,dc=example,dc=org"
+		l.AllowFilter = picked
+	})
+	b, err := c.Browse(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]int{}
+	for _, g := range b.Groups {
+		names[g.Name] = g.Members
+	}
+	if names["chat-users"] != 2 || names["chat-admins"] != 1 || len(b.Groups) != 2 {
+		t.Errorf("groups: %+v", b.Groups)
+	}
+	has := map[string]bool{}
+	for _, f := range b.Fields {
+		has[f] = true
+	}
+	if !has["uid"] || !has["cn"] || !has["mail"] || has["userPassword"] || has["objectClass"] {
+		t.Errorf("fields: %v", b.Fields)
+	}
+	if b.SampleSize == 0 {
+		t.Error("no people were sampled")
+	}
+	for name, want := range map[string]bool{"alice": true, "bob": true, "carol": false} {
+		r := c.Test(context.Background(), name)
+		if r.Error != "" || r.Allowed == nil || *r.Allowed != want {
+			t.Errorf("%s with the picked group filter: %+v", name, r)
+		}
+	}
+}
+
+// With no group base set, groups are found beside the people, not only under them.
+func TestRealDirectoryBrowseFindsGroupsOutsideThePeopleBranch(t *testing.T) {
+	c := realDir(t, nil) // user base ou=people,dc=example,dc=org; groups are under ou=groups
+	b, err := c.Browse(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.GroupBase != "dc=example,dc=org" || len(b.Groups) != 2 {
+		t.Errorf("group base %q, groups %+v", b.GroupBase, b.Groups)
+	}
+}

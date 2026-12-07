@@ -21,6 +21,7 @@ type Directory interface {
 	Authenticate(ctx context.Context, username, password string) (*ldapauth.Identity, error)
 	Test(ctx context.Context, username string) *ldapauth.TestResult
 	Describe() ldapauth.Info
+	Browse(ctx context.Context) (*ldapauth.Browse, error)
 }
 
 // SetDirectory turns on directory sign-in. Call it once at start.
@@ -61,6 +62,9 @@ func (offDirectory) Test(context.Context, string) *ldapauth.TestResult {
 	return &ldapauth.TestResult{Error: "directory sign-in is not configured"}
 }
 func (offDirectory) Describe() ldapauth.Info { return ldapauth.Info{} }
+func (offDirectory) Browse(context.Context) (*ldapauth.Browse, error) {
+	return nil, errors.New("directory sign-in is not configured")
+}
 
 // attemptLimiter slows down guessing: a name and address that fail too often
 // are refused for a while, without asking the directory again.

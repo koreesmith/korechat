@@ -65,6 +65,7 @@ export const AuthAPI = {
   ldapSettings: ()    => fetch(`${API_BASE}/admin/ldap/settings`,{credentials:"include"}).then(r=>r.json()),
   ldapSave:     (b)   => fetch(`${API_BASE}/admin/ldap/settings`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),credentials:"include"}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"could not save");return j;}),
   ldapTrySettings: (b) => fetch(`${API_BASE}/admin/ldap/settings/test`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),credentials:"include"}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"could not test");return j;}),
+  ldapBrowse:   (b)   => fetch(`${API_BASE}/admin/ldap/settings/browse`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),credentials:"include"}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"could not read the directory");return j;}),
   ldapReset:    ()    => fetch(`${API_BASE}/admin/ldap/settings`,{method:"DELETE",credentials:"include"}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"could not remove");return j;}),
   ldapTest:     (username) => fetch(`${API_BASE}/admin/ldap/test`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username}),credentials:"include"}).then(r=>r.json()),
 };

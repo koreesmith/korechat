@@ -306,10 +306,13 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
 
                 {/* Password sub-tab */}
                 {profileTab==="password"&&currentUser.auth_source==="ldap"&&(
-                  <div data-testid="directory-password" style={{background:T.bg,border:`1px solid ${T.border}`,borderRadius:8,
-                    padding:"14px 16px",fontSize:14,color:T.textDim,lineHeight:1.6}}>
-                    You sign in with your organisation's directory account, so your password is kept and changed there,
-                    not in KoreChat.
+                  <div style={{display:"flex",flexDirection:"column",gap:12}}>
+                    <div data-testid="directory-password" style={{background:T.bg,border:`1px solid ${T.border}`,borderRadius:8,
+                      padding:"14px 16px",fontSize:14,color:T.textDim,lineHeight:1.6}}>
+                      You sign in with your organisation's directory account, so your password is kept and changed there,
+                      not in KoreChat.
+                    </div>
+                    <PasskeySettings T={T} MONO={MONO}/>
                   </div>
                 )}
                 {profileTab==="password"&&currentUser.auth_source!=="ldap"&&(

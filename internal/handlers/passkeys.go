@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -131,12 +132,11 @@ func (a *API) PasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 		if len(handle) > 0 && string(handle) != u.ID {
 			return nil, errors.New("the device named someone else")
 		}
-		// The same rules as a password sign-in. Directory people are decided
-		// by the directory, which a passkey cannot ask.
-		if u.FromDirectory() {
-			return nil, errors.New("directory accounts do not use passkeys")
-		}
-		if st, err := a.store.SessionState(u.ID); err == nil && st.Disabled {
+		// A switched-off local account is refused here. A directory account
+		// is decided by the directory, asked below once the device has proved
+		// itself (a person who left was switched off, and is let back in
+		// only if the directory still lists them).
+		if st, err := a.store.SessionState(u.ID); err == nil && st.Disabled && !u.FromDirectory() {
 			return nil, errors.New("the account is switched off")
 		}
 		pu, _, err := a.passkeyUser(u)
@@ -165,6 +165,17 @@ func (a *API) PasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	if cred.Authenticator.CloneWarning {
 		fail("the passkey's counter went backwards for "+account.Username, errors.New("possible copied passkey"))
 		return
+	}
+	// A directory account signs in only if the directory, asked now, still lists
+	// the person and allows them in. The device has already proved itself, so
+	// the directory is not asked for anyone who could not have signed in.
+	if account.FromDirectory() {
+		refreshed, reason := a.confirmWithDirectory(r.Context(), account)
+		if refreshed == nil {
+			fail(reason, errors.New("the directory did not confirm "+account.Username))
+			return
+		}
+		account = refreshed
 	}
 	if err := a.store.RecordPasskeyUse(found.ID, cred.Authenticator.SignCount, cred.Flags.BackupState); err != nil {
 		log.Printf("passkeys: could not record use: %v", err)
@@ -209,7 +220,8 @@ func (a *API) ListPasskeys(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"available": a.passkeys != nil,
-		"allowed":   !u.FromDirectory(), // directory accounts are signed in by the directory
+		"allowed":   !u.FromDirectory() || a.hasDirectory(), // a directory account needs the directory to be on
+		"directory": u.FromDirectory(),                      // the password to confirm with is the directory's
 		"max":       store.MaxPasskeysPerUser,
 		"passkeys":  out,
 	})
@@ -229,10 +241,6 @@ func (a *API) PasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "user not found")
 		return
 	}
-	if u.FromDirectory() {
-		writeErr(w, http.StatusForbidden, "your account is signed in through the directory, which does not use passkeys")
-		return
-	}
 	var body struct {
 		Password string `json:"password"`
 	}
@@ -245,9 +253,18 @@ func (a *API) PasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusTooManyRequests, "too many wrong passwords, try again in a few minutes")
 		return
 	}
-	if !u.CheckPassword(body.Password) {
-		ps.addTry.Fail(key)
-		writeErr(w, http.StatusForbidden, "that password is not right")
+	// A directory person confirms with their directory password, which the
+	// directory checks; anyone else with their KoreChat password.
+	if ok, status := a.verifyPassword(r, u, body.Password); !ok {
+		switch status {
+		case http.StatusServiceUnavailable:
+			writeErr(w, status, "the directory could not be reached, so your password could not be checked. Try again later")
+		case http.StatusTooManyRequests:
+			writeErr(w, status, "too many wrong passwords, try again in a few minutes")
+		default:
+			ps.addTry.Fail(key)
+			writeErr(w, http.StatusForbidden, "that password is not right")
+		}
 		return
 	}
 	ps.addTry.Reset(key)
@@ -303,10 +320,6 @@ func (a *API) PasskeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 	u, err := a.store.GetUserByID(claims.UserID)
 	if err != nil {
 		writeErr(w, http.StatusUnauthorized, "user not found")
-		return
-	}
-	if u.FromDirectory() {
-		writeErr(w, http.StatusForbidden, "your account is signed in through the directory, which does not use passkeys")
 		return
 	}
 	pu, _, err := a.passkeyUser(u)
@@ -383,4 +396,49 @@ func (a *API) DeletePasskey(w http.ResponseWriter, r *http.Request) {
 		log.Printf("passkeys: %s removed a passkey", claims.Username)
 		writeJSON(w, http.StatusOK, map[string]string{"status": "removed"})
 	}
+}
+
+// confirmWithDirectory asks the directory, without a password, whether a
+// directory account may sign in now: the person must still be listed and pass
+// the allow filter. When they do, the account is brought in step the way a
+// password sign-in does it (switched back on if it had been switched off for
+// leaving, the role from the admin filter when one is set, the check time).
+// It returns nil and a short reason for the log when the answer is no or the
+// directory cannot be asked; it never says "yes" on a failed lookup.
+func (a *API) confirmWithDirectory(ctx context.Context, u *users.User) (*users.User, string) {
+	if !a.hasDirectory() {
+		return nil, "the directory is not configured"
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	res := a.directory().Test(cctx, u.Username)
+	switch {
+	case !res.Connected || !res.Bound:
+		return nil, "the directory could not be reached"
+	case res.Error != "" || res.Found == nil:
+		return nil, "the directory gave no clear answer"
+	case !*res.Found:
+		return nil, "the person is not in the directory"
+	case res.Allowed != nil && !*res.Allowed:
+		return nil, "the directory no longer allows the person"
+	}
+	if st, err := a.store.SessionState(u.ID); err == nil && st.Disabled {
+		if err := a.store.EnableUser(u.ID); err == nil {
+			a.hooks.resume(u.ID)
+			log.Printf("ldap: %q signed in with a passkey and is in the directory; account switched on", u.Username)
+		}
+	}
+	_ = a.store.MarkDirectoryChecked(u.ID)
+	if res.Admin != nil {
+		want := users.RoleUser
+		if *res.Admin {
+			want = users.RoleAdmin
+		}
+		if want != u.Role {
+			if updated, err := a.store.UpdateUser(u.ID, &users.User{Role: want}); err == nil {
+				u = updated
+			}
+		}
+	}
+	return u, ""
 }

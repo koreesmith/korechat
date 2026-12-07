@@ -1,4 +1,5 @@
 import { DirectoryMoveAdmin } from "../components/DirectoryMoveAdmin.jsx";
+import { groupFilter, loginFilter, loginAttrOf, whoChoice } from "../directoryPick.js";
 import { useEffect, useState } from "react";
 import { useTheme } from "../theme.jsx";
 import { AuthAPI } from "../api.js";
@@ -288,6 +289,8 @@ function DirectorySettingsForm({ T, MONO, onDone, onCancel }) {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState(null);       // {ok, text}
   const [test, setTest] = useState(null);
+  const [choices, setChoices] = useState(null); // groups and fields read from the directory
+  const [customOn, setCustomOn] = useState({}); // which "who may" boxes are showing a typed filter
   useEffect(() => {
     AuthAPI.ldapSettings().then(s => {
       setCur(s);
@@ -308,7 +311,8 @@ function DirectorySettingsForm({ T, MONO, onDone, onCancel }) {
   const run = async (kind) => {
     setBusy(kind); setMsg(null); setTest(null);
     try {
-      if (kind === "test") setTest(await AuthAPI.ldapTrySettings({ ...body(), username: who.trim() }));
+      if (kind === "browse") setChoices(await AuthAPI.ldapBrowse(body()));
+      else if (kind === "test") setTest(await AuthAPI.ldapTrySettings({ ...body(), username: who.trim() }));
       else if (kind === "save") { await AuthAPI.ldapSave(body()); onDone(); }
       else if (kind === "reset") {
         if (!window.confirm("Remove everything saved here and go back to the server's environment settings?")) return;
@@ -328,6 +332,72 @@ function DirectorySettingsForm({ T, MONO, onDone, onCancel }) {
     </label>
   );
   const pwLocked = !!locked.bind_password;
+  const lockTag = k => locked[k] && <span title="Set by the server's environment" style={{color:T.amber}}> · set by the environment</span>;
+  const select = (label, value, onPick, options, k) => (
+    <select aria-label={label} value={value} disabled={!!locked[k]} onChange={e=>onPick(e.target.value)}
+      style={{...input,opacity:locked[k]?0.6:1}}>
+      {options.map(([v,l])=><option key={v} value={v}>{l}</option>)}
+    </select>
+  );
+  const head = (label, k, hint) => (
+    <>
+      <span style={{...MONO,fontSize:11,color:T.textFaint}}>{label}{lockTag(k)}</span>
+      {hint&&<span style={{display:"block",fontSize:11,color:T.textFaint}}>{hint}</span>}
+    </>
+  );
+  // A name field (username, display name): a list of the fields people have, once loaded.
+  const fieldPick = (key, label, hint, optional) => {
+    if (!choices) return field(key, label, hint);
+    const names = [...new Set([...choices.fields, f[key]].filter(Boolean))];
+    return (
+      <label style={{display:"block",marginTop:10}}>
+        {head(label, key)}
+        {select(label, f[key], v=>setF({...f,[key]:v}), [...(optional?[["","(none)"]]:[]), ...names.map(n=>[n,n])], key)}
+        {hint&&<span style={{fontSize:11,color:T.textFaint}}>{hint}</span>}
+      </label>
+    );
+  };
+  const searchPick = () => {
+    if (!choices) return field("user_filter","Search filter","must contain {username}");
+    const attr = loginAttrOf(f.user_filter);
+    const custom = customOn.user_filter || attr === null;
+    const names = [...new Set([...choices.fields, attr].filter(Boolean))];
+    return (
+      <div style={{marginTop:10}}>
+        <label style={{display:"block"}}>
+          {head("Search filter","user_filter")}
+          {select("Search filter", custom?"__custom":attr,
+            v=>{ if (v==="__custom") setCustomOn({...customOn,user_filter:true}); else { setCustomOn({...customOn,user_filter:false}); setF({...f,user_filter:loginFilter(v)}); } },
+            [...names.map(n=>[n,`People sign in with their ${n}`]),["__custom","A filter I write myself…"]], "user_filter")}
+        </label>
+        {custom&&field("user_filter","Search filter (written by hand)","must contain {username}",{lockKey:"user_filter"})}
+      </div>
+    );
+  };
+  // "Who may…": everyone, members of a group from the directory, or a filter written by hand.
+  const whoPick = (key, label, noneLabel, hint) => {
+    if (!choices) return field(key, label, hint);
+    const w = whoChoice(f[key]);
+    const custom = customOn[key] || w.kind === "custom";
+    const groups = choices.groups.slice();
+    if (w.kind === "group" && !groups.some(g => g.name === w.name)) groups.push({ name: w.name, members: null });
+    return (
+      <div style={{marginTop:10}}>
+        <label style={{display:"block"}}>
+          {head(label, key)}
+          {select(label, custom?"__custom":w.kind==="group"?"g:"+w.name:"",
+            v=>{ if (v==="__custom") { setCustomOn({...customOn,[key]:true}); return; }
+              // Groups are searched under "where groups are searched"; when that is empty the
+              // filter would look under the people, so fill it with where they were found.
+              const fillBase = v.startsWith("g:") && !f.group_base.trim() && !locked.group_base && choices.group_base;
+              setCustomOn({...customOn,[key]:false});
+              setF({...f,[key]:v.startsWith("g:")?groupFilter(v.slice(2)):"",...(fillBase?{group_base:choices.group_base}:{})}); },
+            [["",noneLabel], ...groups.map(g=>["g:"+g.name, g.members===null?`Members of ${g.name}`:`Members of ${g.name} (${g.members})`]), ["__custom","A filter I write myself…"]], key)}
+        </label>
+        {custom&&field(key,`${label} (written by hand)`,"{username} and {dn} are available",{lockKey:key})}
+      </div>
+    );
+  };
   return (
     <div data-testid="directory-form" style={{marginTop:14,paddingTop:12,borderTop:`1px solid ${T.border}`}}>
       <div style={{fontWeight:600,color:T.textBright,fontSize:14}}>Directory settings</div>
@@ -343,12 +413,18 @@ function DirectorySettingsForm({ T, MONO, onDone, onCancel }) {
         {cur.bind_password_from==="saved"&&!pwLocked&&<label style={{display:"flex",gap:6,alignItems:"center",fontSize:12,color:T.textDim,marginTop:4}}>
           <input type="checkbox" checked={clearPw} onChange={e=>{setClearPw(e.target.checked);setPw("");}}/> Remove the saved password</label>}
       </label>
-      {field("user_filter","Search filter","must contain {username}")}
-      {field("username_attr","Username field")}
-      {field("display_attr","Display name field")}
-      {field("allow_filter","Who may sign in","empty means everyone the search finds; {username} and {dn} are available")}
-      {field("admin_filter","Who is an admin","empty means set by hand in the user list")}
-      {field("group_base","Where the two filters above search","empty means the same place as people")}
+      <div style={{marginTop:12,display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+        <button type="button" onClick={()=>run("browse")} disabled={!!busy} style={{...MONO,background:"transparent",border:`1px solid ${T.border}`,borderRadius:6,color:T.textDim,padding:"7px 12px",fontSize:13,cursor:"pointer"}}>{busy==="browse"?"Reading the directory…":choices?"Read the directory again":"Choose from the directory"}</button>
+        <span style={{fontSize:11,color:T.textFaint,flex:1,minWidth:200}}>{choices
+          ? `Found ${choices.groups.length} group${choices.groups.length===1?"":"s"} under ${choices.group_base||"the people"} and ${choices.fields.length} field${choices.fields.length===1?"":"s"}${choices.sample_size?` (fields read from ${choices.sample_size} people)`:""}.${choices.groups.length===0?" If your groups are somewhere else, fill in \"Where groups are searched\" and choose again.":""}${choices.truncated?" Only the first groups are listed; write a filter by hand for others.":""}`
+          : "Fill in the server, where people are found and the lookup account first. The settings below then become lists."}</span>
+      </div>
+      {searchPick()}
+      {fieldPick("username_attr","Username field")}
+      {fieldPick("display_attr","Display name field",null,true)}
+      {whoPick("allow_filter","Who may sign in","Everyone the search finds","empty means everyone the search finds; {username} and {dn} are available")}
+      {whoPick("admin_filter","Who is an admin","Nobody; set by hand in the user list","empty means set by hand in the user list")}
+      {field("group_base","Where groups are searched","empty means the same place as people")}
       <label style={{display:"block",marginTop:10}}>
         <span style={{...MONO,fontSize:11,color:T.textFaint}}>Directory's certificate (only if it is not from a public authority)</span>
         <textarea aria-label="Directory's certificate" value={f.ca_cert} spellCheck={false} rows={f.ca_cert?6:3}

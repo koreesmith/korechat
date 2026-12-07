@@ -157,9 +157,6 @@ func (s *DB) MoveToDirectory(userID, displayName string, role users.Role) (*user
 		users.SourceLDAP, string(role), displayName, userID); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`DELETE FROM passkeys WHERE user_id=$1`, userID); err != nil {
-		return nil, err
-	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}

@@ -69,6 +69,7 @@ export const recheckCalls = [];
 export const ldapSettingsCalls = [];
 export const backupCalls = [];
 export const pushCalls = [];
+export const sentLines = []; // the text of each chat message the page sent
 export const sentCommands = []; // CLONES and PLAINUSERS lines the page sent
 export const avatarShareCalls = [];
 export const passkeyCalls = []; // what the page sent about passkeys
@@ -194,6 +195,13 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
         ca_cert: "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----",
         ca_certs: [{ subject: "Example Directory CA", issuer: "Example Directory CA", not_after: "2027-06-30T12:00:00Z", is_ca: true, names: [] }] });
     }
+    if (path === "/admin/ldap/settings/browse") {
+      const b = route.request().postDataJSON();
+      ldapSettingsCalls.push({ method: "BROWSE", body: b });
+      if (b.user_base === "ou=broken") return json({ error: "could not connect: connection refused" }, 502);
+      return json({ groups: [{ dn: "cn=admins,ou=groups,dc=example,dc=org", name: "admins", members: 2 }, { dn: "cn=irc,ou=groups,dc=example,dc=org", name: "irc", members: 14 }],
+        fields: ["cn", "displayName", "mail", "sAMAccountName", "uid"], sample_size: 14, group_base: "dc=example,dc=org" });
+    }
     if (path === "/admin/ldap/settings/test") {
       const b = route.request().postDataJSON();
       ldapSettingsCalls.push({ method: "TEST", body: b });
@@ -210,7 +218,7 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
         if (b.local_password === "wrong") return json({ error: "your current KoreChat password is not right" }, 403);
         return json({ status: "moved", message: "Your account now signs in with your directory password. Sign in again." });
       }
-      return json(move || { available: false, reason: "off", role_changes: false, passkeys: 0, last_local_admin: false });
+      return json(move || { available: false, reason: "off", role_changes: false, last_local_admin: false });
     }
     if (path === "/admin/ldap/move") {
       if (route.request().method() === "POST") {
@@ -239,7 +247,7 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
     }
     if (passkeys && path.startsWith("/profile/passkeys")) {
       const m = route.request().method(), id = path.split("/")[3];
-      if (m === "GET") return json({ available: passkeys.available, allowed: passkeys.allowed, max: passkeys.max, passkeys: passkeys.list });
+      if (m === "GET") return json({ available: passkeys.available, allowed: passkeys.allowed, directory: !!passkeys.directory, max: passkeys.max, passkeys: passkeys.list });
       if (path === "/profile/passkeys/begin") {
         passkeyCalls.push({ what: "register-begin", body: route.request().postDataJSON() });
         if (passkeys.beginError) return json({ error: passkeys.beginError }, 403);
@@ -335,6 +343,8 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
     const online = new Set(["alice", "bob", "chanserv", "nickserv", "betamax", "amethbot", "koree"]);
     ws.onMessage(raw => {
       for (const line of String(raw).split(/\r?\n/).filter(Boolean)) {
+        const pm = line.match(/^PRIVMSG \S+ :(.*)$/i);
+        if (pm) sentLines.push(pm[1]);
         // UnrealIRCd's clones and plainusers modules, as a real server answered:
         // one notice per clone ("IP (nick!user@host)") and a count, and a notice for plainusers.
         // A command some server module adds, and one nobody has.

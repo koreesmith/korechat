@@ -23,14 +23,62 @@ export function toIrc(text) {
   return out;
 }
 
-// Wrap or unwrap the selection with a marker. Returns the new text and selection.
-export function toggleMark(text, start, end, marker) {
-  const sel = text.slice(start, end);
-  const m = marker.length;
-  if (text.slice(start - m, start) === marker && text.slice(end, end + m) === marker) {
-    return { text: text.slice(0, start - m) + sel + text.slice(end + m), start: start - m, end: end - m };
+// The formatting buttons put an invisible character in the box where a style
+// starts and where it stops, so nobody has to know any markup. These are
+// "format" characters that every font draws as nothing. They become the IRC
+// codes when the line is sent.
+export const STYLES = {
+  bold:   { mark: "\u2062", code: CODES.bold },
+  italic: { mark: "\u2063", code: CODES.italic },
+  strike: { mark: "\u2064", code: CODES.strike },
+};
+const MARK_RE = /[\u2062-\u2064]/g;
+export const isMark = c => c === STYLES.bold.mark || c === STYLES.italic.mark || c === STYLES.strike.mark;
+export const stripMarks = text => text.replace(MARK_RE, "");
+
+// The text with the invisible characters turned into IRC codes. Empty pairs
+// are dropped and a style left on at the end is closed.
+export function marksToIrc(text) {
+  let out = text;
+  for (const { mark, code } of Object.values(STYLES)) {
+    out = out.split(mark).join(code);
+    out = out.split(code + code).join("");
+    if ((out.split(code).length - 1) % 2) out += code;
   }
-  return { text: text.slice(0, start) + marker + sel + marker + text.slice(end), start: start + m, end: end + m };
+  return out;
+}
+
+// Which styles are on at a position: an odd number of that style's characters before it.
+export function activeStyles(text, pos) {
+  const before = text.slice(0, pos);
+  const on = {};
+  for (const [name, { mark }] of Object.entries(STYLES)) on[name] = (before.split(mark).length - 1) % 2 === 1;
+  return on;
+}
+
+// Switch a style on or off. With nothing selected it starts or stops the style
+// at the caret. With a selection it styles the selection, or takes the style
+// off a selection that already has it. Returns the new text and selection.
+export function toggleStyle(text, start, end, name) {
+  const m = STYLES[name].mark;
+  if (start === end) return { text: text.slice(0, start) + m + text.slice(end), start: start + 1, end: start + 1 };
+  if (text[start - 1] === m && text[end] === m) {
+    return { text: text.slice(0, start - 1) + text.slice(start, end) + text.slice(end + 1), start: start - 1, end: end - 1 };
+  }
+  return { text: text.slice(0, start) + m + text.slice(start, end) + m + text.slice(end), start: start + 1, end: end + 1 };
+}
+
+// Backspace and Delete would otherwise spend a key press on a character nobody
+// can see. Returns the range to remove, or null to let the key do its own thing.
+export function deleteRange(text, pos, key) {
+  if (key === "Backspace") {
+    let from = pos;
+    while (from > 0 && isMark(text[from - 1])) from--;
+    return from === pos ? null : { from: Math.max(0, from - 1), to: pos };
+  }
+  let to = pos;
+  while (to < text.length && isMark(text[to])) to++;
+  return to === pos ? null : { from: pos, to: Math.min(text.length, to + 1) };
 }
 
 // Splits text into runs that share one style. Plain text is one run with an

@@ -6,7 +6,7 @@ import { MAX_DIRECT_LINES, splitLines, commandLines, caretOnFirstLine, caretOnLa
 import { createTypingSender, sendTypingEnabled, typingText, useTypers } from "../typing.js";
 import { dragHasFiles, pickAttachment, sizeText } from "../attach.js";
 import { EmojiPicker } from "./EmojiPicker.jsx";
-import { toIrc, toggleMark } from "../ircFormat.js";
+import { toIrc, toggleStyle, activeStyles, marksToIrc, stripMarks, deleteRange } from "../ircFormat.js";
 import { applyEmoji, insertAt, loadEmoji, rememberEmoji, replaceShortcodes, searchEmoji, shortcodeAt } from "../emoji.js";
 import { navigate, pushEntry, mergeEntries, isSensitiveInput, redactInput, rememberServices } from "../history.js";
 
@@ -17,6 +17,11 @@ export const SNIPPET_LANGS = [
   ["c","C"],["cpp","C++"],["html","HTML"],["css","CSS"],
   ["json","JSON"],["bash","Bash/Shell"],["sql","SQL"],["yaml","YAML"],
 ];
+
+// One look for every button in the row above the box. Big enough to tap.
+const toolBtn = off => ({ background:"transparent", border:"none", color:"inherit", cursor:off?"default":"pointer",
+  borderRadius:6, padding:"4px 8px", minHeight:40, minWidth:40, display:"inline-flex", alignItems:"center", justifyContent:"center",
+  opacity:off?0.4:0.8, flexShrink:0 });
 
 export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, disabled, netId, target, replyTo, onCancelReply, onTyping }) {
   const [val,        setVal]      = useState("");
@@ -34,14 +39,26 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
   const needEmoji = () => { if (!emojiIndex) loadEmoji().then(setEmojiIndex).catch(() => {}); };
   // Put the caret back after the text changes under it.
   const placeCaret = pos => requestAnimationFrame(() => { const el = inputRef.current; if (el) { el.focus(); el.setSelectionRange(pos, pos); } });
-  // Wrap the selection in a formatting marker (or take it off again).
-  const format = marker => {
+  // Switch bold, italic or strikethrough on or off at the caret, or for the
+  // selection. The box holds an invisible character at each switch, and which
+  // buttons look pressed is worked out from the ones before the caret.
+  const [caret, setCaret] = useState(0);
+  const lit = activeStyles(val, caret);
+  const style = name => {
     const el = inputRef.current;
     if (!el) return;
-    const r = toggleMark(val, el.selectionStart, el.selectionEnd, marker);
-    setVal(r.text);
-    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(r.start, r.end); });
+    const r = toggleStyle(val, el.selectionStart, el.selectionEnd, name);
+    setVal(r.text); setCaret(r.start);
+    wantSel.current = { start: r.start, end: r.end };
   };
+  // The caret goes back as soon as the new text is in the box, before the next key can land.
+  const wantSel = useRef(null);
+  useLayoutEffect(() => {
+    const el = inputRef.current, w = wantSel.current;
+    if (!el || !w) return;
+    wantSel.current = null;
+    el.focus(); el.setSelectionRange(w.start, w.end);
+  }, [val]);
   const chooseEmoji = char => {
     const el = inputRef.current;
     const caret = el ? el.selectionStart : val.length;
@@ -141,7 +158,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
     typingSender.stop();
     // :tada: written out in full is sent as the emoji, except in commands.
     const plain = !v.startsWith("/") || /^\/me\s/i.test(v);
-    onSend(plain ? toIrc(emojiIndex ? replaceShortcodes(v, emojiIndex) : v) : v);
+    onSend(plain ? toIrc(marksToIrc(emojiIndex ? replaceShortcodes(v, emojiIndex) : v)) : stripMarks(v));
     if (winKey) {
       const secret = isSensitiveInput(target, v);
       if (!secret || rememberServices()) {
@@ -159,7 +176,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
   };
   const submit = () => {
     if (disabled) return;
-    const lines = splitLines(val);
+    const lines = splitLines(val).filter(l => stripMarks(l).trim() !== "");
     if (lines.length === 0) return;
     // One line is sent straight away. Several lines become separate
     // messages (IRC has no multi-line message), so ask first.
@@ -319,13 +336,40 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
               padding:"5px 12px",cursor:"pointer",fontSize:14}}>Keep editing</button>
         </div>
       )}
-      <div role="toolbar" aria-label="Formatting" style={{display:"flex",gap:2,padding:"0 4px 6px"}}>
-        {[["B","*","Bold (Ctrl+B)",{fontWeight:700}],["I","_","Italic (Ctrl+I)",{fontStyle:"italic"}],["S","~","Strikethrough",{textDecoration:"line-through"}],["<>","`","Code",{fontFamily:"monospace"}]].map(([label,mark,title,st])=>(
-          <button key={mark} title={title} aria-label={title} disabled={disabled}
-            onMouseDown={e=>e.preventDefault()} onClick={()=>format(mark)}
-            style={{background:"transparent",border:"none",color:T.textDim,cursor:disabled?"default":"pointer",
-              borderRadius:4,padding:"2px 8px",fontSize:13,...st}}>{label}</button>
+      <div role="toolbar" aria-label="Message tools" className="kc-tools" style={{display:"flex",alignItems:"center",gap:2,padding:"0 0 8px",color:T.textDim}}>
+        {[["bold","B","Bold (Ctrl+B)",{fontWeight:700}],["italic","I","Italic (Ctrl+I)",{fontStyle:"italic"}],["strike","S","Strikethrough",{textDecoration:"line-through"}]].map(([name,face,title,st])=>(
+          <button key={name} type="button" title={title} aria-label={title} aria-pressed={lit[name]} disabled={disabled}
+            onMouseDown={e=>e.preventDefault()} onClick={()=>style(name)}
+            style={{...toolBtn(disabled),fontSize:15,
+              background:lit[name]?T.accentBg:"transparent",color:lit[name]?T.accent:T.textDim,
+              outline:lit[name]?`1px solid ${T.accentDim}`:"none",...st}}>{face}</button>
         ))}
+        <span aria-hidden="true" style={{width:1,height:20,background:T.borderMid,margin:"0 6px"}}/>
+        <button type="button" title="Emoji" aria-label="Emoji" data-emoji-toggle disabled={disabled}
+          onClick={()=>{ needEmoji(); setEmojiOpen(o=>!o); }}
+          style={{...toolBtn(disabled),fontSize:18,lineHeight:1}}>😀</button>
+        {onPhotoUpload&&(
+          <>
+            <input ref={photoRef} type="file" accept="image/*" style={{display:"none"}} onChange={handlePhoto}/>
+            <button type="button" title="Upload photo" aria-label="Upload photo" disabled={disabled||uploading}
+              onClick={()=>photoRef.current?.click()} style={toolBtn(disabled||uploading)}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                <circle cx="8.5" cy="8.5" r="1.5"/>
+                <polyline points="21 15 16 10 5 21"/>
+              </svg>
+            </button>
+          </>
+        )}
+        {onCodeUpload&&(
+          <button type="button" title="Paste code block" aria-label="Paste code block" disabled={disabled||uploading}
+            onClick={()=>setCodeModal(true)} style={toolBtn(disabled||uploading)}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="16 18 22 12 16 6"/>
+              <polyline points="8 6 2 12 8 18"/>
+            </svg>
+          </button>
+        )}
       </div>
       <div style={{display:"flex",alignItems:"flex-end",gap:10,background:T.bgInput,
         borderRadius:9,border:`1px solid ${T.borderFaint}`,padding:"9px 14px",opacity:disabled?0.45:1}}>
@@ -333,6 +377,7 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
           flexShrink:0,userSelect:"none",lineHeight:LINE_H+"px"}}>{label}</span>
         <span style={{color:T.textFaint,flexShrink:0,fontSize:16,lineHeight:LINE_H+"px"}}>›</span>
         <textarea ref={inputRef} value={val} disabled={disabled} rows={1} enterKeyHint="send"
+          onSelect={e=>setCaret(e.currentTarget.selectionStart)}
           onChange={e=>{setVal(e.target.value);updateSuggest(e.target.value);updateEmojiSug(e.target.value,e.target.selectionStart);typingSender.input(e.target.value);if(pending)setPending(null);}}
           onPaste={e=>{
             const files=Array.from(e.clipboardData?.files||[]);
@@ -341,11 +386,15 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
           onKeyDown={e=>{
             if (e.nativeEvent.isComposing) return;
             const el=e.currentTarget;
-            if (attachment&&e.key==="Enter"&&!e.shiftKey&&!val.trim()) { e.preventDefault(); sendAttachment(); return; }
+            if (attachment&&e.key==="Enter"&&!e.shiftKey&&!stripMarks(val).trim()) { e.preventDefault(); sendAttachment(); return; }
             if (attachment&&e.key==="Escape") { dropAttachment(); setAttachNote(""); return; }
             if (replyTo&&e.key==="Escape"&&!emojiSug&&!suggest.length) { onCancelReply?.(); return; }
             if ((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&["b","i"].includes(e.key.toLowerCase())) {
-              e.preventDefault(); format(e.key.toLowerCase()==="b"?"*":"_"); return;
+              e.preventDefault(); style(e.key.toLowerCase()==="b"?"bold":"italic"); return;
+            }
+            if ((e.key==="Backspace"||e.key==="Delete")&&el.selectionStart===el.selectionEnd) {
+              const r=deleteRange(val, el.selectionStart, e.key);
+              if (r) { e.preventDefault(); setVal(val.slice(0,r.from)+val.slice(r.to)); setCaret(r.from); wantSel.current={start:r.from,end:r.from}; return; }
             }
             if (emojiSug) {
               if (e.key==="ArrowDown") { e.preventDefault(); setEmojiIdx(i=>Math.min(emojiSug.items.length-1,i+1)); return; }
@@ -381,58 +430,22 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
             color:T.text,fontSize:17,caretColor:T.accent,fontFamily:"inherit",
             lineHeight:LINE_H+"px",resize:"none",padding:0,margin:0,overflowY:"hidden"}}
         />
-        <button title="Emoji" aria-label="Emoji" data-emoji-toggle disabled={disabled}
-          onClick={()=>{ needEmoji(); setEmojiOpen(o=>!o); }}
-          style={{background:"none",border:"none",cursor:disabled?"default":"pointer",padding:"2px 4px",fontSize:18,lineHeight:1,
-            opacity:disabled?0.4:0.7,flexShrink:0}}>😀</button>
-        {onPhotoUpload&&(
-          <>
-            <input ref={photoRef} type="file" accept="image/*" style={{display:"none"}} onChange={handlePhoto}/>
-            <button title="Upload photo" disabled={disabled||uploading}
-              onClick={()=>photoRef.current?.click()}
-              style={{background:"none",border:"none",cursor:(disabled||uploading)?"default":"pointer",
-                padding:"2px 4px",display:"flex",alignItems:"center",opacity:(disabled||uploading)?0.4:0.7,
-                flexShrink:0,color:T.textDim,transition:"opacity 0.15s"}}
-              onMouseEnter={e=>{if(!disabled&&!uploading)e.currentTarget.style.opacity="1";}}
-              onMouseLeave={e=>{if(!disabled&&!uploading)e.currentTarget.style.opacity="0.7";}}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
-                <circle cx="8.5" cy="8.5" r="1.5"/>
-                <polyline points="21 15 16 10 5 21"/>
-              </svg>
-            </button>
-          </>
-        )}
-        {onCodeUpload&&(
-          <button title="Paste code block" disabled={disabled||uploading}
-            onClick={()=>setCodeModal(true)}
-            style={{background:"none",border:"none",cursor:(disabled||uploading)?"default":"pointer",
-              padding:"2px 4px",display:"flex",alignItems:"center",opacity:(disabled||uploading)?0.4:0.7,
-              flexShrink:0,color:T.textDim,transition:"opacity 0.15s"}}
-            onMouseEnter={e=>{if(!disabled&&!uploading)e.currentTarget.style.opacity="1";}}
-            onMouseLeave={e=>{if(!disabled&&!uploading)e.currentTarget.style.opacity="0.7";}}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="16 18 22 12 16 6"/>
-              <polyline points="8 6 2 12 8 18"/>
-            </svg>
-          </button>
-        )}
         {/* Touch screens: the Return key is not a reliable way to send (it can also be
             part of typing with predictive text), so there is a button. Shown only
             where the main pointer is a finger; a keyboard has Enter. */}
         <button className="kc-send" type="button" title="Send" aria-label="Send message" data-testid="send"
-          disabled={disabled||uploading||(!val.trim()&&!attachment)}
+          disabled={disabled||uploading||(!stripMarks(val).trim()&&!attachment)}
           onMouseDown={e=>e.preventDefault()}
           onClick={()=>{
             if (suggest.length>0&&val.trim()!==suggest[sugIdx]) { setVal(suggest[sugIdx]+" "); setSuggest([]); return; }
             if (pending) { confirmPending(); return; }
-            if (attachment&&!val.trim()) { sendAttachment(); return; }
+            if (attachment&&!stripMarks(val).trim()) { sendAttachment(); return; }
             submit();
             inputRef.current?.focus();
           }}
           style={{background:T.accent,border:"none",color:"#0a1628",borderRadius:"50%",width:36,height:36,
             alignItems:"center",justifyContent:"center",flexShrink:0,cursor:"pointer",padding:0,
-            opacity:(disabled||uploading||(!val.trim()&&!attachment))?0.4:1}}>
+            opacity:(disabled||uploading||(!stripMarks(val).trim()&&!attachment))?0.4:1}}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
             <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
           </svg>
