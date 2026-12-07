@@ -59,7 +59,7 @@ function renderPlain(text, myNick, T, onLinkClick, onImgLoad, onImgClick) {
         <div key={key++} style={{marginTop:6}}>
           <img src={proxiedImage(url, window.location.origin)} alt="" loading="lazy" referrerPolicy="no-referrer" onLoad={onImgLoad}
             onClick={()=>onImgClick?.(url)}
-            style={{maxWidth:400,maxHeight:300,borderRadius:6,display:"block",cursor:"pointer",
+            style={{maxWidth:"min(400px,100%)",maxHeight:300,borderRadius:6,display:"block",cursor:"pointer",
               border:`1px solid ${T?.border||"#ffffff18"}`}}/>
         </div>
       );

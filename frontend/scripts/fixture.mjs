@@ -76,6 +76,17 @@ export const passkeyCalls = []; // what the page sent about passkeys
 export const moveCalls = []; // what the page sent about moving accounts to the directory
 export const archiveCursor = i => `${Date.parse(ARCHIVE[i].timestamp) * 1000}.${ARCHIVE[i].id}`;
 
+// A plain picture of any size, for checking how wide pictures fit.
+import zlib from "node:zlib";
+const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = buf => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+function solidPng(w, h) {
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td)); return Buffer.concat([len, td, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 3, 0x80)]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(Buffer.concat(Array(h).fill(row)))), chunk("IEND", Buffer.alloc(0))]);
+}
+const WIDE_PNG = solidPng(900, 240);
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
 export async function installFixture(page, { shareAvailable = true, pushOff = false, pushTestGone = false, authed = true, theme = "dark", unread = null, passkeys = null, move = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
@@ -115,6 +126,7 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
     }
     if (path === "/preview/image") {
       previewRequests.push({ kind: "image", url: url.searchParams.get("url") });
+      if (/wide\.png/.test(url.searchParams.get("url") || "")) return route.fulfill({ status: 200, contentType: "image/png", body: WIDE_PNG });
       return route.fulfill({ status: 200, contentType: "image/png", body: PNG });
     }
     if (path === "/preview") {
@@ -466,6 +478,7 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
         send(`@time=${day(1, 8, 57)} :koree!k@h PRIVMSG #ameth :\x01ACTION waves at the room\x01`);
         M(day(1, 8, 58), "sig11", "see https://example.org/a/very/long/link/that/should/not/break/the/layout/of/the/message/area/on/a/small/phone/screen?with=query&and=more");
         // Wide things a phone has to cope with: one word with no spaces, a long path, a long code line.
+        M(day(1, 9, 3), "sig11", "https://pics.test/wide.png");
         M(day(1, 9, 4), "sig11", "w".repeat(220));
         M(day(1, 9, 4), "sig11", "/usr/local/lib/python3.12/site-packages/some_package/with/a/very/deeply/nested/directory/structure/file_name_that_never_ends.py");
         M(day(1, 9, 4), "sig11", "run `" + "a_very_long_command_without_any_spaces_".repeat(6) + "` now");
