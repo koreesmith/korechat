@@ -14,18 +14,6 @@ export function keyboardInset(innerHeight, vv) {
   return covered >= KEYBOARD_MIN ? covered : 0;
 }
 
-// In an installed iPhone app the window can be reported shorter than the screen
-// by exactly the height of the status bar, leaving that much empty space (plus
-// the home bar) under the message box. When, and only when, the shortfall is
-// that size, the app is stretched down to the real bottom of the screen. Any
-// other difference is left alone, so a window that really is shorter (a
-// browser bar, a split screen, landscape) is never stretched.
-export function standaloneGap({ standalone, innerWidth, innerHeight, screenHeight, insetTop }) {
-  if (!standalone || !(innerHeight > innerWidth)) return 0;
-  const gap = Math.round(screenHeight - innerHeight);
-  return gap > 0 && gap <= Math.round(insetTop) + 2 ? gap : 0;
-}
-
 // A swipe that opens the menu starts in the left strip of the screen. The very
 // edge is left alone on purpose: phones use it for their own "go back" swipe.
 export const EDGE = 110;
