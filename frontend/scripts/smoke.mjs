@@ -2688,6 +2688,76 @@ for (const on of [false, true]) {
   await ctx.close();
 }
 
+// The away digest: shown after being away, one tap to a place, dismissed; and on a phone.
+const digestPlaces = [
+  { network_id: "n1", network_name: "Ameth", target: "#ameth", name: "#ameth", kind: "mention", count: 6, mentions: 2, replies: 0, first_cursor: "1796000000000000.1",
+    latest: { nick: "erin", text: "newest line", time: new Date().toISOString() }, lines: [{ nick: "erin", text: "koree can you look at this", time: new Date().toISOString() }] },
+  { network_id: "n1", network_name: "Ameth", target: "bob", name: "bob", kind: "dm", count: 2, mentions: 2, replies: 0, first_cursor: "1796000000000000.2",
+    latest: { nick: "bob", text: "private note", time: new Date().toISOString() } },
+  { network_id: "n1", network_name: "Ameth", target: "#agora", name: "#agora", kind: "channel", count: 40, mentions: 0, replies: 0, first_cursor: "1796000000000000.3",
+    latest: { nick: "carol", text: "busy talk", time: new Date().toISOString() } },
+];
+for (const phone of [false, true]) {
+  const errors = [];
+  let step = "";
+  const ctx = await browser.newContext(phone
+    ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }
+    : { viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page, { digest: { places: digestPlaces, total: 3 } });
+  // last seen five hours ago on this device
+  await page.addInitScript(() => { if (!localStorage.getItem("kc_last_seen")) localStorage.setItem("kc_last_seen", String(Date.now() - 5 * 3600000)); });
+  await page.goto(base);
+  try {
+    step = "the summary shows after being away";
+    const card = page.getByTestId("away-digest");
+    await card.waitFor({ timeout: 10000 });
+    const text = await card.innerText();
+    if (!/Away for 5 hours/.test(text)) errors.push("heading: " + text.slice(0, 80));
+    if (!/Mentions and replies[\s\S]*Direct messages[\s\S]*Busiest channels/i.test(text)) errors.push("sections out of order: " + text);
+    if (!/koree can you look at this/.test(text)) errors.push("mention line missing");
+    if (!/2 mentions/.test(text) || !/40 new/.test(text)) errors.push("counts missing");
+    if (phone) {
+      const box = await card.boundingBox();
+      if (!box || box.x < 0 || box.x + box.width > 390.5 || box.y + box.height > 844.5) errors.push("the sheet does not fit: " + JSON.stringify(box));
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      if (over > 0) errors.push("the page slides sideways by " + over);
+      if (shots) await page.screenshot({ path: `${shots}/digest-phone.png` });
+    } else if (shots) await page.screenshot({ path: `${shots}/digest-desktop.png` });
+
+    step = "mark one place read";
+    await card.getByRole("button", { name: "Mark #agora read" }).click();
+    await page.waitForTimeout(300);
+    if (await card.getByText("#agora").count()) errors.push("the place stayed after Mark read");
+    if (!markerPuts.some(m => m.target === "#agora")) errors.push("no read marker sent for #agora");
+
+    step = "tap a place";
+    await card.getByRole("button", { name: /^bob/ }).click();
+    await page.waitForTimeout(500);
+    if (phone ? await card.count() : await card.getByText("private note").count()) errors.push("the place stayed after opening it");
+
+    step = "dismiss";
+    if (phone) {
+      // coming back to the tab after five hours shows the summary again
+      await page.evaluate(() => { localStorage.setItem("kc_last_seen", String(Date.now() - 5 * 3600000)); document.dispatchEvent(new Event("visibilitychange")); });
+      await card.waitFor({ timeout: 10000 });
+    }
+    await card.getByRole("button", { name: "Dismiss" }).first().click();
+    if (await card.count()) errors.push("dismiss did not close it");
+
+    step = "not away: no summary";
+    await page.reload();
+    await page.waitForTimeout(2500);
+    if (await page.getByTestId("away-digest").count()) errors.push("the summary showed although this device was just open");
+  } catch (e) {
+    errors.push(`digest ${phone ? "phone" : "desktop"} (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} away digest${phone ? " on a phone" : ""}${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await ctx.close();
+}
+
 await browser.close();
 await server.close();
 process.exit(failed ? 1 : 0);

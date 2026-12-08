@@ -79,6 +79,8 @@ export function Sidebar(props) {
         )}
       </div>
 
+      {props.topCard}
+
       {/* Networks and their windows */}
       <div className="kc-vscroll" style={{flex:1,overflowY:"auto",paddingTop:2}}>
         {networkOrder.length===0&&(

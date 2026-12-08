@@ -148,6 +148,15 @@ KoreChat works as an installed app on phones and tablets (a "progressive web app
 - The swipe leaves the very edge of the screen alone, since phones use it for "back".
 - Do not unregister the service worker: browsers drop the push subscription with it.
 
+## Away summary
+
+After a quiet stretch KoreChat shows what you missed, so catching up does not mean opening every channel. It appears as a card at the top of the sidebar, or as a sheet over the bottom of the screen on a phone, when you open KoreChat on a device that was last open at least a chosen time ago (Settings, Notifications, "Summary after you were away": never, 1, 3 (default), 8 or 24 hours), and after you clear `/away` having been away for at least five minutes.
+
+- **What it lists.** Mentions and replies to you first (grouped by channel, with who wrote and a short excerpt, and including threads where someone answered something you wrote), then direct messages, then the busiest channels with their counts and newest line. Each place has Open (it opens at the first unread message) and a check mark to mark it read. Dismiss closes it without marking anything; Mark all read does both. It shows ten places, with "Show all" for the rest.
+- **One source of truth.** The counts come from the same read markers as the unread numbers in the sidebar, so what another device has already read is not listed. Muted channels, and windows set to "Nothing" in the notification settings, are left out unless a line in them mentions you. Excerpts are limited to three lines per place, so a very busy channel does not slow it down. It needs message logging, as unread counts do.
+- **Away on this device.** "Away" is measured per device: the time since this browser was last open. A summary is not shown on a device you have never used before.
+- **Not included yet.** A scheduled email or push version of the summary.
+
 ## Push notifications
 
 Mentions, direct messages and reminders can reach a device when KoreChat is closed, through the browser's own push service (Web Push). Turn it on per device in Settings, Notifications, "Push notifications on this device", and use "Send a test" to check it.
@@ -364,6 +373,7 @@ Avatars from other people need the server to offer IRCv3 metadata: `draft/metada
 - The published address is `PUBLIC_URL/avatars/<file>?v=<time>`. The file name contains the account's internal id, and anyone on the IRC network can open the address. The `?v=` part changes when the picture does.
 - It publishes when a connection is made, when a picture is uploaded, and when the switch changes. It never clears a picture on a plain reconnect, so one set from another client is left alone.
 - Your picture is not removed from the server when you delete your account or lose the connection for good; ask the network's staff, or clear it from another client.
+| `GET` | `/api/v1/digest` | What you missed, ordered and capped (`?all=1` for every place), from the same read markers as `/unread` |
 | `GET` | `/api/v1/unread` | Windows with unread lines, from synced read markers |
 | `PUT` | `/api/v1/read-markers` | Mark a window read up to a time |
 | `POST` | `/api/v1/read-markers/all` | Mark every window read |
