@@ -50,3 +50,24 @@ func TestPresenceEmptyISONReplyMarksAskedNicksOffline(t *testing.T) {
 		t.Errorf("zed = %v %v", on, known)
 	}
 }
+
+// The replies are read from whole lines as the connection sees them.
+func TestPresenceIsLearnedFromRawLines(t *testing.T) {
+	c := pushConn("alice")
+	c.presence.noteISON("ISON bob carol")
+	c.intercept(":irc.example.net 303 alice :bob")
+	if on, known := c.presence.lookup("bob", time.Now()); !on || !known {
+		t.Errorf("bob = %v %v", on, known)
+	}
+	if on, known := c.presence.lookup("carol", time.Now()); on || !known {
+		t.Errorf("carol = %v %v, want known offline", on, known)
+	}
+	c.intercept("@time=2026-12-07T12:00:00.000Z :irc.example.net 730 alice :dave!d@h,erin!e@h")
+	if on, _ := c.presence.lookup("erin", time.Now()); !on {
+		t.Error("erin should be online from MONONLINE")
+	}
+	c.intercept(":irc.example.net 731 alice :dave")
+	if on, known := c.presence.lookup("dave", time.Now()); on || !known {
+		t.Errorf("dave = %v %v after MONOFFLINE", on, known)
+	}
+}

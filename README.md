@@ -148,6 +148,19 @@ KoreChat works as an installed app on phones and tablets (a "progressive web app
 - The swipe leaves the very edge of the screen alone, since phones use it for "back".
 - Do not unregister the service worker: browsers drop the push subscription with it.
 
+## Scheduled messages
+
+Write a message now and have it go out later. The bouncer stays connected, so it is sent with no browser open, and it survives a restart. Use the clock next to the emoji and image buttons above the message box: pick "In 1 hour", "This evening", "Tomorrow, 9:00 AM" or "Monday, 9:00 AM", or choose a date and time. Times are in your own time zone, including across daylight saving changes (a time that does not exist, such as 2:30 when the clocks jump forward, is moved on by the jump; a time that happens twice is the first one). Works for channels and direct messages on any network you have. A badge on the clock counts the messages waiting.
+
+- **Waiting messages.** Open the list from the clock menu. Each message can be edited, sent now, or cancelled. A message that has gone out stays in the list for a day, then disappears; it appears in the timeline and history like any other when it is sent.
+- **What can wait.** A plain message, or `/me`. Other commands (`/join`, `/nick` and so on) run when you press Send and cannot be scheduled; the clock says so. A message that really starts with a slash can be scheduled by typing two (`//shrug` is sent as `/shrug`). One line at a time, up to 400 bytes.
+- **Held until someone is back.** For a direct message you can hold it until the other person is online, with a latest time after which it is either sent anyway or dropped, as you choose. The bouncer checks every 30 seconds with `ISON`, and also learns from `MONITOR` notices when your page already uses them. Nothing is sent before the time you chose.
+- **If the server was not running at the due time.** You choose, in the waiting list: keep it there and let you decide (the default; it shows as missed and can be sent, changed or cancelled), or send it late. A message that is only a moment past due when the sender wakes up is not counted as missed.
+- **If the network is down at the due time.** It is tried about once a minute for 15 minutes, then marked "not sent" in the list with a reason (and, if push is on, you get a notification). It stays in the list to send again or cancel.
+- **Limits.** 50 waiting messages per person, up to 90 days ahead.
+- **Backup.** Waiting messages are part of a backup and come back as waiting. One whose time passed while it was a file is handled as missed during downtime, as above, so restoring never sends a pile of old messages at once.
+- **Privacy.** You see and change only your own. A scheduled message is stored as the line that will be sent, so it is readable by anyone with access to the database, like your message history.
+
 ## Away summary
 
 After a quiet stretch KoreChat shows what you missed, so catching up does not mean opening every channel. It appears as a card at the top of the sidebar, or as a sheet over the bottom of the screen on a phone, when you open KoreChat on a device that was last open at least a chosen time ago (Settings, Notifications, "Summary after you were away": never, 1, 3 (default), 8 or 24 hours), and after you clear `/away` having been away for at least five minutes.
@@ -372,6 +385,10 @@ Avatars from other people need the server to offer IRCv3 metadata: `draft/metada
 - The published address is `PUBLIC_URL/avatars/<file>?v=<time>`. The file name contains the account's internal id, and anyone on the IRC network can open the address. The `?v=` part changes when the picture does.
 - It publishes when a connection is made, when a picture is uploaded, and when the switch changes. It never clears a picture on a plain reconnect, so one set from another client is left alone.
 - Your picture is not removed from the server when you delete your account or lose the connection for good; ask the network's staff, or clear it from another client.
+| `GET` `POST` | `/api/v1/scheduled` | Your waiting messages, with limits and the late-message setting; or schedule one (`network_id`, `target`, `text`, `action`, `due_at`, `tz`, and for a held direct message `when_back`, `latest_at`, `on_latest`) |
+| `PUT` `DELETE` | `/api/v1/scheduled/{id}` | Change a message that has not gone out, or cancel it (a finished one is cleared from the list) |
+| `POST` | `/api/v1/scheduled/{id}/send` | Send it now |
+| `PUT` | `/api/v1/scheduled/settings` | `late_policy`: `flag` or `send`, for messages missed during downtime |
 | `GET` | `/api/v1/digest` | What you missed, ordered and capped (`?all=1` for every place), from the same read markers as `/unread` |
 | `GET` | `/api/v1/unread` | Windows with unread lines, from synced read markers |
 | `PUT` | `/api/v1/read-markers` | Mark a window read up to a time |

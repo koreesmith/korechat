@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, passkeyCalls, moveCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, notifyPrefsPuts, sentCommands, sentLines, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, passkeyCalls, moveCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, notifyPrefsPuts, scheduledCalls, sentCommands, sentLines, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -2754,6 +2754,137 @@ for (const phone of [false, true]) {
     errors.push(`digest ${phone ? "phone" : "desktop"} (${step}): ` + e.message.split("\n")[0]);
   }
   console.log(`${errors.length ? "FAIL" : "ok  "} away digest${phone ? " on a phone" : ""}${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await ctx.close();
+}
+
+// Scheduled messages: the clock next to Send, quick choices, /me, refusing commands,
+// holding a direct message, and the waiting list. On a computer and on a phone.
+for (const phone of [false, true]) {
+  const errors = [];
+  let step = "";
+  const ctx = await browser.newContext(phone
+    ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }
+    : { viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  page.on("pageerror", e => errors.push(String(e)));
+  const waiting = [];
+  scheduledCalls.length = 0;
+  await installFixture(page, { scheduled: waiting });
+  await page.goto(base);
+  try {
+    step = "open a channel";
+    if (phone) await page.getByText("☰").first().click({ timeout: 8000 });
+    await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
+    const box = page.getByPlaceholder(/^Message /);
+    await box.waitFor({ timeout: 5000 });
+    const clock = page.getByTestId("schedule");
+    await clock.waitFor({ timeout: 3000 });
+    const cb = await clock.boundingBox();
+    if (!cb || cb.width < 32 || cb.height < 32) errors.push("the clock is too small to tap: " + JSON.stringify(cb));
+    if (cb && cb.x + cb.width > (phone ? 390 : 1280)) errors.push("the clock is off the screen");
+
+    step = "tomorrow 9:00";
+    await box.fill("good morning");
+    await clock.click();
+    const menu = page.getByTestId("schedule-menu");
+    await menu.waitFor({ timeout: 2000 });
+    if (phone) {
+      const mb = await menu.boundingBox();
+      if (!mb || mb.x < 0 || mb.x + mb.width > 390.5) errors.push("the menu does not fit: " + JSON.stringify(mb));
+      if (await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) > 0) errors.push("the page slides sideways");
+      if (shots) await page.screenshot({ path: `${shots}/schedule-phone.png` });
+    } else if (shots) await page.screenshot({ path: `${shots}/schedule-desktop.png` });
+    await menu.getByRole("button", { name: "Tomorrow, 9:00 AM" }).click();
+    await page.waitForTimeout(400);
+    const first = scheduledCalls.find(c => c.method === "POST");
+    if (!first) errors.push("nothing was sent to the server");
+    else {
+      const due = new Date(first.body.due_at), tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+      if (first.body.text !== "good morning" || first.body.target !== "#ameth" || first.body.network_id !== "n1" || first.body.action) errors.push("wrong body: " + JSON.stringify(first.body));
+      if (due.getHours() !== 9 || due.getMinutes() !== 0 || due.getDate() !== tomorrow.getDate()) errors.push("not tomorrow at nine: " + first.body.due_at);
+      if (!first.body.tz) errors.push("no time zone sent");
+    }
+    if (await box.inputValue() !== "") errors.push("the box was not cleared after scheduling");
+    if (await menu.count()) errors.push("the menu stayed open");
+
+    step = "/me";
+    await box.fill("/me waves");
+    await clock.click();
+    await page.getByTestId("schedule-menu").getByRole("button", { name: "In 1 hour" }).click();
+    await page.waitForTimeout(400);
+    const act = scheduledCalls.filter(c => c.method === "POST")[1];
+    if (!act || act.body.text !== "waves" || act.body.action !== true) errors.push("/me body: " + JSON.stringify(act?.body));
+
+    step = "a command is refused";
+    await box.fill("/join #elsewhere");
+    await clock.click();
+    await page.getByTestId("schedule-menu").getByRole("button", { name: "In 1 hour" }).click();
+    await page.getByRole("alert").filter({ hasText: /Only plain messages and \/me/ }).waitFor({ timeout: 2000 });
+    if (scheduledCalls.filter(c => c.method === "POST").length !== 2) errors.push("a command was sent to the server");
+    if (await box.inputValue() !== "/join #elsewhere") errors.push("the box lost the command");
+    await page.getByTestId("schedule-menu").getByRole("button", { name: "Close" }).click();
+    await box.fill("");
+
+    step = "a channel has no hold option";
+    await box.fill("hi");
+    await clock.click();
+    if (await page.getByLabel(/Hold it until/).count()) errors.push("the hold option showed for a channel");
+    await page.getByTestId("schedule-menu").getByRole("button", { name: "Close" }).click();
+    await box.fill("");
+
+    step = "hold a direct message";
+    await page.getByText("AmethBot", { exact: true }).first().click({ timeout: 5000 }).catch(async () => {
+      if (phone) { await page.getByText("☰").first().click(); await page.getByText("AmethBot", { exact: true }).first().click(); }
+    });
+    const dmBox = page.getByPlaceholder(/^Message AmethBot/);
+    await dmBox.waitFor({ timeout: 5000 });
+    await dmBox.fill("welcome back");
+    await page.getByTestId("schedule").click();
+    const m2 = page.getByTestId("schedule-menu");
+    await m2.getByLabel(/Hold it until AmethBot is back/).check();
+    await m2.getByLabel("Latest time", { exact: true }).waitFor({ timeout: 2000 });
+    await m2.getByLabel("At the latest time").selectOption("drop");
+    await m2.getByRole("button", { name: "Tomorrow, 9:00 AM" }).click(); // with a hold this fills the time in
+    await m2.getByTestId("schedule-go").click();
+    await page.waitForTimeout(400);
+    const held = scheduledCalls.filter(c => c.method === "POST")[2];
+    if (!held || !held.body.when_back || held.body.on_latest !== "drop" || !held.body.latest_at || Date.parse(held.body.latest_at) <= Date.parse(held.body.due_at)) errors.push("hold body: " + JSON.stringify(held?.body));
+    if (held && held.body.target !== "AmethBot") errors.push("hold target: " + held.body.target);
+
+    step = "the waiting list";
+    await page.getByTestId("schedule").click();
+    await page.getByTestId("schedule-menu").getByRole("button", { name: /^Waiting messages/ }).click();
+    const panel = page.getByTestId("waiting-panel");
+    await panel.waitFor({ timeout: 2000 });
+    const items = panel.getByTestId("waiting-item");
+    if (await items.count() !== 3) errors.push("waiting items: " + await items.count());
+    if (phone) {
+      const pb = await panel.boundingBox();
+      if (!pb || pb.x < 0 || pb.x + pb.width > 390.5) errors.push("the list does not fit: " + JSON.stringify(pb));
+      if (shots) await page.screenshot({ path: `${shots}/waiting-phone.png` });
+    }
+    if (!/when AmethBot is back \(dropped at/.test(await items.nth(2).innerText())) errors.push("hold text: " + await items.nth(2).innerText());
+
+    step = "edit, send now, cancel";
+    await items.nth(0).getByRole("button", { name: "Edit" }).click();
+    await panel.getByLabel("Message", { exact: true }).fill("good morning, team");
+    await panel.getByRole("button", { name: "Save" }).click();
+    await page.waitForTimeout(300);
+    if (!scheduledCalls.some(c => c.method === "PUT" && c.body.text === "good morning, team")) errors.push("edit not sent");
+    await items.nth(1).getByRole("button", { name: "Send now" }).click();
+    await page.waitForTimeout(300);
+    if (!scheduledCalls.some(c => c.method === "SEND")) errors.push("send now not sent");
+    await items.nth(1).getByRole("button", { name: "Cancel" }).click();
+    await page.waitForTimeout(400);
+    if (await items.count() !== 2) errors.push("cancel did not remove it: " + await items.count());
+    await panel.getByLabel("Messages missed during downtime").selectOption("send");
+    await page.waitForTimeout(300);
+    if (!scheduledCalls.some(c => c.path === "/scheduled/settings" && c.body.late_policy === "send")) errors.push("setting not saved");
+  } catch (e) {
+    errors.push(`schedule ${phone ? "phone" : "desktop"} (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} scheduled messages${phone ? " on a phone" : ""}${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
   await ctx.close();
 }
