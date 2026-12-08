@@ -229,3 +229,9 @@ func (p Prefs) Wants(netID, window string, dm, mention bool, text string, now ti
 	}
 	return p.keywordHit(netID, window, text)
 }
+
+// Silenced is true when nothing from this window notifies the person: it is
+// muted, or set to "nothing" for the window or its network.
+func (p Prefs) Silenced(netID, window string) bool {
+	return p.level(netID, window, !(window != "" && strings.ContainsRune("#&!+", rune(window[0])))) == "none"
+}

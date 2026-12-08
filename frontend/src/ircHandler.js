@@ -557,7 +557,10 @@ export function handleIrcLine(c, netId, raw) {
       }
       case "324": sys(params[1]||STATUS_CHAN,`Mode for ${params[1]}: ${params[2]||""}`); break;
       case "INVITE": ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN,`${from} invited you to ${params[1]}`); break;
-      case "305": case "306": ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN,params[params.length-1]); break;
+      case "305": case "306": // /away set (306) or cleared (305); the page may show what was missed
+        ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN,params[params.length-1]);
+        window.dispatchEvent(new CustomEvent("kc-away",{detail:{on:command==="306"}}));
+        break;
       case "381": ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN,`★ ${params[params.length-1]}`); break;
       case "491": case "464": ensureChan(netId,STATUS_CHAN); sys(STATUS_CHAN,`⚠ OPER failed: ${params[params.length-1]}`); break;
       case "303": { // RPL_ISON: answer to a check made when a conversation was opened

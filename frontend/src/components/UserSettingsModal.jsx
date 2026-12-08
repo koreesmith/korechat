@@ -12,6 +12,7 @@ import { rememberServices, setRememberServices } from "../history.js";
 import { sendTypingEnabled, setSendTypingEnabled } from "../typing.js";
 import { previewsEnabled, setPreviewsEnabled } from "../linkPreview.js";
 import { pauseNote, pauseUntil, setGlobalKeywords } from "../notifyRules.js";
+import { AWAY_CHOICES, awayHours } from "../digest.js";
 import { externalAvatarsEnabled, setExternalAvatarsEnabled } from "../avatars.js";
 import { requestNotifPermission } from "../config.js";
 
@@ -862,6 +863,19 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                   <div style={{fontSize:12,color:T.textFaint,marginTop:12,lineHeight:1.5}}>
                     For one channel, person or network, right-click it in the sidebar and choose Notifications. A channel's setting wins over its network's, which wins over these. Pauses and quiet hours apply on top.
                   </div>
+                </div>
+
+                {/* ── Away summary ── */}
+                <div style={{background:T.bg,borderRadius:8,border:`1px solid ${T.border}`,padding:"16px 18px"}}>
+                  <div style={{...MONO,fontSize:14,fontWeight:700,color:T.textBright,marginBottom:4}}>Summary after you were away</div>
+                  <div style={{fontSize:13,color:T.textFaint,lineHeight:1.5,marginBottom:10}}>
+                    When you come back after this long, KoreChat lists what you missed: mentions and replies first, then direct messages, then the busiest channels. Muted channels are left out unless they mention you. It also shows after you clear /away.
+                  </div>
+                  <select aria-label="Show the summary after being away for" defaultValue={awayHours(localStorage.getItem("kc_away_hours"))}
+                    onChange={e=>localStorage.setItem("kc_away_hours",e.target.value)}
+                    style={{background:T.bgInput,border:`1px solid ${T.border}`,color:T.text,borderRadius:5,padding:"6px 8px",fontSize:14}}>
+                    {AWAY_CHOICES.map(([h,label])=><option key={h} value={h}>{label}</option>)}
+                  </select>
                 </div>
 
                 {/* ── Notifications ── */}

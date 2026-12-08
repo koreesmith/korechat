@@ -90,7 +90,7 @@ function solidPng(w, h) {
 const WIDE_PNG = solidPng(900, 240);
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
-export async function installFixture(page, { shareAvailable = true, pushOff = false, pushTestGone = false, authed = true, theme = "dark", unread = null, passkeys = null, move = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
+export async function installFixture(page, { digest = null, shareAvailable = true, pushOff = false, pushTestGone = false, authed = true, theme = "dark", unread = null, passkeys = null, move = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
   let shareState = true; // the person's choice about publishing their picture
   // Pictures other users publish live on their own hosts.
   await page.route(/^https:\/\/avatars\.test\//, route => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
@@ -188,6 +188,7 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
     }
     const json = (body, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (path === "/digest") return json(digest ? { enabled: true, places: route.request().url().includes("all=1") ? digest.all || digest.places : digest.places, total: digest.total ?? digest.places.length } : { enabled: true, places: [], total: 0 });
     if (path === "/unread") return json({ enabled: !!unread, windows: unread || [] });
     if (path === "/read-markers" && route.request().method() === "PUT") { markerPuts.push(route.request().postDataJSON()); return route.fulfill({ status: 204 }); }
     if (path === "/read-markers/all") { markAllCalls.push(Date.now()); return route.fulfill({ status: 204 }); }

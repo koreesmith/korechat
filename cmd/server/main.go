@@ -275,6 +275,7 @@ func main() {
 		r.Get("/api/v1/preview", api.GetPreview)
 		r.Get("/api/v1/preview/image", api.GetPreviewImage)
 		r.Get("/api/v1/unread", api.GetUnread)
+		r.Get("/api/v1/digest", api.GetDigest)
 		r.Put("/api/v1/read-markers", api.SetReadMarker)
 		r.Post("/api/v1/read-markers/all", api.MarkAllRead)
 

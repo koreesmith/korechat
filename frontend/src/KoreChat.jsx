@@ -38,6 +38,8 @@ import { useAppHeight, useMenuSwipe } from "./useTouch.js";
 import { handleCodeUpload as handleCodeUploadImpl, handlePhotoUpload as handlePhotoUploadImpl } from "./uploads.js";
 import { ContextMenus } from "./components/ContextMenus.jsx";
 import { NotifyDialog } from "./components/NotifyDialog.jsx";
+import { AwayDigest } from "./components/AwayDigest.jsx";
+import { awayFor, awayHours, wasAway } from "./digest.js";
 import { ChatHeader } from "./components/ChatHeader.jsx";
 import { MessageList } from "./components/MessageList.jsx";
 import { MemberList } from "./components/MemberList.jsx";
@@ -386,6 +388,65 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
     const t = setTimeout(() => { saveRemotePrefs(notifPrefs, muted); }, 800);
     return () => clearTimeout(t);
   }, [notifPrefs, muted]);
+
+  // ── away digest ────────────────────────────────────────────────────────────
+  // After a quiet stretch (this device not open for a few hours, or /away
+  // cleared) a summary of what was missed is offered. The numbers come from the
+  // bouncer's read markers, so what another device has read is not listed.
+  const [digest, setDigest] = useState(null);     // { places, total }
+  const [digestAway, setDigestAway] = useState("");
+  const [digestAll, setDigestAll] = useState(false);
+  const loadDigest = useCallback(async (all, awayText) => {
+    const d = await API.getDigest(all);
+    if (!d || !d.enabled || !d.places?.length) { if (!all) setDigest(null); return; }
+    setDigest(d);
+    setDigestAll(!!all);
+    if (awayText !== undefined) setDigestAway(awayText);
+  }, []);
+  useEffect(() => {
+    const check = () => {
+      const now = Date.now();
+      const seen = Number(localStorage.getItem("kc_last_seen")) || 0;
+      const hours = awayHours(localStorage.getItem("kc_away_hours"));
+      if (wasAway(seen, now, hours)) setTimeout(() => loadDigest(false, awayFor(seen, now)), 1500);
+      localStorage.setItem("kc_last_seen", String(now));
+    };
+    check();
+    const beat = () => { if (document.visibilityState === "visible") localStorage.setItem("kc_last_seen", String(Date.now())); };
+    const onVis = () => { if (document.visibilityState === "visible") check(); else beat(); };
+    const t = setInterval(beat, 60000);
+    document.addEventListener("visibilitychange", onVis);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
+  }, [loadDigest]);
+  useEffect(() => {
+    let since = 0;
+    const onAway = e => {
+      if (e.detail.on) { since = Date.now(); return; }
+      if (since && Date.now() - since >= 5 * 60000 && awayHours(localStorage.getItem("kc_away_hours")) !== 0) loadDigest(false, awayFor(since, Date.now()));
+      since = 0;
+    };
+    window.addEventListener("kc-away", onAway);
+    return () => window.removeEventListener("kc-away", onAway);
+  }, [loadDigest]);
+  const windowName = (netId, name) => {
+    const hit = Object.keys(channelsRef.current).map(k => k.split("::")).find(([n, w]) => n === netId && w.toLowerCase() === String(name).toLowerCase());
+    return hit ? hit[1] : name;
+  };
+  const dropPlace = p => setDigest(d => {
+    if (!d) return d;
+    const places = d.places.filter(x => !(x.network_id === p.network_id && x.target === p.target));
+    return places.length ? { ...d, places, total: Math.max(0, d.total - 1) } : null;
+  });
+  const openDigestPlace = p => {
+    goToResult({ network_id: p.network_id, channel: windowName(p.network_id, p.name), cursor: p.first_cursor });
+    dropPlace(p);
+    if (isMobile) { setDigest(null); setSidebarOpen(false); }
+  };
+  const markDigestPlaceRead = p => {
+    API.setReadMarker(p.network_id, p.name, new Date().toISOString());
+    dispatch({ type: "CLEAR_UNREAD", netId: p.network_id, chan: windowName(p.network_id, p.name) });
+    dropPlace(p);
+  };
 
   // Clicking a push notification opens the window it is about, in this page if
   // it is open, or in a new one (?open=) that was started by the click.
@@ -1063,6 +1124,10 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
       )}
 
       <ContextMenus openNotify={setNotifyFor} notifPrefs={notifPrefs} saveNotifPrefs={saveNotifPrefs} openProfile={openProfile} activeMembers={activeMembers} activeNet={activeNet} openQuery={openQuery} chanCtxMenu={chanCtxMenu} setChanCtxMenu={setChanCtxMenu} isStarred={isStarred} toggleStar={toggleStar} isMuted={isMuted} toggleMute={toggleMute} isDefault={isDefault} toggleDefault={toggleDefault} connections={connections} dispatch={dispatch} dmCtxMenu={dmCtxMenu} setDmCtxMenu={setDmCtxMenu} ensureChan={ensureChan} setIgnoredNicks={setIgnoredNicks} monitorUnsupportedRef={monitorUnsupportedRef} msgNickMenu={msgNickMenu} setMsgNickMenu={setMsgNickMenu} channels={channels}/>
+      {isMobile&&digest&&<AwayDigest digest={digest} away={digestAway} isMobile={isMobile} showingAll={digestAll}
+          onOpen={openDigestPlace} onMarkRead={markDigestPlaceRead}
+          onMarkAll={()=>{ markAllRead(); setDigest(null); }}
+          onShowAll={()=>loadDigest(true)} onDismiss={()=>setDigest(null)}/>}
       {notifyFor&&<NotifyDialog target={notifyFor} notifPrefs={notifPrefs} saveNotifPrefs={saveNotifPrefs} isMuted={isMuted} onClose={()=>setNotifyFor(null)}/>}
 
       {/* ── Mobile overlay ── */}
@@ -1073,6 +1138,10 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
 
       {/* ── Sidebar ── */}
       {(!isMobile&&showLeftSidebar||sidebarOpen)&&<Sidebar
+        topCard={!isMobile&&digest?<AwayDigest digest={digest} away={digestAway} isMobile={isMobile} showingAll={digestAll}
+                  onOpen={openDigestPlace} onMarkRead={markDigestPlaceRead}
+                  onMarkAll={()=>{ markAllRead(); setDigest(null); }}
+                  onShowAll={()=>loadDigest(true)} onDismiss={()=>setDigest(null)}/>:null}
         isMobile={isMobile}
         leftWidth={leftWidth}
         unreadOnly={unreadOnly}
