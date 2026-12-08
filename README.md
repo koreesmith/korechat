@@ -155,7 +155,6 @@ After a quiet stretch KoreChat shows what you missed, so catching up does not me
 - **What it lists.** Mentions and replies to you first (grouped by channel, with who wrote and a short excerpt, and including threads where someone answered something you wrote), then direct messages, then the busiest channels with their counts and newest line. Each place has Open (it opens at the first unread message) and a check mark to mark it read. Dismiss closes it without marking anything; Mark all read does both. It shows ten places, with "Show all" for the rest.
 - **One source of truth.** The counts come from the same read markers as the unread numbers in the sidebar, so what another device has already read is not listed. Muted channels, and windows set to "Nothing" in the notification settings, are left out unless a line in them mentions you. Excerpts are limited to three lines per place, so a very busy channel does not slow it down. It needs message logging, as unread counts do.
 - **Away on this device.** "Away" is measured per device: the time since this browser was last open. A summary is not shown on a device you have never used before.
-- **Not included yet.** A scheduled email or push version of the summary.
 
 ## Push notifications
 
