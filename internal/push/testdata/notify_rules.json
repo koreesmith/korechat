@@ -1,0 +1,811 @@
+[
+ {
+  "name": "default: channel line that is not a mention",
+  "prefs": {},
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "default: channel mention",
+  "prefs": {},
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "12:00",
+  "want": true
+ },
+ {
+  "name": "default: direct message",
+  "prefs": {},
+  "net": "n1",
+  "window": "bob",
+  "dm": true,
+  "mention": true,
+  "text": "",
+  "time": "12:00",
+  "want": true
+ },
+ {
+  "name": "window all beats network none",
+  "prefs": {
+   "levels": {
+    "n1::#a": "all"
+   },
+   "netLevels": {
+    "n1": "none"
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "",
+  "time": "12:00",
+  "want": true
+ },
+ {
+  "name": "window none beats network all",
+  "prefs": {
+   "levels": {
+    "n1::#a": "none"
+   },
+   "netLevels": {
+    "n1": "all"
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "window mentions beats network all",
+  "prefs": {
+   "levels": {
+    "n1::#a": "mentions"
+   },
+   "netLevels": {
+    "n1": "all"
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "network all applies to a channel with no setting",
+  "prefs": {
+   "netLevels": {
+    "n1": "all"
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "",
+  "time": "12:00",
+  "want": true
+ },
+ {
+  "name": "network none applies to a channel with no setting",
+  "prefs": {
+   "netLevels": {
+    "n1": "none"
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "network none applies to direct messages too",
+  "prefs": {
+   "netLevels": {
+    "n1": "none"
+   }
+  },
+  "net": "n1",
+  "window": "bob",
+  "dm": true,
+  "mention": true,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "network setting for another network is ignored",
+  "prefs": {
+   "netLevels": {
+    "n2": "all"
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "network mentions makes a direct message mention only",
+  "prefs": {
+   "netLevels": {
+    "n1": "mentions"
+   }
+  },
+  "net": "n1",
+  "window": "bob",
+  "dm": true,
+  "mention": false,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "muted beats a window all",
+  "prefs": {
+   "levels": {
+    "n1::#a": "all"
+   },
+   "muted": {
+    "n1": [
+     "#a"
+    ]
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "muted beats keywords",
+  "prefs": {
+   "keywords": [
+    "deploy"
+   ],
+   "muted": {
+    "n1": [
+     "#a"
+    ]
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "deploy now",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "window names ignore case",
+  "prefs": {
+   "levels": {
+    "n1::#A": "all"
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "",
+  "time": "12:00",
+  "want": true
+ },
+ {
+  "name": "bogus level is ignored",
+  "prefs": {
+   "levels": {
+    "n1::#a": "loud"
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "global keyword in a channel",
+  "prefs": {
+   "keywords": [
+    "deploy"
+   ]
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "starting the deploy now",
+  "time": "12:00",
+  "want": true
+ },
+ {
+  "name": "keyword is a whole word",
+  "prefs": {
+   "keywords": [
+    "deploy"
+   ]
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "redeployed it",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "keyword ignores case",
+  "prefs": {
+   "keywords": [
+    "Deploy"
+   ]
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "DEPLOY done",
+  "time": "12:00",
+  "want": true
+ },
+ {
+  "name": "keyword for this window only",
+  "prefs": {
+   "windowKeywords": {
+    "n1::#a": [
+     "lunch"
+    ]
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "who wants lunch",
+  "time": "12:00",
+  "want": true
+ },
+ {
+  "name": "keyword for another window does not apply",
+  "prefs": {
+   "windowKeywords": {
+    "n1::#b": [
+     "lunch"
+    ]
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "who wants lunch",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "keyword with a blank entry",
+  "prefs": {
+   "keywords": [
+    "  ",
+    ""
+   ]
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "anything",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "keyword does not override nothing",
+  "prefs": {
+   "keywords": [
+    "deploy"
+   ],
+   "levels": {
+    "n1::#a": "none"
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "deploy",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "keyword when mentions switch is off",
+  "prefs": {
+   "mentions": false,
+   "keywords": [
+    "deploy"
+   ]
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "deploy",
+  "time": "12:00",
+  "want": true
+ },
+ {
+  "name": "mention when mentions switch is off",
+  "prefs": {
+   "mentions": false
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "keyword in a direct message at mentions level",
+  "prefs": {
+   "keywords": [
+    "urgent"
+   ],
+   "levels": {
+    "n1::bob": "mentions"
+   }
+  },
+  "net": "n1",
+  "window": "bob",
+  "dm": true,
+  "mention": false,
+  "text": "this is urgent",
+  "time": "12:00",
+  "want": true
+ },
+ {
+  "name": "direct messages switched off",
+  "prefs": {
+   "dms": false
+  },
+  "net": "n1",
+  "window": "bob",
+  "dm": true,
+  "mention": true,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "direct messages off beats a window all",
+  "prefs": {
+   "dms": false,
+   "levels": {
+    "n1::bob": "all"
+   }
+  },
+  "net": "n1",
+  "window": "bob",
+  "dm": true,
+  "mention": false,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "pause stops a direct message",
+  "prefs": {
+   "dndUntil": 4102444800000
+  },
+  "net": "n1",
+  "window": "bob",
+  "dm": true,
+  "mention": true,
+  "text": "",
+  "time": "12:00",
+  "want": false
+ },
+ {
+  "name": "a pause in the past does nothing",
+  "prefs": {
+   "dndUntil": 1
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "12:00",
+  "want": true
+ },
+ {
+  "name": "quiet hours stop a mention",
+  "prefs": {
+   "quiet": {
+    "enabled": true,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": false
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "23:00",
+  "want": false
+ },
+ {
+  "name": "quiet hours across midnight, early morning",
+  "prefs": {
+   "quiet": {
+    "enabled": true,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": false
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "03:00",
+  "want": false
+ },
+ {
+  "name": "quiet hours end at the end time",
+  "prefs": {
+   "quiet": {
+    "enabled": true,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": false
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "07:00",
+  "want": true
+ },
+ {
+  "name": "outside quiet hours",
+  "prefs": {
+   "quiet": {
+    "enabled": true,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": false
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "12:00",
+  "want": true
+ },
+ {
+  "name": "quiet hours off",
+  "prefs": {
+   "quiet": {
+    "enabled": false,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": false
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "23:00",
+  "want": true
+ },
+ {
+  "name": "quiet hours stop a direct message by default",
+  "prefs": {
+   "quiet": {
+    "enabled": true,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": false
+   }
+  },
+  "net": "n1",
+  "window": "bob",
+  "dm": true,
+  "mention": true,
+  "text": "",
+  "time": "23:00",
+  "want": false
+ },
+ {
+  "name": "quiet hours allow a direct message when asked",
+  "prefs": {
+   "quiet": {
+    "enabled": true,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": true
+   }
+  },
+  "net": "n1",
+  "window": "bob",
+  "dm": true,
+  "mention": true,
+  "text": "",
+  "time": "23:00",
+  "want": true
+ },
+ {
+  "name": "quiet hours with allow direct messages still stop a channel",
+  "prefs": {
+   "quiet": {
+    "enabled": true,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": true
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "23:00",
+  "want": false
+ },
+ {
+  "name": "quiet hours do not rescue a window set to nothing",
+  "prefs": {
+   "quiet": {
+    "enabled": true,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": true
+   },
+   "levels": {
+    "n1::bob": "none"
+   }
+  },
+  "net": "n1",
+  "window": "bob",
+  "dm": true,
+  "mention": true,
+  "text": "",
+  "time": "23:00",
+  "want": false
+ },
+ {
+  "name": "quiet hours with a bad time are ignored",
+  "prefs": {
+   "quiet": {
+    "enabled": true,
+    "start": "late",
+    "end": "07:00",
+    "allowDMs": false
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "23:00",
+  "want": true
+ },
+ {
+  "name": "window quiet hours stop that window",
+  "prefs": {
+   "windowQuiet": {
+    "n1::#a": {
+     "enabled": true,
+     "start": "09:00",
+     "end": "17:00",
+     "allowDMs": false
+    }
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "10:00",
+  "want": false
+ },
+ {
+  "name": "window quiet hours leave other windows alone",
+  "prefs": {
+   "windowQuiet": {
+    "n1::#b": {
+     "enabled": true,
+     "start": "09:00",
+     "end": "17:00",
+     "allowDMs": false
+    }
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "10:00",
+  "want": true
+ },
+ {
+  "name": "window quiet hours outside the range",
+  "prefs": {
+   "windowQuiet": {
+    "n1::#a": {
+     "enabled": true,
+     "start": "09:00",
+     "end": "17:00",
+     "allowDMs": false
+    }
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "18:00",
+  "want": true
+ },
+ {
+  "name": "window quiet hours allow a direct message when asked",
+  "prefs": {
+   "windowQuiet": {
+    "n1::bob": {
+     "enabled": true,
+     "start": "09:00",
+     "end": "17:00",
+     "allowDMs": true
+    }
+   }
+  },
+  "net": "n1",
+  "window": "bob",
+  "dm": true,
+  "mention": true,
+  "text": "",
+  "time": "10:00",
+  "want": true
+ },
+ {
+  "name": "global quiet still applies when the window has none",
+  "prefs": {
+   "quiet": {
+    "enabled": true,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": false
+   },
+   "windowQuiet": {
+    "n1::#a": {
+     "enabled": false,
+     "start": "09:00",
+     "end": "17:00",
+     "allowDMs": false
+    }
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "23:00",
+  "want": false
+ },
+ {
+  "name": "window quiet applies on top of open global quiet",
+  "prefs": {
+   "quiet": {
+    "enabled": true,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": false
+   },
+   "windowQuiet": {
+    "n1::#a": {
+     "enabled": true,
+     "start": "09:00",
+     "end": "17:00",
+     "allowDMs": false
+    }
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": true,
+  "text": "",
+  "time": "10:00",
+  "want": false
+ },
+ {
+  "name": "allow direct messages on one quiet does not open the other",
+  "prefs": {
+   "quiet": {
+    "enabled": true,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": true
+   },
+   "windowQuiet": {
+    "n1::bob": {
+     "enabled": true,
+     "start": "22:00",
+     "end": "07:00",
+     "allowDMs": false
+    }
+   }
+  },
+  "net": "n1",
+  "window": "bob",
+  "dm": true,
+  "mention": true,
+  "text": "",
+  "time": "23:00",
+  "want": false
+ },
+ {
+  "name": "every message level still obeys quiet hours",
+  "prefs": {
+   "levels": {
+    "n1::#a": "all"
+   },
+   "quiet": {
+    "enabled": true,
+    "start": "22:00",
+    "end": "07:00",
+    "allowDMs": false
+   }
+  },
+  "net": "n1",
+  "window": "#a",
+  "dm": false,
+  "mention": false,
+  "text": "",
+  "time": "23:00",
+  "want": false
+ }
+]

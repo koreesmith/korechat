@@ -23,6 +23,9 @@ type Store interface {
 	UserPushSubs(userID string) ([]*store.PushSub, error)
 	DeletePushSubID(id int64) error
 	PushSent(id int64, ok bool) (int, error)
+	// UserNotifyPrefs is the person's own saved settings; found is false when
+	// they have none, and each device's copy is used instead.
+	UserNotifyPrefs(userID string) (prefs string, updated time.Time, found bool, err error)
 }
 
 // Disabled says whether an account is switched off or gone, so it gets nothing.
@@ -88,9 +91,10 @@ func (s *Service) deliverEvent(ev bnc.PushEvent) {
 		return
 	}
 	now := s.now()
+	own := s.ownPrefs(ev.UserID)
 	for _, sub := range subs {
-		prefs := ParsePrefs(sub.Prefs)
-		if !prefs.Wants(ev.NetworkID, ev.Window, ev.DM, ev.Mention, now) {
+		prefs := prefsFor(sub, own)
+		if !prefs.Wants(ev.NetworkID, ev.Window, ev.DM, ev.Mention, ev.Text, now) {
 			continue
 		}
 		if !s.pace(sub.ID, ev.NetworkID+"::"+ev.Window, now) {
@@ -100,12 +104,40 @@ func (s *Service) deliverEvent(ev bnc.PushEvent) {
 	}
 }
 
+// ownPrefs is the person's saved settings, or nil when they have none.
+func (s *Service) ownPrefs(userID string) *Prefs {
+	raw, _, found, err := s.db.UserNotifyPrefs(userID)
+	if err != nil || !found {
+		return nil
+	}
+	p := ParsePrefs(raw)
+	return &p
+}
+
+// prefsFor: the person's own settings when they have saved any, so every
+// device follows the same rules; otherwise what the device sent. The device's
+// time zone is kept, because quiet hours are read in it.
+func prefsFor(sub *store.PushSub, own *Prefs) Prefs {
+	dev := ParsePrefs(sub.Prefs)
+	if own == nil {
+		return dev
+	}
+	p := *own
+	if p.TZ == "" {
+		p.TZ = dev.TZ
+	}
+	return p
+}
+
 func eventPayload(ev bnc.PushEvent, withText bool) Payload {
 	p := Payload{Tag: "kc-" + ev.NetworkID + "-" + strings.ToLower(ev.Window), NetID: ev.NetworkID, Window: ev.Window}
 	if ev.DM {
 		p.Kind, p.Title, p.Body = "dm", ev.Nick, "Sent you a direct message"
 	} else {
 		p.Kind, p.Title, p.Body = "mention", ev.Window, ev.Nick+" mentioned you"
+		if !ev.Mention {
+			p.Body = ev.Nick + " used a word you listen for"
+		}
 	}
 	if withText {
 		p.Body = clipText(ev.Text)
@@ -156,9 +188,10 @@ func (s *Service) Reminder(userID, netID, window, nick, text string) bool {
 		return false
 	}
 	now := s.now()
+	own := s.ownPrefs(userID)
 	reached := false
 	for _, sub := range subs {
-		if ParsePrefs(sub.Prefs).Paused(now) {
+		if prefsFor(sub, own).Paused(now) {
 			continue
 		}
 		p := Payload{Kind: "reminder", Title: "Reminder", Body: "A message you saved is due", Tag: "kc-reminder-" + netID + "-" + strings.ToLower(window), NetID: netID, Window: window}

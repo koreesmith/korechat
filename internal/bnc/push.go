@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// PushEvent is a live message that mentions the person or is a direct
-// message to them, which arrived while no browser was attached to receive it.
+// PushEvent is a live direct message or channel line which arrived while no
+// browser was attached to receive it. Mention says whether it names the person.
 type PushEvent struct {
 	UserID      string
 	NetworkID   string
@@ -91,7 +91,9 @@ func (c *Conn) pushEventFor(line string, now time.Time) (PushEvent, bool) {
 	}
 	ev.Window = target
 	ev.Mention = mentionsNick(text, me)
-	return ev, ev.Mention // a channel line only matters when it names the person
+	// A channel line that does not name the person can still matter: they may
+	// have set a keyword for it. The push service decides.
+	return ev, true
 }
 
 // splitTags separates "@a=b;c=d " from the rest of a line.

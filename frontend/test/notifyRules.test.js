@@ -54,3 +54,44 @@ test("master switches, visibility and do not disturb", () => {
   assert.equal(shouldNotify({ ...base, prefs: { dndUntil: now.getTime() + 5000 }, isDM: true, isMention: true, now }), false);
   assert.equal(shouldNotify({ ...base, prefs: { quiet: { enabled: true, start: "11:00", end: "13:00" } }, isDM: true, isMention: true, now }), false);
 });
+
+// The same cases the server runs (internal/push/rules_cases_test.go), so the
+// page and the push service cannot drift apart.
+import { readFileSync } from "node:fs";
+import { keywordHit, effectiveText, netOf } from "../src/notifyRules.js";
+
+const shared = JSON.parse(readFileSync(new URL("../../internal/push/testdata/notify_rules.json", import.meta.url), "utf8"));
+
+test("the shared precedence cases give the same answers as the server", () => {
+  assert.ok(shared.length >= 40);
+  for (const c of shared) {
+    const [h, m] = c.time.split(":").map(Number);
+    const prefs = { ...c.prefs };
+    const muted = !!(prefs.muted && (prefs.muted[c.net] || []).includes(c.window));
+    delete prefs.muted;
+    const got = shouldNotify({ prefs, key: `${c.net}::${c.window}`, isDM: c.dm, isMention: c.mention, text: c.text, muted, tabVisible: false, now: at(h, m) });
+    assert.equal(got, c.want, c.name);
+  }
+});
+
+test("keywords: whole words, any case, global plus window", () => {
+  const prefs = { keywords: ["Deploy"], windowKeywords: { "n1::#a": ["lunch"] } };
+  assert.equal(keywordHit(prefs, "n1::#a", "time to DEPLOY"), true);
+  assert.equal(keywordHit(prefs, "n1::#a", "redeployed"), false);
+  assert.equal(keywordHit(prefs, "n1::#a", "lunch?"), true);
+  assert.equal(keywordHit(prefs, "n1::#b", "lunch?"), false);
+  assert.equal(netOf("n1::#a"), "n1");
+});
+
+test("the effective result reads in plain words", () => {
+  const now = at(12);
+  assert.equal(effectiveText({}, "n1::#a", false, false, now), "Only mentions notify you");
+  assert.equal(effectiveText({}, "n1::bob", true, false, now), "Every message notifies you");
+  assert.equal(effectiveText({}, "n1::#a", false, true, now), "Muted: nothing notifies you");
+  assert.equal(effectiveText({ keywords: ["x"] }, "n1::#a", false, false, now), "Only mentions and your keywords notify you");
+  assert.equal(effectiveText({ netLevels: { n1: "all" } }, "n1::#a", false, false, now), "Every message notifies you (the network's setting)");
+  assert.equal(effectiveText({ netLevels: { n1: "all" }, levels: { "n1::#a": "none" } }, "n1::#a", false, false, now), "Nothing notifies you (set for this one)");
+  const quiet = { quiet: { enabled: true, start: "11:00", end: "13:30" } };
+  assert.equal(effectiveText(quiet, "n1::#a", false, false, now), "Only mentions notify you. Quiet until 1:30 PM");
+  assert.equal(effectiveText({ quiet: { ...quiet.quiet, allowDMs: true } }, "n1::bob", true, false, now), "Every message notifies you. Quiet hours are on, but direct messages still come through");
+});

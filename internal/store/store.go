@@ -515,6 +515,18 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v30 (passkeys): %w", err)
 	}
 
+	// v31: a person's notification settings, one record that follows them
+	// between devices. prefs is the JSON the page keeps (levels, keywords,
+	// quiet hours, ...). A person with no row here keeps using the copy each
+	// device sent with its push subscription.
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS user_notify_prefs (
+		user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+		prefs      TEXT NOT NULL DEFAULT '{}',
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`); err != nil {
+		return fmt.Errorf("migrate v31 (user_notify_prefs): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
