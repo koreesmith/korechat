@@ -149,3 +149,24 @@ export function effectiveText(prefs, key, isDM, muted, now = new Date()) {
   }
   return out;
 }
+
+// ── Editing, kept pure so the screen stays simple and the edits can be tested.
+// Each returns new preferences; an empty choice removes the entry so settings
+// nobody changed stay absent (and old settings keep working untouched).
+const without = (map, key) => { const out = { ...(map || {}) }; delete out[key]; return out; };
+const put = (prefs, field, key, value, empty) => ({
+  ...prefs, [field]: empty ? without(prefs?.[field], key) : { ...(prefs?.[field] || {}), [key]: value },
+});
+
+// level: "all" | "mentions" | "none", or "" to follow the network (or the default).
+export const setWindowLevel = (prefs, key, level) => put(prefs, "levels", key, level, !LEVELS.includes(level));
+export const setNetLevel = (prefs, netId, level) => put(prefs, "netLevels", netId, level, !LEVELS.includes(level));
+export const setWindowKeywords = (prefs, key, list) => {
+  const clean = [...new Set((list || []).map(w => String(w).trim()).filter(Boolean))].slice(0, 20);
+  return put(prefs, "windowKeywords", key, clean, clean.length === 0);
+};
+export const setGlobalKeywords = (prefs, list) => {
+  const clean = [...new Set((list || []).map(w => String(w).trim()).filter(Boolean))].slice(0, 50);
+  return { ...prefs, keywords: clean };
+};
+export const setWindowQuiet = (prefs, key, quiet) => put(prefs, "windowQuiet", key, quiet, !quiet);

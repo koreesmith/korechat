@@ -11,7 +11,7 @@ import { Avatar, _avatarCache } from "./Avatar.jsx";
 import { rememberServices, setRememberServices } from "../history.js";
 import { sendTypingEnabled, setSendTypingEnabled } from "../typing.js";
 import { previewsEnabled, setPreviewsEnabled } from "../linkPreview.js";
-import { pauseNote, pauseUntil } from "../notifyRules.js";
+import { pauseNote, pauseUntil, setGlobalKeywords } from "../notifyRules.js";
 import { externalAvatarsEnabled, setExternalAvatarsEnabled } from "../avatars.js";
 import { requestNotifPermission } from "../config.js";
 
@@ -845,8 +845,22 @@ export function UserSettingsModal({ onClose, notifPerms, setNotifPerms, notifPre
                         style={{background:T.bgInput,border:`1px solid ${T.border}`,color:T.text,borderRadius:5,padding:"4px 6px"}}/>
                     </div>
                   )}
+                  {notifPrefs.quiet?.enabled&&(
+                    <label style={{display:"flex",alignItems:"center",gap:8,fontSize:13,color:T.textDim,marginTop:10}}>
+                      <input type="checkbox" checked={!!notifPrefs.quiet.allowDMs}
+                        onChange={e=>saveNotifPrefs({...notifPrefs,quiet:{...notifPrefs.quiet,allowDMs:e.target.checked}})}/>
+                      Still allow direct messages during quiet hours
+                    </label>
+                  )}
+                  <div style={{borderTop:`1px solid ${T.borderFaint}`,marginTop:12,paddingTop:12}}>
+                    <div style={{fontSize:14,color:T.text,fontWeight:500}}>Keywords</div>
+                    <div style={{fontSize:12,color:T.textFaint,margin:"2px 0 6px"}}>Words that notify you like a mention, in every channel. Separate them with commas.</div>
+                    <input aria-label="Keywords" defaultValue={(notifPrefs.keywords||[]).join(", ")} placeholder="deploy, outage"
+                      onBlur={e=>saveNotifPrefs(setGlobalKeywords(notifPrefs,e.target.value.split(",")))}
+                      style={{width:"100%",boxSizing:"border-box",background:T.bgInput,border:`1px solid ${T.border}`,color:T.text,borderRadius:5,padding:"6px 8px",fontSize:14}}/>
+                  </div>
                   <div style={{fontSize:12,color:T.textFaint,marginTop:12,lineHeight:1.5}}>
-                    For one channel or person, right-click it in the sidebar and choose Notifications.
+                    For one channel, person or network, right-click it in the sidebar and choose Notifications. A channel's setting wins over its network's, which wins over these. Pauses and quiet hours apply on top.
                   </div>
                 </div>
 

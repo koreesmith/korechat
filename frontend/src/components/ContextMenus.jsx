@@ -1,4 +1,3 @@
-import { LEVELS, LEVEL_LABEL, levelFor } from "../notifyRules.js";
 import { Avatar } from "./Avatar.jsx";
 import { CtxItem } from "./SidebarParts.jsx";
 import { useTheme } from "../theme.jsx";
@@ -7,13 +6,8 @@ import { MONO } from "../helpers.jsx";
 export function ContextMenus(props) {
   const T = useTheme();
   const { notifPrefs, saveNotifPrefs, openProfile, activeMembers, activeNet, openQuery, chanCtxMenu, setChanCtxMenu, isStarred, toggleStar, isMuted, toggleMute, isDefault, toggleDefault, connections, dispatch, dmCtxMenu, setDmCtxMenu, ensureChan, setIgnoredNicks, monitorUnsupportedRef, msgNickMenu, setMsgNickMenu, channels } = props;
-  // Mentions only, then every message, then nothing, then back.
-  const cycleLevel = (netId, name, isDM) => {
-    const key = `${netId}::${name}`;
-    const cur = levelFor(notifPrefs, key, isDM, false);
-    const next = LEVELS[(LEVELS.indexOf(cur) + 1) % LEVELS.length];
-    saveNotifPrefs({ ...notifPrefs, levels: { ...(notifPrefs.levels || {}), [key]: next } });
-  };
+  // The Notifications screen for a channel or conversation.
+  const openNotify = (netId, name, isDM) => { props.openNotify({ netId, name, isDM }); };
 return (
     <>
       {/* ── Channel context menu ── */}
@@ -31,8 +25,8 @@ return (
             <CtxItem icon={isStarred(chanCtxMenu.netId,chanCtxMenu.chan)?"★":"☆"}
               label={isStarred(chanCtxMenu.netId,chanCtxMenu.chan)?"Unstar":"Star"}
               onClick={()=>{toggleStar(chanCtxMenu.netId,chanCtxMenu.chan);setChanCtxMenu(null);}}/>
-            <CtxItem icon="🔔" label={`Notifications: ${LEVEL_LABEL[levelFor(notifPrefs,`${chanCtxMenu.netId}::${chanCtxMenu.chan}`,false,false)]}`}
-              onClick={()=>cycleLevel(chanCtxMenu.netId,chanCtxMenu.chan,false)}/>
+            <CtxItem icon="🔔" label="Notifications…"
+              onClick={()=>{openNotify(chanCtxMenu.netId,chanCtxMenu.chan,false);setChanCtxMenu(null);}}/>
             <CtxItem icon={isMuted(chanCtxMenu.netId,chanCtxMenu.chan)?"🔔":"🔕"}
               label={isMuted(chanCtxMenu.netId,chanCtxMenu.chan)?"Unmute":"Mute"}
               onClick={()=>{toggleMute(chanCtxMenu.netId,chanCtxMenu.chan);setChanCtxMenu(null);}}/>
@@ -80,8 +74,8 @@ return (
             <CtxItem icon={isStarred(dmCtxMenu.netId,dmCtxMenu.nick)?"★":"☆"}
               label={isStarred(dmCtxMenu.netId,dmCtxMenu.nick)?"Unstar":"Star"}
               onClick={()=>{toggleStar(dmCtxMenu.netId,dmCtxMenu.nick);setDmCtxMenu(null);}}/>
-            <CtxItem icon="🔔" label={`Notifications: ${LEVEL_LABEL[levelFor(notifPrefs,`${dmCtxMenu.netId}::${dmCtxMenu.nick}`,true,false)]}`}
-              onClick={()=>cycleLevel(dmCtxMenu.netId,dmCtxMenu.nick,true)}/>
+            <CtxItem icon="🔔" label="Notifications…"
+              onClick={()=>{openNotify(dmCtxMenu.netId,dmCtxMenu.nick,true);setDmCtxMenu(null);}}/>
             <CtxItem icon={isMuted(dmCtxMenu.netId,dmCtxMenu.nick)?"🔔":"🔕"}
               label={isMuted(dmCtxMenu.netId,dmCtxMenu.nick)?"Unmute":"Mute"}
               onClick={()=>{toggleMute(dmCtxMenu.netId,dmCtxMenu.nick);setDmCtxMenu(null);}}/>

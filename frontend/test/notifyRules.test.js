@@ -95,3 +95,30 @@ test("the effective result reads in plain words", () => {
   assert.equal(effectiveText(quiet, "n1::#a", false, false, now), "Only mentions notify you. Quiet until 1:30 PM");
   assert.equal(effectiveText({ quiet: { ...quiet.quiet, allowDMs: true } }, "n1::bob", true, false, now), "Every message notifies you. Quiet hours are on, but direct messages still come through");
 });
+
+import { setWindowLevel, setNetLevel, setWindowKeywords, setGlobalKeywords, setWindowQuiet } from "../src/notifyRules.js";
+
+test("editing a window's settings adds and removes only that entry", () => {
+  let p = setWindowLevel({ mentions: false }, "n1::#a", "all");
+  assert.deepEqual(p, { mentions: false, levels: { "n1::#a": "all" } });
+  p = setWindowLevel(p, "n1::#b", "none");
+  p = setWindowLevel(p, "n1::#a", "");
+  assert.deepEqual(p.levels, { "n1::#b": "none" });
+  assert.deepEqual(setWindowLevel(p, "n1::#b", "").levels, {});
+  assert.equal(setNetLevel({}, "n1", "mentions").netLevels.n1, "mentions");
+  assert.deepEqual(setNetLevel({ netLevels: { n1: "all" } }, "n1", "").netLevels, {});
+});
+
+test("keywords are trimmed, de-duplicated and capped", () => {
+  assert.deepEqual(setWindowKeywords({}, "n1::#a", [" lunch ", "lunch", "", "deploy"]).windowKeywords, { "n1::#a": ["lunch", "deploy"] });
+  assert.deepEqual(setWindowKeywords({ windowKeywords: { "n1::#a": ["x"] } }, "n1::#a", [" "]).windowKeywords, {});
+  assert.equal(setWindowKeywords({}, "k", Array.from({ length: 40 }, (_, i) => "w" + i)).windowKeywords.k.length, 20);
+  assert.deepEqual(setGlobalKeywords({}, ["a", " b ", "a"]).keywords, ["a", "b"]);
+});
+
+test("window quiet hours can be set and cleared", () => {
+  const q = { enabled: true, start: "09:00", end: "17:00", allowDMs: false };
+  const p = setWindowQuiet({}, "n1::#a", q);
+  assert.deepEqual(p.windowQuiet, { "n1::#a": q });
+  assert.deepEqual(setWindowQuiet(p, "n1::#a", null).windowQuiet, {});
+});

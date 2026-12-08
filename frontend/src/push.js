@@ -43,6 +43,23 @@ async function put(sub, prefs, includeText) {
   if (!r.ok) throw new Error((await json(r)).error || "could not register this device");
 }
 
+// The person's notification settings on the server, so they follow them to
+// another device. null when the server cannot be reached.
+export async function loadRemotePrefs() {
+  try {
+    const r = await fetch(`${API_BASE}/notify-prefs`, { credentials: "include" });
+    if (!r.ok) return null;
+    return await json(r);
+  } catch { return null; }
+}
+
+export async function saveRemotePrefs(notifPrefs, muted) {
+  await fetch(`${API_BASE}/notify-prefs`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "include",
+    body: JSON.stringify({ prefs: buildPushPrefs(notifPrefs, muted, tz()) }),
+  }).catch(() => {});
+}
+
 // Ask permission, subscribe this browser, and tell the server.
 export async function enablePush(notifPrefs, muted, includeText) {
   const st = await pushStatus();
