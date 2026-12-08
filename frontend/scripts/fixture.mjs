@@ -69,6 +69,7 @@ export const recheckCalls = [];
 export const ldapSettingsCalls = [];
 export const backupCalls = [];
 export const pushCalls = [];
+export const scheduledCalls = [];
 export const notifyPrefsPuts = [];
 export const sentLines = []; // the text of each chat message the page sent
 export const sentCommands = []; // CLONES and PLAINUSERS lines the page sent
@@ -90,7 +91,7 @@ function solidPng(w, h) {
 const WIDE_PNG = solidPng(900, 240);
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
-export async function installFixture(page, { digest = null, shareAvailable = true, pushOff = false, pushTestGone = false, authed = true, theme = "dark", unread = null, passkeys = null, move = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
+export async function installFixture(page, { scheduled = [], digest = null, shareAvailable = true, pushOff = false, pushTestGone = false, authed = true, theme = "dark", unread = null, passkeys = null, move = null, caps = "echo-message message-tags draft/message-redaction", offered = "draft/chathistory echo-message message-tags sasl=PLAIN,EXTERNAL draft/message-redaction some-vendor-cap" } = {}) {
   let shareState = true; // the person's choice about publishing their picture
   // Pictures other users publish live on their own hosts.
   await page.route(/^https:\/\/avatars\.test\//, route => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
@@ -188,6 +189,28 @@ export async function installFixture(page, { digest = null, shareAvailable = tru
     }
     const json = (body, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (path.startsWith("/scheduled")) {
+      const m = route.request().method();
+      const idm = /^\/scheduled\/(\d+)(\/send)?$/.exec(path);
+      if (path === "/scheduled" && m === "GET") return json({ messages: scheduled, late_policy: "flag", max: 50, max_days: 90, max_bytes: 400 });
+      if (path === "/scheduled" && m === "POST") {
+        const b = route.request().postDataJSON();
+        scheduledCalls.push({ method: m, body: b });
+        if (b.text.length > 300) return json({ error: "that message is too long to schedule" }, 400);
+        const item = { id: scheduled.length + 1, status: "waiting", attempts: 0, on_latest: "send", created_at: new Date().toISOString(), ...b };
+        scheduled.push(item);
+        return json(item, 201);
+      }
+      if (path === "/scheduled/settings") { scheduledCalls.push({ method: m, path, body: route.request().postDataJSON() }); return json({ ok: true }); }
+      if (idm) {
+        const id = Number(idm[1]), i = scheduled.findIndex(x => x.id === id);
+        scheduledCalls.push({ method: idm[2] ? "SEND" : m, id, body: m === "PUT" ? route.request().postDataJSON() : null });
+        if (i < 0) return json({ error: "gone" }, 404);
+        if (idm[2]) { scheduled[i] = { ...scheduled[i], due_at: new Date().toISOString(), status: "waiting", note: "" }; return json({ ok: true }); }
+        if (m === "DELETE") { scheduled.splice(i, 1); return json({ ok: true }); }
+        if (m === "PUT") { scheduled[i] = { ...scheduled[i], ...route.request().postDataJSON(), status: "waiting", note: "" }; return json(scheduled[i]); }
+      }
+    }
     if (path === "/digest") return json(digest ? { enabled: true, places: route.request().url().includes("all=1") ? digest.all || digest.places : digest.places, total: digest.total ?? digest.places.length } : { enabled: true, places: [], total: 0 });
     if (path === "/unread") return json({ enabled: !!unread, windows: unread || [] });
     if (path === "/read-markers" && route.request().method() === "PUT") { markerPuts.push(route.request().postDataJSON()); return route.fulfill({ status: 204 }); }

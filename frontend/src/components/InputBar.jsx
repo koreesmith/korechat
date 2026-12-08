@@ -6,6 +6,8 @@ import { MAX_DIRECT_LINES, splitLines, commandLines, caretOnFirstLine, caretOnLa
 import { createTypingSender, sendTypingEnabled, typingText, useTypers } from "../typing.js";
 import { dragHasFiles, pickAttachment, sizeText } from "../attach.js";
 import { EmojiPicker } from "./EmojiPicker.jsx";
+import { ScheduleMenu } from "./ScheduleMenu.jsx";
+import { scheduleParts } from "../schedule.js";
 import { toIrc, toggleStyle, activeStyles, marksToIrc, stripMarks, deleteRange } from "../ircFormat.js";
 import { applyEmoji, insertAt, loadEmoji, rememberEmoji, replaceShortcodes, searchEmoji, shortcodeAt } from "../emoji.js";
 import { navigate, pushEntry, mergeEntries, isSensitiveInput, redactInput, rememberServices } from "../history.js";
@@ -23,7 +25,7 @@ const toolBtn = off => ({ background:"transparent", border:"none", color:"inheri
   borderRadius:6, padding:"4px 8px", minHeight:40, minWidth:40, display:"inline-flex", alignItems:"center", justifyContent:"center",
   opacity:off?0.4:0.8, flexShrink:0 });
 
-export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, disabled, netId, target, replyTo, onCancelReply, onTyping }) {
+export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, disabled, netId, target, replyTo, onCancelReply, onTyping, networkNames, canSchedule }) {
   const [val,        setVal]      = useState("");
   // Sent lines per window, newest first. Loaded from the server the first
   // time a window is shown, so recall survives reloads and restarts.
@@ -169,6 +171,16 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
         API.addInputHistory(netId, target, kept, secret).catch(() => {});
       }
     }
+  };
+  // What the box holds, ready to be stored for later: one plain line or a /me.
+  const composeScheduled = () => {
+    const lines = splitLines(val).filter(l => stripMarks(l).trim() !== "");
+    if (lines.length === 0) return { error: "Write a message first." };
+    if (lines.length > 1) return { error: "Schedule one line at a time." };
+    const p = scheduleParts(stripMarks(lines[0]).trim() === "" ? "" : lines[0].trim());
+    if (p.error) return p;
+    const text = toIrc(marksToIrc(emojiIndex ? replaceShortcodes(p.text, emojiIndex) : p.text));
+    return { text, action: p.action };
   };
   const clearBox = () => {
     navRef.current = { idx:-1, draft:"" };
@@ -369,6 +381,10 @@ export function InputBar({ onSend, onPhotoUpload, onCodeUpload, label, nick, dis
               <polyline points="8 6 2 12 8 18"/>
             </svg>
           </button>
+        )}
+        {netId&&target&&canSchedule&&(
+          <ScheduleMenu netId={netId} target={target} compose={composeScheduled} done={clearBox} disabled={disabled}
+            canSchedule={canSchedule} networkNames={networkNames}/>
         )}
       </div>
       <div style={{display:"flex",alignItems:"flex-end",gap:10,background:T.bgInput,

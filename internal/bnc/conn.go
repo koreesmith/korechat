@@ -133,6 +133,8 @@ type Conn struct {
 	logFn    LogFunc    // may be nil
 	replayFn ReplayFunc // may be nil; used in Subscribe to fill ring-buffer gaps from Postgres
 
+	presence presence // who was last seen online (ISON, MONITOR)
+
 	mu          sync.Mutex
 	wmu         sync.Mutex // serialises all writes to tcpConn
 	tcpConn     net.Conn
@@ -606,6 +608,9 @@ func (c *Conn) Send(line string) {
 		}
 	}
 	upperBare := strings.ToUpper(bare)
+	if strings.HasPrefix(upperBare, "ISON ") {
+		c.presence.noteISON(bare)
+	}
 
 	// Drop IRC registration commands — the BNC already registered on behalf of
 	// the client. Forwarding CAP LS, USER, or PASS to an already-registered
@@ -1320,6 +1325,14 @@ func (c *Conn) intercept(line string) {
 	}
 	cmd := strings.ToUpper(parts[idx])
 
+	if cmd == "303" || cmd == "730" || cmd == "731" {
+		trailing := ""
+		if i := strings.Index(line[1:], " :"); i >= 0 {
+			trailing = line[i+3:]
+		}
+		c.presence.handle(cmd, trailing, time.Now())
+	}
+
 	switch cmd {
 	case "PING":
 		token := ""
@@ -1627,6 +1640,7 @@ func (c *Conn) intercept(line string) {
 		if len(parts) > idx+1 {
 			nick = parts[idx+1]
 		}
+		c.presence.reset()
 		c.mu.Lock()
 		c.currentNick = nick
 		c.connected = true

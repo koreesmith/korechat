@@ -6,6 +6,15 @@ export const API = {
   createNetwork:     (b)    => fetch(`${API_BASE}/networks`, {
     method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(b), credentials:"include"
   }).then(r => r.json()),
+  scheduledList:     () => fetch(`${API_BASE.replace("/networks","")}/scheduled`, { credentials:"include" }).then(r => r.ok ? r.json() : null).catch(() => null),
+  scheduledSave:     (id, body) => fetch(`${API_BASE.replace("/networks","")}/scheduled${id?"/"+id:""}`, {
+    method:id?"PUT":"POST", headers:{"Content-Type":"application/json"}, credentials:"include", body:JSON.stringify(body)
+  }).then(async r => ({ ok:r.ok, ...(await r.json().catch(() => ({}))) })),
+  scheduledSendNow:  (id) => fetch(`${API_BASE.replace("/networks","")}/scheduled/${id}/send`, { method:"POST", credentials:"include" }).then(r => r.ok),
+  scheduledDelete:   (id) => fetch(`${API_BASE.replace("/networks","")}/scheduled/${id}`, { method:"DELETE", credentials:"include" }).then(r => r.ok),
+  scheduledPolicy:   (late_policy) => fetch(`${API_BASE.replace("/networks","")}/scheduled/settings`, {
+    method:"PUT", headers:{"Content-Type":"application/json"}, credentials:"include", body:JSON.stringify({ late_policy })
+  }).then(r => r.ok),
   getDigest:         (all) => fetch(`${API_BASE.replace("/networks","")}/digest${all?"?all=1":""}`, { credentials:"include" }).then(r => r.ok ? r.json() : null).catch(() => null),
   getUnread:         () => fetch(`${API_BASE.replace("/networks","")}/unread`, { credentials:"include" }).then(r => r.ok ? r.json() : null).catch(() => null),
   setReadMarker:     (networkId, target, time) => fetch(`${API_BASE.replace("/networks","")}/read-markers`, {

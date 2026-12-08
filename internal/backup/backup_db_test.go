@@ -66,6 +66,10 @@ func seed(t *testing.T, db *store.DB, name string, role users.Role, nmsgs int) p
 	exec(`INSERT INTO input_history (user_id, network_id, target, text, created_at) VALUES ($1,$2,'#go-nuts','hello there',$3)`, u.ID, n.ID, base)
 	exec(`INSERT INTO reactions (user_id, network_id, target, msgid, nick, emoji, created_at) VALUES ($1,$2,'#go-nuts',$3,'carol','👍',$4)`, u.ID, n.ID, "m-"+name+"-0", base)
 	exec(`INSERT INTO read_markers (user_id, network_id, target, cursor_ts, cursor_id) VALUES ($1,$2,'#go-nuts',$3,5)`, u.ID, n.ID, base.Add(10*time.Minute))
+	// two messages waiting to be sent and one that already went out (not kept)
+	exec(`INSERT INTO scheduled_messages (user_id, network_id, target, text, due_at, tz) VALUES ($1,$2,'#go-nuts','see you at nine',$3,'America/Chicago')`, u.ID, n.ID, base.Add(48*time.Hour))
+	exec(`INSERT INTO scheduled_messages (user_id, network_id, target, text, action, due_at, when_back, latest_at, on_latest) VALUES ($1,$2,'bob','waves',true,$3,true,$4,'drop')`, u.ID, n.ID, base.Add(49*time.Hour), base.Add(53*time.Hour))
+	exec(`INSERT INTO scheduled_messages (user_id, network_id, target, text, due_at, status, finished_at) VALUES ($1,$2,'#go-nuts','already sent',$3,'sent',$3)`, u.ID, n.ID, base)
 	return person{u: u, net: n.ID}
 }
 
@@ -140,7 +144,7 @@ func TestUserBackupRoundTripsIntoAnotherAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.NetworksCreated != 1 || rep.MessagesAdded != 5 || rep.SavedAdded != 1 || rep.InputAdded != 1 || rep.ReactionsAdded != 1 || rep.MarkersSet != 1 || !rep.SettingsApplied {
+	if rep.NetworksCreated != 1 || rep.MessagesAdded != 5 || rep.SavedAdded != 1 || rep.ScheduledAdded != 2 || rep.InputAdded != 1 || rep.ReactionsAdded != 1 || rep.MarkersSet != 1 || !rep.SettingsApplied {
 		t.Errorf("report: %+v", rep)
 	}
 	if len(rep.NewNetwork) != 1 || rep.NewNetwork[0].UserID != zed.ID {
@@ -157,6 +161,16 @@ func TestUserBackupRoundTripsIntoAnotherAccount(t *testing.T) {
 	}
 	if count(t, db, "message_logs", zed.ID) != 5 || count(t, db, "saved_items", zed.ID) != 1 || count(t, db, "reactions", zed.ID) != 1 {
 		t.Error("data was not restored")
+	}
+	// waiting messages come back as waiting, pointing at the new network; the one already sent does not
+	if count(t, db, "scheduled_messages", zed.ID) != 2 {
+		t.Errorf("%d waiting messages restored, want 2", count(t, db, "scheduled_messages", zed.ID))
+	}
+	var held bool
+	var onLatest, status, netID string
+	if err := db.RawDB().QueryRow(`SELECT when_back, on_latest, status, network_id FROM scheduled_messages WHERE user_id=$1 AND target='bob'`, zed.ID).Scan(&held, &onLatest, &status, &netID); err != nil ||
+		!held || onLatest != "drop" || status != "waiting" || netID != nets[0].ID {
+		t.Errorf("held message restored as held=%v on_latest=%s status=%s net=%s (%v)", held, onLatest, status, netID, err)
 	}
 	// Preferences follow the new network id.
 	var theme, starred, order, defaults string
@@ -178,7 +192,7 @@ func TestUserBackupRoundTripsIntoAnotherAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep2.NetworksCreated != 0 || rep2.NetworksMatched != 1 || rep2.MessagesAdded != 0 || rep2.MessagesExisting != 5 || rep2.SavedAdded != 0 || rep2.InputAdded != 0 || rep2.ReactionsAdded != 0 {
+	if rep2.NetworksCreated != 0 || rep2.NetworksMatched != 1 || rep2.MessagesAdded != 0 || rep2.MessagesExisting != 5 || rep2.SavedAdded != 0 || rep2.ScheduledAdded != 0 || rep2.InputAdded != 0 || rep2.ReactionsAdded != 0 {
 		t.Errorf("second restore added things: %+v", rep2)
 	}
 	if n, _ := db.ListNetworks(zed.ID); len(n) != 1 {
@@ -189,7 +203,7 @@ func TestUserBackupRoundTripsIntoAnotherAccount(t *testing.T) {
 func snapshotOf(t *testing.T, db *store.DB, userID string) string {
 	t.Helper()
 	var parts []string
-	for _, tb := range []string{"networks", "message_logs", "saved_items", "input_history", "reactions", "read_markers", "log_settings"} {
+	for _, tb := range []string{"networks", "message_logs", "saved_items", "input_history", "reactions", "read_markers", "log_settings", "scheduled_messages"} {
 		parts = append(parts, fmt.Sprintf("%s=%d", tb, count(t, db, tb, userID)))
 	}
 	var theme, starred string

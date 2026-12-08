@@ -18,6 +18,7 @@ export function describeReport(report) {
   add(r.messages_added, `${plural(r.messages_added, "message", "messages")} added to the history`);
   add(r.messages_already_there, `${plural(r.messages_already_there, "message", "messages")} already in the history`);
   add(r.saved_added, `${plural(r.saved_added, "saved message", "saved messages")} added`);
+  add(r.scheduled_added, `${plural(r.scheduled_added, "waiting message", "waiting messages")} added`);
   add(r.input_history_added, `${plural(r.input_history_added, "line", "lines")} of typing history added`);
   add(r.reactions_added, `${plural(r.reactions_added, "reaction", "reactions")} added`);
   add(r.read_markers_set, `${plural(r.read_markers_set, "read position", "read positions")} moved forward`);

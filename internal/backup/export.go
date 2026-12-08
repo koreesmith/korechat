@@ -228,6 +228,21 @@ func exportAccount(ctx context.Context, db *sql.DB, w *writer, userID, tag strin
 	}); err != nil {
 		return err
 	}
+	if err := stream(`SELECT network_id, target, text, action, due_at, tz, when_back, latest_at, on_latest, created_at
+		FROM scheduled_messages WHERE user_id=$1 AND status IN ('waiting','sending','missed','failed') ORDER BY id`, kScheduled,
+		func(r *sql.Rows) (interface{}, error) {
+			var d scheduledData
+			var latest sql.NullTime
+			if err := r.Scan(&d.NetworkID, &d.Target, &d.Text, &d.Action, &d.DueAt, &d.TZ, &d.WhenBack, &latest, &d.OnLatest, &d.CreatedAt); err != nil {
+				return nil, err
+			}
+			if latest.Valid {
+				d.LatestAt = &latest.Time
+			}
+			return d, nil
+		}); err != nil {
+		return err
+	}
 	if err := stream(`SELECT network_id, target, text, created_at FROM input_history WHERE user_id=$1 ORDER BY id`, kInput,
 		func(r *sql.Rows) (interface{}, error) {
 			var d inputData

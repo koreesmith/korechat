@@ -74,6 +74,7 @@ const (
 	kReaction   = "reaction"
 	kMessage    = "message"
 	kSetting    = "setting"
+	kScheduled  = "scheduled"
 )
 
 // UserData is an account. In a user backup only the preferences are used.
@@ -142,6 +143,22 @@ type inputData struct {
 	Target    string    `json:"target"`
 	Text      string    `json:"text"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// scheduledData is a message waiting to be sent later. Only messages that have
+// not gone out are kept. On restore they come back as waiting; one whose time
+// has passed is then handled as a message missed during downtime.
+type scheduledData struct {
+	NetworkID string     `json:"network_id"`
+	Target    string     `json:"target"`
+	Text      string     `json:"text"`
+	Action    bool       `json:"action"`
+	DueAt     time.Time  `json:"due_at"`
+	TZ        string     `json:"tz"`
+	WhenBack  bool       `json:"when_back"`
+	LatestAt  *time.Time `json:"latest_at,omitempty"`
+	OnLatest  string     `json:"on_latest"`
+	CreatedAt time.Time  `json:"created_at"`
 }
 
 type markerData struct {
