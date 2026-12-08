@@ -17,6 +17,7 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/koree/korechat/internal/config"
+	"github.com/koree/korechat/internal/store"
 )
 
 // RestoreOptions say how to restore.
@@ -63,6 +64,7 @@ type Report struct {
 	NetworksCreated  int  `json:"networks_created"`
 	NetworksMatched  int  `json:"networks_matched"`
 	SavedAdded       int  `json:"saved_added"`
+	ScheduledAdded   int  `json:"scheduled_added"`
 	InputAdded       int  `json:"input_history_added"`
 	MarkersSet       int  `json:"read_markers_set"`
 	ReactionsAdded   int  `json:"reactions_added"`
@@ -337,6 +339,34 @@ func (p *restorer) record(rec Record) error {
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (user_id, network_id, msgid) DO NOTHING`,
 			a.id, net, clip(d.Target, 256), clip(d.MsgID, 256), clip(d.Nick, 128), clip(d.Text, 16<<10), nz(d.MsgTime), d.RemindAt, d.RemindedAt, nz(d.CreatedAt))
 		return p.added(res, err, &p.rep.SavedAdded)
+	case kScheduled:
+		var d scheduledData
+		net, ok := p.decode(a, rec, &d, func() string { return d.NetworkID })
+		if !ok {
+			return nil
+		}
+		onLatest := d.OnLatest
+		if onLatest != "drop" {
+			onLatest = "send"
+		}
+		if d.Text == "" || len(d.Text) > store.MaxScheduledBytes || strings.ContainsAny(d.Text, "\r\n\x00") || d.Target == "" || len(d.Target) > 64 || strings.ContainsAny(d.Target, " ,\r\n\x00\x01") || d.DueAt.IsZero() {
+			p.badRows++
+			return nil
+		}
+		// The same limit as scheduling by hand, so a restore cannot overfill it.
+		var n int
+		if err := p.tx.QueryRowContext(p.ctx, `SELECT COUNT(*) FROM scheduled_messages WHERE user_id=$1 AND status IN ('waiting','sending','missed','failed')`, a.id).Scan(&n); err != nil {
+			return err
+		}
+		if n >= store.MaxScheduledPerUser {
+			p.badRows++
+			return nil
+		}
+		res, err := p.tx.ExecContext(p.ctx, `INSERT INTO scheduled_messages (user_id, network_id, target, text, action, due_at, tz, when_back, latest_at, on_latest, created_at)
+			SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11 WHERE NOT EXISTS (
+			  SELECT 1 FROM scheduled_messages WHERE user_id=$1 AND network_id=$2 AND target=$3 AND text=$4 AND due_at=$6 AND status IN ('waiting','sending','missed','failed'))`,
+			a.id, net, d.Target, d.Text, d.Action, d.DueAt.UTC(), clip(d.TZ, 64), d.WhenBack && !strings.ContainsAny(d.Target[:1], "#&!+"), d.LatestAt, onLatest, nz(d.CreatedAt))
+		return p.added(res, err, &p.rep.ScheduledAdded)
 	case kInput:
 		var d inputData
 		net, ok := p.decode(a, rec, &d, func() string { return d.NetworkID })
