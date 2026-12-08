@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ type pushFixture struct {
 	router       http.Handler
 	alice        *users.User
 	bob          *users.User
-	hits         int
+	hits         int64 // read with atomic.LoadInt64 while pushes are in flight
 	endpointBase string
 	status       int
 }
@@ -38,7 +39,7 @@ func newPushFixture(t *testing.T, withPush bool) *pushFixture {
 	db := testdb.New(t)
 	f := &pushFixture{t: t, db: db, status: 201}
 	f.a = &API{store: db, jwtSecret: histSecret, limiter: newAttemptLimiter(8, time.Minute), recheckKick: make(chan struct{}, 1)}
-	push1 := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.hits++; w.WriteHeader(f.status) }))
+	push1 := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { atomic.AddInt64(&f.hits, 1); w.WriteHeader(f.status) }))
 	t.Cleanup(push1.Close)
 	f.endpointBase = push1.URL
 	if withPush {
@@ -57,6 +58,8 @@ func newPushFixture(t *testing.T, withPush bool) *pushFixture {
 		r.Put("/sub", f.a.PushSubscribe)
 		r.Delete("/sub", f.a.PushUnsubscribe)
 		r.Post("/test", f.a.PushTest)
+		r.Get("/prefs", f.a.NotifyPrefsGet)
+		r.Put("/prefs", f.a.NotifyPrefsPut)
 	})
 	f.router = r
 	return f
@@ -151,7 +154,7 @@ func TestSubscribingStoringChangingAndRemovingADevice(t *testing.T) {
 	if code, _ := f.do("POST", "/test", map[string]string{"endpoint": s["endpoint"].(string)}, f.alice); code != 404 {
 		t.Errorf("testing someone else's device = %d, want 404", code)
 	}
-	if f.hits != 0 {
+	if atomic.LoadInt64(&f.hits) != 0 {
 		t.Errorf("%d requests reached the push service", f.hits)
 	}
 
@@ -218,7 +221,7 @@ func TestTestButtonReportsWhatThePushServiceSaid(t *testing.T) {
 	f.do("PUT", "/sub", s, f.alice)
 	ep := map[string]string{"endpoint": s["endpoint"].(string)}
 
-	if code, v := f.do("POST", "/test", ep, f.alice); code != 200 || v["ok"] != true || f.hits != 1 {
+	if code, v := f.do("POST", "/test", ep, f.alice); code != 200 || v["ok"] != true || atomic.LoadInt64(&f.hits) != 1 {
 		t.Fatalf("test: %d %v (hits %d)", code, v, f.hits)
 	}
 	if code, _ := f.do("POST", "/test", ep, f.alice); code != 429 {

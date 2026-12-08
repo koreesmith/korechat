@@ -7,6 +7,10 @@ export function urlBase64ToUint8Array(b64) {
   return Uint8Array.from(raw, c => c.charCodeAt(0));
 }
 
+const obj = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+const words = v => (Array.isArray(v) ? v.map(w => String(w).trim()).filter(Boolean).slice(0, 50) : []);
+const cleanQuiet = q => ({ enabled: !!q?.enabled, start: q?.start || "22:00", end: q?.end || "07:00", allowDMs: !!q?.allowDMs });
+
 // What the server needs to decide without the page: the notification settings
 // and which windows are muted. Nothing else about the person.
 export function buildPushPrefs(notifPrefs = {}, muted = {}, tz = "") {
@@ -18,8 +22,12 @@ export function buildPushPrefs(notifPrefs = {}, muted = {}, tz = "") {
     mentions: notifPrefs.mentions !== false,
     dms: notifPrefs.dms !== false,
     dndUntil: Number(notifPrefs.dndUntil) || 0,
-    quiet: notifPrefs.quiet ? { enabled: !!notifPrefs.quiet.enabled, start: notifPrefs.quiet.start || "22:00", end: notifPrefs.quiet.end || "07:00" } : { enabled: false, start: "22:00", end: "07:00" },
-    levels: notifPrefs.levels && typeof notifPrefs.levels === "object" ? notifPrefs.levels : {},
+    quiet: cleanQuiet(notifPrefs.quiet),
+    levels: obj(notifPrefs.levels),
+    netLevels: obj(notifPrefs.netLevels),
+    keywords: words(notifPrefs.keywords),
+    windowKeywords: Object.fromEntries(Object.entries(obj(notifPrefs.windowKeywords)).map(([k, v]) => [k, words(v)]).filter(([, v]) => v.length)),
+    windowQuiet: Object.fromEntries(Object.entries(obj(notifPrefs.windowQuiet)).filter(([, q]) => q && q.enabled).map(([k, q]) => [k, cleanQuiet(q)])),
     muted: clean,
     tz: tz || "",
   };

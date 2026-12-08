@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/hkdf"
@@ -171,6 +172,7 @@ type memStore struct {
 	subs     map[string][]*store.PushSub
 	failures map[int64]int
 	deleted  []int64
+	own      map[string]string // a person's saved settings
 }
 
 func (m *memStore) UserPushSubs(u string) ([]*store.PushSub, error) {
@@ -178,6 +180,11 @@ func (m *memStore) UserPushSubs(u string) ([]*store.PushSub, error) {
 	defer m.mu.Unlock()
 	return append([]*store.PushSub(nil), m.subs[u]...), nil
 }
+func (m *memStore) UserNotifyPrefs(u string) (string, time.Time, bool, error) {
+	v, ok := m.own[u]
+	return v, time.Time{}, ok, nil
+}
+
 func (m *memStore) DeletePushSubID(id int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

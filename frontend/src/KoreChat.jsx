@@ -33,10 +33,11 @@ import { loadOlderHistory as loadOlderHistoryImpl, loadNewerHistory as loadNewer
 import { handleIrcLine as handleIrcLineImpl } from "./ircHandler.js";
 import { handleSendText as handleSendTextImpl } from "./sendHandler.js";
 import { reactionNotice } from "./capsReport.js";
-import { parseOpenParam, syncPush } from "./push.js";
+import { loadRemotePrefs, parseOpenParam, saveRemotePrefs, syncPush } from "./push.js";
 import { useAppHeight, useMenuSwipe } from "./useTouch.js";
 import { handleCodeUpload as handleCodeUploadImpl, handlePhotoUpload as handlePhotoUploadImpl } from "./uploads.js";
 import { ContextMenus } from "./components/ContextMenus.jsx";
+import { NotifyDialog } from "./components/NotifyDialog.jsx";
 import { ChatHeader } from "./components/ChatHeader.jsx";
 import { MessageList } from "./components/MessageList.jsx";
 import { MemberList } from "./components/MemberList.jsx";
@@ -190,6 +191,7 @@ export function KoreChat({ currentUser: _currentUser, onLogout, onAdmin, appThem
   const [showLogs,     setShowLogs]     = useState(false);
   const [settingsInitTab, setSettingsInitTab] = useState("profile");
 
+  const [notifyFor, setNotifyFor] = useState(null);     // the Notifications screen: a window or a network
   const [ctxMenu, setCtxMenu] = useState(null);     // {x,y,net} network right-click
 const [chanCtxMenu, setChanCtxMenu] = useState(null); // {x,y,netId,chan,left} channel right-click
 const [dmCtxMenu, setDmCtxMenu] = useState(null);     // {x,y,netId,nick} DM right-click
@@ -352,6 +354,36 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
   // it keeps a copy of the notification settings and muted windows.
   useEffect(() => {
     const t = setTimeout(() => { syncPush(notifPrefs, muted, localStorage.getItem("kc_push_text") === "1"); }, 1000);
+    return () => clearTimeout(t);
+  }, [notifPrefs, muted]);
+
+  // The settings live on the server too, so they follow the person between
+  // devices. On start the server's copy wins; a person who has none yet
+  // uploads what this browser has. Saving waits until that first look is done
+  // so defaults never replace the saved ones.
+  const remotePrefsReady = React.useRef(false);
+  useEffect(() => {
+    let live = true;
+    loadRemotePrefs().then(r => {
+      if (!live) return;
+      remotePrefsReady.current = true;
+      if (r?.found && r.prefs) {
+        const { muted: _m, tz: _t, ...mine } = r.prefs;
+        const next = { ...notifPrefsRef.current, ...mine };
+        setNotifPrefs(next);
+        notifPrefsRef.current = next;
+        localStorage.setItem("kc_notif_prefs", JSON.stringify(next));
+      } else if (r && Object.keys(notifPrefsRef.current || {}).length) {
+        saveRemotePrefs(notifPrefsRef.current, mutedRef.current);
+      }
+    });
+    return () => { live = false; };
+  }, []);
+  const mutedRef = React.useRef(muted);
+  mutedRef.current = muted;
+  useEffect(() => {
+    if (!remotePrefsReady.current) return;
+    const t = setTimeout(() => { saveRemotePrefs(notifPrefs, muted); }, 800);
     return () => clearTimeout(t);
   }, [notifPrefs, muted]);
 
@@ -1011,6 +1043,7 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
               </span>
             </div>
             <CtxItem icon="⚙" label="Edit Settings" onClick={()=>{setNetSettings(ctxMenu.net);setCtxMenu(null);}}/>
+            <CtxItem icon="🔔" label="Notifications…" onClick={()=>{setNotifyFor({netId:ctxMenu.net.id,netName:ctxMenu.net.name,network:true});setCtxMenu(null);}}/>
             {(ctxMenu.net.status==="disconnected"||ctxMenu.net.status==="error")&&(
               <CtxItem icon="⚡" label="Connect to IRC" color={T.green} onClick={()=>{reconnectNetwork(ctxMenu.net);setCtxMenu(null);}}/>
             )}
@@ -1029,7 +1062,8 @@ const [msgNickMenu, setMsgNickMenu] = useState(null); // {x,y,netId,nick} nick c
         </div>
       )}
 
-      <ContextMenus notifPrefs={notifPrefs} saveNotifPrefs={saveNotifPrefs} openProfile={openProfile} activeMembers={activeMembers} activeNet={activeNet} openQuery={openQuery} chanCtxMenu={chanCtxMenu} setChanCtxMenu={setChanCtxMenu} isStarred={isStarred} toggleStar={toggleStar} isMuted={isMuted} toggleMute={toggleMute} isDefault={isDefault} toggleDefault={toggleDefault} connections={connections} dispatch={dispatch} dmCtxMenu={dmCtxMenu} setDmCtxMenu={setDmCtxMenu} ensureChan={ensureChan} setIgnoredNicks={setIgnoredNicks} monitorUnsupportedRef={monitorUnsupportedRef} msgNickMenu={msgNickMenu} setMsgNickMenu={setMsgNickMenu} channels={channels}/>
+      <ContextMenus openNotify={setNotifyFor} notifPrefs={notifPrefs} saveNotifPrefs={saveNotifPrefs} openProfile={openProfile} activeMembers={activeMembers} activeNet={activeNet} openQuery={openQuery} chanCtxMenu={chanCtxMenu} setChanCtxMenu={setChanCtxMenu} isStarred={isStarred} toggleStar={toggleStar} isMuted={isMuted} toggleMute={toggleMute} isDefault={isDefault} toggleDefault={toggleDefault} connections={connections} dispatch={dispatch} dmCtxMenu={dmCtxMenu} setDmCtxMenu={setDmCtxMenu} ensureChan={ensureChan} setIgnoredNicks={setIgnoredNicks} monitorUnsupportedRef={monitorUnsupportedRef} msgNickMenu={msgNickMenu} setMsgNickMenu={setMsgNickMenu} channels={channels}/>
+      {notifyFor&&<NotifyDialog target={notifyFor} notifPrefs={notifPrefs} saveNotifPrefs={saveNotifPrefs} isMuted={isMuted} onClose={()=>setNotifyFor(null)}/>}
 
       {/* ── Mobile overlay ── */}
       {sidebarOpen&&isMobile&&(

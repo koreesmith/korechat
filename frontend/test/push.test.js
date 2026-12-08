@@ -6,8 +6,9 @@ test("the settings sent to the server carry only what it needs", () => {
   const p = buildPushPrefs({ mentions: false, dndUntil: 123, quiet: { enabled: true, start: "21:30", end: "06:00" }, levels: { "n1::#a": "all" }, secret: "x", onlyWhenHidden: true }, { n1: ["#noisy"], n2: [] }, "Europe/Berlin");
   assert.deepEqual(p, {
     mentions: false, dms: true, dndUntil: 123,
-    quiet: { enabled: true, start: "21:30", end: "06:00" },
-    levels: { "n1::#a": "all" }, muted: { n1: ["#noisy"] }, tz: "Europe/Berlin",
+    quiet: { enabled: true, start: "21:30", end: "06:00", allowDMs: false },
+    levels: { "n1::#a": "all" }, netLevels: {}, keywords: [], windowKeywords: {}, windowQuiet: {},
+    muted: { n1: ["#noisy"] }, tz: "Europe/Berlin",
   });
   assert.ok(!("secret" in p) && !("onlyWhenHidden" in p));
 });
@@ -26,6 +27,18 @@ test("bad values in the settings do not get through", () => {
   assert.equal(p.dndUntil, 0);
   assert.deepEqual(p.levels, {});
   assert.deepEqual(p.muted, { n1: ["#a"] });
+});
+
+test("keywords and per-window quiet hours are cleaned before they are sent", () => {
+  const p = buildPushPrefs({
+    keywords: [" deploy ", "", 5], netLevels: { n1: "all" },
+    windowKeywords: { "n1::#a": ["lunch", " "], "n1::#b": [" "] },
+    windowQuiet: { "n1::#a": { enabled: true, start: "09:00", end: "17:00", allowDMs: true }, "n1::#b": { enabled: false } },
+  });
+  assert.deepEqual(p.keywords, ["deploy", "5"]);
+  assert.deepEqual(p.netLevels, { n1: "all" });
+  assert.deepEqual(p.windowKeywords, { "n1::#a": ["lunch"] });
+  assert.deepEqual(p.windowQuiet, { "n1::#a": { enabled: true, start: "09:00", end: "17:00", allowDMs: true } });
 });
 
 test("the application server key is decoded from url safe base64", () => {

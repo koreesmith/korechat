@@ -399,7 +399,7 @@ export function handleIrcLine(c, netId, raw) {
           const isDMwin = !isChanName(chan);
           const isMention = !!myNick && !!msgObj.nick && msgObj.nick !== myNick && mentionsNick(msgObj.text || "", myNick);
           if (msgObj.nick && shouldNotify({
-            prefs: notifPrefsRef.current, key: `${netId}::${chan}`, isDM: isDMwin, isMention,
+            prefs: notifPrefsRef.current, key: `${netId}::${chan}`, isDM: isDMwin, isMention, text: msgObj.text || "",
             muted: isMutedRef.current(netId, chan), tabVisible: !document.hidden,
           })) {
             const title = isDMwin ? `${msgObj.nick}` : `${msgObj.nick} in ${chan}`;

@@ -298,6 +298,8 @@ func main() {
 		r.Put("/api/v1/push/subscription", api.PushSubscribe)
 		r.Delete("/api/v1/push/subscription", api.PushUnsubscribe)
 		r.Post("/api/v1/push/test", api.PushTest)
+		r.Get("/api/v1/notify-prefs", api.NotifyPrefsGet)
+		r.Put("/api/v1/notify-prefs", api.NotifyPrefsPut)
 
 		// ── User data export ──────────────────────────────────────────────────
 		r.Get("/api/v1/export/user-data", api.ExportUserData)

@@ -2,6 +2,7 @@ package push
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -17,13 +18,22 @@ type Prefs struct {
 	Levels   map[string]string   `json:"levels"` // "netId::window" -> all | mentions | none
 	Muted    map[string][]string `json:"muted"`  // netId -> muted windows
 	TZ       string              `json:"tz"`     // IANA name, for quiet hours
+
+	// Added for per-channel settings. All are optional; without them the
+	// rules behave exactly as before.
+	NetLevels      map[string]string   `json:"netLevels"`      // netId -> all | mentions | none, the default for its windows
+	Keywords       []string            `json:"keywords"`       // words that count as a mention everywhere
+	WindowKeywords map[string][]string `json:"windowKeywords"` // "netId::window" -> extra words for that window
+	WindowQuiet    map[string]*Quiet   `json:"windowQuiet"`    // "netId::window" -> quiet hours for that window only
 }
 
-// Quiet is a repeating daily quiet period, such as 22:00 to 07:00.
+// Quiet is a repeating daily quiet period, such as 22:00 to 07:00. AllowDMs
+// lets direct messages through while it is on.
 type Quiet struct {
-	Enabled bool   `json:"enabled"`
-	Start   string `json:"start"`
-	End     string `json:"end"`
+	Enabled  bool   `json:"enabled"`
+	Start    string `json:"start"`
+	End      string `json:"end"`
+	AllowDMs bool   `json:"allowDMs"`
 }
 
 // ParsePrefs reads what the page sent. Anything unreadable gives the
@@ -77,8 +87,9 @@ func (p Prefs) location() *time.Location {
 
 // QuietNow is true inside the daily quiet hours. A range such as 22:00 to
 // 07:00 crosses midnight.
-func (p Prefs) QuietNow(now time.Time) bool {
-	q := p.Quiet
+func (p Prefs) QuietNow(now time.Time) bool { return p.quietAt(p.Quiet, now) }
+
+func (p Prefs) quietAt(q *Quiet, now time.Time) bool {
 	if q == nil || !q.Enabled {
 		return false
 	}
@@ -102,20 +113,31 @@ func (p Prefs) Paused(now time.Time) bool {
 
 func isOn(b *bool) bool { return b == nil || *b }
 
-// level is what the person wants from a window: a muted window is none; an
-// explicit choice wins; otherwise direct messages notify for every message
-// and channels only for mentions.
+func lookup(m map[string]string, key string) (string, bool) {
+	key = strings.ToLower(key)
+	for k, v := range m {
+		if strings.ToLower(k) == key && (v == "all" || v == "mentions" || v == "none") {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// level is what the person wants from a window. Precedence, first match wins:
+// the window is muted; the window's own choice; the network's choice;
+// otherwise direct messages notify for every message and channels only for
+// mentions.
 func (p Prefs) level(netID, window string, dm bool) string {
 	for _, m := range p.Muted[netID] {
 		if strings.EqualFold(m, window) {
 			return "none"
 		}
 	}
-	key := strings.ToLower(netID + "::" + window)
-	for k, v := range p.Levels {
-		if strings.ToLower(k) == key && (v == "all" || v == "mentions" || v == "none") {
-			return v
-		}
+	if v, ok := lookup(p.Levels, netID+"::"+window); ok {
+		return v
+	}
+	if v, ok := lookup(p.NetLevels, netID); ok {
+		return v
 	}
 	if dm {
 		return "all"
@@ -123,11 +145,68 @@ func (p Prefs) level(netID, window string, dm bool) string {
 	return "mentions"
 }
 
+const wordChars = "A-Za-z0-9_\\[\\]\\\\`^{|}\\-"
+
+// ContainsWord is true when text holds word as a whole word, ignoring case.
+// Same rule as a nick mention, and the same as mentionsNick on the page.
+func ContainsWord(text, word string) bool {
+	word = strings.TrimSpace(word)
+	if text == "" || word == "" {
+		return false
+	}
+	re, err := regexp.Compile("(?i)(?:^|[^" + wordChars + "])" + regexp.QuoteMeta(word) + "(?:[^" + wordChars + "]|$)")
+	return err == nil && re.MatchString(text)
+}
+
+// keywordHit is true when the text holds one of the global keywords or one of
+// the extra words for this window.
+func (p Prefs) keywordHit(netID, window, text string) bool {
+	if text == "" {
+		return false
+	}
+	for _, w := range p.Keywords {
+		if ContainsWord(text, w) {
+			return true
+		}
+	}
+	key := strings.ToLower(netID + "::" + window)
+	for k, list := range p.WindowKeywords {
+		if strings.ToLower(k) != key {
+			continue
+		}
+		for _, w := range list {
+			if ContainsWord(text, w) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p Prefs) windowQuiet(netID, window string) *Quiet {
+	key := strings.ToLower(netID + "::" + window)
+	for k, q := range p.WindowQuiet {
+		if strings.ToLower(k) == key {
+			return q
+		}
+	}
+	return nil
+}
+
 // Wants decides whether a message should be pushed to a device with these
 // settings. It is notifyRules.js shouldNotify without the "tab is in front"
-// test, because a push is only sent when no page is open.
-func (p Prefs) Wants(netID, window string, dm, mention bool, now time.Time) bool {
-	if p.Paused(now) {
+// test, because a push is only sent when no page is open. The order, which
+// the page repeats:
+//
+//  1. a pause (do not disturb) stops everything;
+//  2. the level for the window (see level); none stops everything;
+//  3. the master switch for direct messages;
+//  4. quiet hours, everywhere or for this window, stop everything except
+//     direct messages when the person allowed those;
+//  5. a level of all sends; otherwise the line must name the person or hold
+//     a keyword.
+func (p Prefs) Wants(netID, window string, dm, mention bool, text string, now time.Time) bool {
+	if p.DNDUntil > now.UnixMilli() {
 		return false
 	}
 	lv := p.level(netID, window, dm)
@@ -137,8 +216,16 @@ func (p Prefs) Wants(netID, window string, dm, mention bool, now time.Time) bool
 	if dm && !isOn(p.DMs) {
 		return false
 	}
+	for _, q := range []*Quiet{p.Quiet, p.windowQuiet(netID, window)} {
+		if p.quietAt(q, now) && !(dm && q.AllowDMs) {
+			return false
+		}
+	}
 	if lv == "all" {
 		return true
 	}
-	return mention && (dm || isOn(p.Mentions))
+	if mention && (dm || isOn(p.Mentions)) {
+		return true
+	}
+	return p.keywordHit(netID, window, text)
 }
