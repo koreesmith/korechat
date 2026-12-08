@@ -36,12 +36,13 @@ export function Sidebar(props) {
   } = props;
   const [menuOpen, setMenuOpen] = useState(false);
 
-  // Total unread across every network, ignoring muted windows and status.
+  // Total unread across every network, without status. A muted window still
+  // counts as unread in its own row but adds only the lines that mention you.
   let totalUnread = 0;
   for (const [k, n] of Object.entries(unread)) {
     const [netId, chan] = k.split("::");
-    if (chan === STATUS_CHAN || !channels[k] || isMuted(netId, chan)) continue;
-    totalUnread += n || 0;
+    if (chan === STATUS_CHAN || !channels[k]) continue;
+    totalUnread += isMuted(netId, chan) ? Math.min(n || 0, mentions[k] || 0) : n || 0;
   }
 
   const toggle = key => setCollapsed(c => ({ ...c, [key]: c[key] === false ? true : false }));
@@ -198,7 +199,11 @@ function NetworkBlock(p) {
   const groups = [starredNames, chans, dms].filter(g => g.length > 0);
 
   const totalUnread = allNames.reduce(
-    (sum, n) => (n === STATUS_CHAN || isMuted(netId, n)) ? sum : sum + (unread[CHAN_KEY(netId, n)] || 0), 0);
+    (sum, n) => {
+      if (n === STATUS_CHAN) return sum;
+      const k = CHAN_KEY(netId, n), u = unread[k] || 0;
+      return sum + (isMuted(netId, n) ? Math.min(u, mentions[k] || 0) : u);
+    }, 0);
   const statusUnread = unread[CHAN_KEY(netId, STATUS_CHAN)] || 0;
   const statusActive = isActiveNet && activeName === STATUS_CHAN;
 

@@ -69,6 +69,7 @@ export const recheckCalls = [];
 export const ldapSettingsCalls = [];
 export const backupCalls = [];
 export const pushCalls = [];
+export const notifyPrefsPuts = [];
 export const sentLines = []; // the text of each chat message the page sent
 export const sentCommands = []; // CLONES and PLAINUSERS lines the page sent
 export const avatarShareCalls = [];
@@ -293,6 +294,10 @@ export async function installFixture(page, { shareAvailable = true, pushOff = fa
         shareState = b.share;
       }
       return json({ available: shareAvailable, share: shareState });
+    }
+    if (path === "/notify-prefs") {
+      if (route.request().method() === "PUT") { notifyPrefsPuts.push(route.request().postDataJSON().prefs); return json({ ok: true }); }
+      return json({ found: false });
     }
     if (path === "/push/config") {
       return json(pushOff ? { enabled: false, reason: "Push notifications are not set up on this server." }

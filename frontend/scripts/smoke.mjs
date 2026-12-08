@@ -4,7 +4,7 @@
 import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, passkeyCalls, moveCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, sentCommands, sentLines, archiveCursor } from "./fixture.mjs";
+import { installFixture, historyPosts, photoUploads, previewRequests, tagLines, savedPosts, historyRequests, logRequests, markerPuts, markAllCalls, avatarShareCalls, passkeyCalls, moveCalls, recheckCalls, ldapSettingsCalls, backupCalls, pushCalls, notifyPrefsPuts, sentCommands, sentLines, archiveCursor } from "./fixture.mjs";
 
 const shots = process.env.SMOKE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -622,14 +622,41 @@ for (const size of ["medium", "large"]) {
   try {
     await page.getByText("ameth", { exact: true }).first().click({ timeout: 8000 });
 
-    step = "level for one channel";
+    step = "the Notifications screen for one channel";
     await page.getByText("ameth", { exact: true }).first().click({ button: "right" });
-    await page.getByText("Notifications: Mentions only").click();
-    await page.getByText("Notifications: Every message").click();
-    await page.getByText("Notifications: Nothing").waitFor({ timeout: 2000 });
-    await page.mouse.click(700, 450); // clicking away closes the menu
+    await page.getByText("Notifications…", { exact: true }).click();
+    const dlg = page.getByRole("dialog", { name: "Notifications" });
+    await dlg.waitFor({ timeout: 2000 });
+    const eff = () => dlg.getByTestId("notify-effective").innerText();
+    if (!/Only mentions notify you/.test(await eff())) errors.push("default text: " + (await eff()));
+    await dlg.getByLabel("Everything").check();
+    if (!/Every message notifies you \(set for this one\)/.test(await eff())) errors.push("everything text: " + (await eff()));
+    await dlg.getByLabel("Mentions and keywords only").check();
+    await dlg.getByLabel("Add a keyword").fill("lunch");
+    await dlg.getByLabel("Add a keyword").press("Enter");
+    if (!/mentions and your keywords/.test(await eff())) errors.push("keyword text: " + (await eff()));
+    await dlg.getByLabel(/^Quiet hours for this channel/).check();
+    await dlg.getByLabel("Quiet hours start").waitFor({ timeout: 2000 });
+    await dlg.getByLabel("Nothing (muted)").check();
+    if (!/Nothing notifies you/.test(await eff())) errors.push("nothing text: " + (await eff()));
+    await dlg.getByRole("button", { name: "Close" }).click();
+    await dlg.waitFor({ state: "hidden", timeout: 2000 });
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("kc_notif_prefs") || "{}"));
     if (saved.levels?.["n1::#ameth"] !== "none") errors.push("level not saved: " + JSON.stringify(saved));
+    if (saved.windowKeywords?.["n1::#ameth"]?.[0] !== "lunch") errors.push("keyword not saved: " + JSON.stringify(saved));
+    if (!saved.windowQuiet?.["n1::#ameth"]?.enabled) errors.push("window quiet hours not saved: " + JSON.stringify(saved));
+    await page.waitForTimeout(1200);
+    if (!notifyPrefsPuts.some(p => p.levels?.["n1::#ameth"] === "none")) errors.push("the settings were not sent to the server");
+
+    step = "a network default";
+    await page.getByText("Undernet").first().click({ button: "right", timeout: 5000 });
+    await page.getByText("Notifications…", { exact: true }).click();
+    const ndlg = page.getByRole("dialog", { name: "Notifications" });
+    await ndlg.getByLabel("Everything").check();
+    if (!/Every message on this network/.test(await ndlg.getByTestId("notify-effective").innerText())) errors.push("network text");
+    await ndlg.getByRole("button", { name: "Close" }).click();
+    const savedNet = await page.evaluate(() => JSON.parse(localStorage.getItem("kc_notif_prefs") || "{}"));
+    if (savedNet.netLevels?.n3 !== "all") errors.push("network level not saved: " + JSON.stringify(savedNet));
 
     step = "pause";
     await page.getByTitle("Settings, admin, sign out").click();
@@ -2626,6 +2653,41 @@ for (const on of [false, true]) {
   console.log(`${errors.length ? "FAIL" : "ok  "} update bar${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
   if (errors.length) failed = true;
 }
+// The Notifications screen on a phone sized screen.
+{
+  const errors = [];
+  let step = "";
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  page.on("pageerror", e => errors.push(String(e)));
+  await installFixture(page);
+  await page.goto(base);
+  try {
+    step = "open";
+    await page.getByText("☰").first().click({ timeout: 8000 });
+    await page.getByText("ameth", { exact: true }).first().click({ button: "right" });
+    await page.getByText("Notifications…", { exact: true }).click();
+    const dlg = page.getByRole("dialog", { name: "Notifications" });
+    await dlg.waitFor({ timeout: 2000 });
+
+    step = "fits the screen";
+    await dlg.getByLabel(/^Quiet hours for this channel/).check();
+    const box = await dlg.locator("> div").boundingBox();
+    if (!box || box.x < 0 || box.x + box.width > 390.5 || box.y < 0 || box.y + box.height > 844.5) errors.push("the screen does not fit: " + JSON.stringify(box));
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    if (over > 0) errors.push("the page slides sideways by " + over);
+    await dlg.getByLabel("Quiet hours end").waitFor({ timeout: 2000 });
+    const end = await dlg.getByLabel("Quiet hours end").boundingBox();
+    if (!end || end.x + end.width > 390) errors.push("the time field runs off the screen: " + JSON.stringify(end));
+    if (shots) await page.screenshot({ path: `${shots}/notify-phone.png` });
+  } catch (e) {
+    errors.push(`phone notifications (${step}): ` + e.message.split("\n")[0]);
+  }
+  console.log(`${errors.length ? "FAIL" : "ok  "} notifications screen on a phone${errors.length ? "\n  " + errors.join("\n  ") : ""}`);
+  if (errors.length) failed = true;
+  await ctx.close();
+}
+
 await browser.close();
 await server.close();
 process.exit(failed ? 1 : 0);
