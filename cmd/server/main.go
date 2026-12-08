@@ -20,6 +20,7 @@ import (
 	"github.com/koree/korechat/internal/passkey"
 	"github.com/koree/korechat/internal/preview"
 	"github.com/koree/korechat/internal/push"
+	"github.com/koree/korechat/internal/scheduler"
 	"github.com/koree/korechat/internal/reminders"
 	"github.com/koree/korechat/internal/secrets"
 	"github.com/koree/korechat/internal/store"
@@ -200,6 +201,16 @@ func main() {
 	}
 	go reminders.Run(context.Background(), db, bm.Notify, remindPush, 20*time.Second)
 
+	// Messages scheduled to go out later are sent from here, with no page open.
+	// One that cannot be sent is reported to the person's devices when push is on.
+	var schedNotify scheduler.Notify
+	if pushSvc != nil {
+		schedNotify = func(userID string, m *store.Scheduled, text string) {
+			pushSvc.Notice(userID, m.NetworkID, m.Target, "A scheduled message was not sent", "To "+m.Target+". "+text)
+		}
+	}
+	go scheduler.New(db, bm, schedNotify).Run(context.Background(), 10*time.Second)
+
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
@@ -299,6 +310,12 @@ func main() {
 		r.Put("/api/v1/push/subscription", api.PushSubscribe)
 		r.Delete("/api/v1/push/subscription", api.PushUnsubscribe)
 		r.Post("/api/v1/push/test", api.PushTest)
+		r.Get("/api/v1/scheduled", api.ScheduledList)
+		r.Post("/api/v1/scheduled", api.ScheduledCreate)
+		r.Put("/api/v1/scheduled/settings", api.SchedulePolicyPut)
+		r.Put("/api/v1/scheduled/{id}", api.ScheduledUpdate)
+		r.Post("/api/v1/scheduled/{id}/send", api.ScheduledSendNow)
+		r.Delete("/api/v1/scheduled/{id}", api.ScheduledDelete)
 		r.Get("/api/v1/notify-prefs", api.NotifyPrefsGet)
 		r.Put("/api/v1/notify-prefs", api.NotifyPrefsPut)
 

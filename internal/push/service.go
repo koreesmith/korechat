@@ -205,6 +205,32 @@ func (s *Service) Reminder(userID, netID, window, nick, text string) bool {
 	return reached
 }
 
+// Notice tells a person's devices something that happened without a page
+// open, such as a scheduled message that could not be sent. Their pause and
+// quiet hours still apply. It returns true when a device was reached.
+func (s *Service) Notice(userID, netID, window, title, body string) bool {
+	if s.disabled != nil && s.disabled(userID) {
+		return false
+	}
+	subs, err := s.db.UserPushSubs(userID)
+	if err != nil {
+		return false
+	}
+	now := s.now()
+	own := s.ownPrefs(userID)
+	reached := false
+	for _, sub := range subs {
+		if prefsFor(sub, own).Paused(now) {
+			continue
+		}
+		p := Payload{Kind: "notice", Title: title, Body: body, Tag: "kc-notice-" + netID + "-" + strings.ToLower(window), NetID: netID, Window: window}
+		if s.send(sub, p) == nil {
+			reached = true
+		}
+	}
+	return reached
+}
+
 // Test sends a notification to one device now, ignoring its settings, and
 // says what happened.
 func (s *Service) Test(sub *store.PushSub) error {

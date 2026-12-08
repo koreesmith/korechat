@@ -527,6 +527,40 @@ func (s *DB) migrate() error {
 		return fmt.Errorf("migrate v31 (user_notify_prefs): %w", err)
 	}
 
+	// v32: messages written now to go out later. The bouncer sends them, so
+	// they survive a restart and a closed browser. line is stored as the
+	// finished text (a /me is kept as action=true), never as a slash command.
+	// status: waiting, sending, sent, missed (the server was down at the due
+	// time and the person chose to be asked), failed (could not send in time),
+	// dropped (held for the other person, who never came back).
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS scheduled_messages (
+		id          BIGSERIAL PRIMARY KEY,
+		user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		network_id  TEXT NOT NULL,
+		target      TEXT NOT NULL,
+		text        TEXT NOT NULL,
+		action      BOOLEAN NOT NULL DEFAULT FALSE,
+		due_at      TIMESTAMPTZ NOT NULL,
+		tz          TEXT NOT NULL DEFAULT '',
+		when_back   BOOLEAN NOT NULL DEFAULT FALSE,
+		latest_at   TIMESTAMPTZ,
+		on_latest   TEXT NOT NULL DEFAULT 'send',
+		status      TEXT NOT NULL DEFAULT 'waiting',
+		note        TEXT NOT NULL DEFAULT '',
+		attempts    INTEGER NOT NULL DEFAULT 0,
+		retry_at    TIMESTAMPTZ,
+		created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		finished_at TIMESTAMPTZ
+	);
+	CREATE INDEX IF NOT EXISTS scheduled_messages_user ON scheduled_messages (user_id, status);
+	CREATE INDEX IF NOT EXISTS scheduled_messages_due ON scheduled_messages (status, due_at);
+	CREATE TABLE IF NOT EXISTS schedule_settings (
+		user_id     TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+		late_policy TEXT NOT NULL DEFAULT 'flag'
+	)`); err != nil {
+		return fmt.Errorf("migrate v32 (scheduled_messages): %w", err)
+	}
+
 	log.Printf("store: migrations OK")
 	return nil
 }
